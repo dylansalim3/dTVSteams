@@ -1025,12 +1025,26 @@ media_1.ts
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
       expect(find.text('Normal TV Show Episode'), findsOneWidget);
 
+      // Tapping Download item navigates to source DetailScreen, not directly to player
+      await tester.tap(find.text('奔跑吧大湾区篇').first);
+      await tester.pumpAndSettle();
+      expect(find.text('劇情簡介'), findsOneWidget);
+      Navigator.of(tester.element(find.text('劇情簡介'))).pop();
+      await tester.pumpAndSettle();
+
       // 2. Switch to Bookmarks (收藏) via bottom bar
       await tester.tap(find.textContaining('收藏'));
       await tester.pumpAndSettle();
       expect(find.text('我的收藏 (Favorites)'), findsOneWidget);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
       expect(find.text('Normal TV Show Episode'), findsOneWidget);
+
+      // Tapping Bookmark item navigates to source DetailScreen
+      await tester.tap(find.text('奔跑吧大湾区篇').first);
+      await tester.pumpAndSettle();
+      expect(find.text('劇情簡介'), findsOneWidget);
+      Navigator.of(tester.element(find.text('劇情簡介'))).pop();
+      await tester.pumpAndSettle();
 
       // 3. Switch to History (觀看紀錄) via bottom bar
       await tester.tap(find.text('觀看紀錄'));

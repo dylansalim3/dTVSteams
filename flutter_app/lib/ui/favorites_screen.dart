@@ -306,18 +306,19 @@ class _FavoritesBodyState extends State<FavoritesBody> {
       itemCount: favorites.length,
       itemBuilder: (context, index) {
         final ep = favorites[index];
+        void openDetail() {
+          if (widget.onOpenDetail != null) {
+            widget.onOpenDetail!(ep);
+          } else {
+            DownloadsScreen.openSourceDetailFromEpisode(context, ep);
+          }
+        }
         return YouTubeEpisodeCard(
           key: ValueKey('fav_${ep.id}'),
           episode: ep,
-          onPlayTapped: () => _playEpisode(ep, 0),
+          onPlayTapped: openDetail,
           onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-          onDetailTapped: () {
-            if (widget.onOpenDetail != null) {
-              widget.onOpenDetail!(ep);
-            } else {
-              DownloadsScreen.openSourceDetailFromEpisode(context, ep);
-            }
-          },
+          onDetailTapped: openDetail,
         );
       },
     );

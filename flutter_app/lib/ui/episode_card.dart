@@ -1041,6 +1041,8 @@ class YouTubeEpisodeCard extends StatelessWidget {
       }
     }
 
+    final cardTapHandler = onDetailTapped ?? onPlayTapped;
+
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs + 1),
       decoration: BoxDecoration(
@@ -1055,45 +1057,51 @@ class YouTubeEpisodeCard extends StatelessWidget {
         ),
         boxShadow: AppShadows.card,
       ),
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.md),
-        child: LayoutBuilder(
-          builder: (context, cardConstraints) {
-            final playButton = Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.sm),
-                  child: TvFocusableButton(
-                    onPressed: onPlayTapped,
-                    child: Tooltip(
-                      message: '播放節目',
-                      child: SizedBox(
-                        width: AppCardTokens.actionHitSize,
-                        height: AppCardTokens.actionHitSize,
-                        child: Material(
-                          color: Colors.transparent,
-                          shape: const CircleBorder(),
-                          clipBehavior: Clip.antiAlias,
-                          child: InkWell(
-                            customBorder: const CircleBorder(),
-                            onTap: onPlayTapped,
-                            child: Center(
-                              child: Container(
-                                width: AppCardTokens.actionVisualSize,
-                                height: AppCardTokens.actionVisualSize,
-                                decoration: BoxDecoration(
-                                  color: downloadedParts > 0
-                                      ? AppColors.success.withValues(alpha: 0.15)
-                                      : AppColors.accent.withValues(alpha: 0.15),
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
+      clipBehavior: Clip.antiAlias,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onDetailTapped,
+          child: Padding(
+            padding: const EdgeInsets.all(AppSpacing.md),
+          child: LayoutBuilder(
+            builder: (context, cardConstraints) {
+              final playButton = Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.sm),
+                    child: TvFocusableButton(
+                      onPressed: cardTapHandler,
+                      child: Tooltip(
+                        message: onDetailTapped != null ? '查看節目詳情' : '播放節目',
+                        child: SizedBox(
+                          width: AppCardTokens.actionHitSize,
+                          height: AppCardTokens.actionHitSize,
+                          child: Material(
+                            color: Colors.transparent,
+                            shape: const CircleBorder(),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              customBorder: const CircleBorder(),
+                              onTap: cardTapHandler,
+                              child: Center(
+                                child: Container(
+                                  width: AppCardTokens.actionVisualSize,
+                                  height: AppCardTokens.actionVisualSize,
+                                  decoration: BoxDecoration(
                                     color: downloadedParts > 0
-                                        ? AppColors.success.withValues(alpha: 0.5)
-                                        : AppColors.accent.withValues(alpha: 0.4),
+                                        ? AppColors.success.withValues(alpha: 0.15)
+                                        : AppColors.accent.withValues(alpha: 0.15),
+                                    shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: downloadedParts > 0
+                                          ? AppColors.success.withValues(alpha: 0.5)
+                                          : AppColors.accent.withValues(alpha: 0.4),
+                                    ),
                                   ),
-                                ),
-                                child: Icon(
-                                  Icons.play_arrow,
-                                  color: downloadedParts > 0 ? AppColors.success : AppColors.accent,
-                                  size: 20,
+                                  child: Icon(
+                                    onDetailTapped != null ? Icons.movie_outlined : Icons.play_arrow,
+                                    color: downloadedParts > 0 ? AppColors.success : AppColors.accent,
+                                    size: 20,
+                                  ),
                                 ),
                               ),
                             ),
@@ -1101,8 +1109,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
                         ),
                       ),
                     ),
-                  ),
-                );
+                  );
 
             final titleSection = TvFocusableButton(
                     onPressed: onDetailTapped ?? onPlayTapped,
@@ -1525,6 +1532,8 @@ class YouTubeEpisodeCard extends StatelessWidget {
           ],
         );
           },
+        ),
+      ),
         ),
       ),
     );

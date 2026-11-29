@@ -531,23 +531,6 @@ class _HistoryBodyState extends State<HistoryBody> {
                             ),
                           ),
 
-                        // Play icon overlay
-                        Center(
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.black.withValues(alpha: 0.6),
-                            ),
-                            child: const Icon(
-                              Icons.play_arrow_rounded,
-                              color: Colors.white,
-                              size: 18,
-                            ),
-                          ),
-                        ),
-
                         // Bottom progress bar
                         Positioned(
                           left: 0,

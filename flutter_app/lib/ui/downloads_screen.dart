@@ -52,8 +52,12 @@ class DownloadsScreen extends StatefulWidget {
     KubbService? kubbService,
     XiaobaoService? xiaobaoService,
   }) {
-    if (ep.showId == 'xiaobao' || ep.id.startsWith('xbtv_')) {
-      final vodId = XiaobaoService.extractVodId(ep.id);
+    final combinedHint =
+        '${ep.showId} ${ep.id} ${ep.url} ${ep.parts.isNotEmpty ? ep.parts.first.url : ""} ${ep.showName}';
+    if (ep.showId == 'xiaobao' ||
+        ep.id.startsWith('xbtv_') ||
+        combinedHint.contains('xiaobaotv.tv')) {
+      final vodId = XiaobaoService.extractVodId(ep.id.startsWith('xbtv_') ? ep.id : ep.url);
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => XiaobaoDetailScreen(
@@ -69,8 +73,10 @@ class DownloadsScreen extends StatefulWidget {
       );
       return;
     }
-    if (ep.showId == 'kubb' || ep.id.startsWith('kubb_')) {
-      final vodKey = KubbService.extractVodKey(ep.id);
+    if (ep.showId == 'kubb' ||
+        ep.id.startsWith('kubb_') ||
+        combinedHint.contains('kubb.tv')) {
+      final vodKey = KubbService.extractVodKey(ep.id.startsWith('kubb_') ? ep.id : ep.url);
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => KubbDetailScreen(
@@ -85,8 +91,11 @@ class DownloadsScreen extends StatefulWidget {
       );
       return;
     }
-    if (ep.showId == 'dbku' || ep.id.startsWith('dbku_')) {
-      final vodId = DubokuService.extractVodId(ep.id);
+    if (ep.showId == 'dbku' ||
+        ep.id.startsWith('dbku_') ||
+        combinedHint.contains('dbku.tv') ||
+        combinedHint.contains('dbkk.cc')) {
+      final vodId = DubokuService.extractVodId(ep.id.startsWith('dbku_') ? ep.id : ep.url);
       Navigator.of(context).push(
         MaterialPageRoute(
           builder: (_) => DubokuDetailScreen(
@@ -738,7 +747,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   return YouTubeEpisodeCard(
                     episode: ep,
                     isDownloadView: true,
-                    onPlayTapped: () => _playEpisode(ep, 0),
+                    onPlayTapped: () => _openCatalogDetailFromEpisode(ep),
                     onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
                     onDetailTapped: () => _openCatalogDetailFromEpisode(ep),
                     onDeleteTapped: () => _confirmDeleteEpisode(ep),
