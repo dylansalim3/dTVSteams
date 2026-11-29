@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.2](https://github.com/dylansalim3/dTVSteams/compare/v1.7.1...v1.7.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **kubb:** use a=0 and lang/region params in video/play endpoint for stream playback ([7280def](https://github.com/dylansalim3/dTVSteams/commit/7280def3ab62805b7eaa6a74dee4f95a7dbcdb47))
+
 ## [1.7.1](https://github.com/dylansalim3/dTVSteams/compare/v1.7.0...v1.7.1) (2026-11-29)
 
 
