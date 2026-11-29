@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import '../catalog/parser.dart';
+import '../kubb/kubb_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/pip_manager.dart';
@@ -717,18 +718,25 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     // 1. Live Self-Healing Stream Token Resolution
     if (part != null && part.url.isNotEmpty && forceLiveResolve) {
       try {
-        final res = await http.get(
-          Uri.parse(part.url),
-          headers: {
-            'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-          },
-        ).timeout(const Duration(seconds: 8));
+        if (part.url.contains('kubb.tv/play/')) {
+          final kubbStream = await KubbService().fetchPlayStreamUrl(part.url);
+          if (kubbStream != null && kubbStream.isNotEmpty) {
+            targetStreamUrl = kubbStream;
+          }
+        } else {
+          final res = await http.get(
+            Uri.parse(part.url),
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            },
+          ).timeout(const Duration(seconds: 8));
 
-        if (res.statusCode == 200) {
-          final parsed = CatalogParser.parseStreamUrl(res.body);
-          if (parsed != null && parsed.isNotEmpty) {
-            targetStreamUrl = parsed;
+          if (res.statusCode == 200) {
+            final parsed = CatalogParser.parseStreamUrl(res.body);
+            if (parsed != null && parsed.isNotEmpty) {
+              targetStreamUrl = parsed;
+            }
           }
         }
       } catch (e) {
@@ -758,19 +766,25 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     // 3. Initialize ExoPlayer with streaming headers
     try {
       final uri = Uri.parse(targetStreamUrl);
+      final isKubb = (part?.url.contains('kubb.tv') ?? false) ||
+          targetStreamUrl.contains('kubb.tv') ||
+          widget.episode.showId == 'kubb';
       final isDbkk = (part?.url.contains('dbkk.cc') ?? false) ||
           targetStreamUrl.contains('dbkk.cc');
       final isDuboku = isDbkk ||
           targetStreamUrl.contains('dbokutv.com') ||
           targetStreamUrl.contains('dbku.tv') ||
           (part?.url.contains('dbku.tv') ?? false);
-      final referer = isDbkk
-          ? 'https://www.dbkk.cc/'
-          : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/');
+      final referer = isKubb
+          ? 'https://www.kubb.tv/'
+          : (isDbkk
+              ? 'https://www.dbkk.cc/'
+              : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'));
       final controller = VideoPlayerController.networkUrl(
         uri,
         httpHeaders: {
           'Referer': referer,
+          if (isKubb) 'Origin': 'https://www.kubb.tv',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
       );

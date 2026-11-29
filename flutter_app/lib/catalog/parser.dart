@@ -258,6 +258,7 @@ class CatalogParser {
     if (s.contains('小明星大跟班') || lower.contains('super_ent') || lower.contains('super-ent')) return 'super_ent';
     if (s.contains('11點熱吵店') || lower.contains('hot_shop') || lower.contains('hot-shop')) return 'hot_shop';
     if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return 'dbku';
+    if (lower.contains('kubb') || s.contains('酷播')) return 'kubb';
     return '';
   }
 
@@ -274,6 +275,7 @@ class CatalogParser {
     if (s.contains('小明星大跟班') || lower.contains('super_ent')) return '小明星大跟班';
     if (s.contains('11點熱吵店') || lower.contains('hot_shop')) return '11點熱吵店';
     if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return '獨播庫';
+    if (lower.contains('kubb') || s.contains('酷播')) return '酷播';
     return '';
   }
 

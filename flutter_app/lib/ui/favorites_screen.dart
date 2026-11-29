@@ -109,6 +109,9 @@ class FavoritesBody extends StatefulWidget {
     if (showIdFilter == 'dbku') {
       return ep.showId == 'dbku' || ep.id.startsWith('dbku_');
     }
+    if (showIdFilter == 'kubb') {
+      return ep.showId == 'kubb' || ep.id.startsWith('kubb_');
+    }
     return ep.showId == showIdFilter;
   }
 
@@ -117,7 +120,10 @@ class FavoritesBody extends StatefulWidget {
     FavoritesManager manager, {
     String? showIdFilter,
   }) {
-    final isScoped = showIdFilter == 'dbku';
+    final isScopedDuboku = showIdFilter == 'dbku';
+    final isScopedKubb = showIdFilter == 'kubb';
+    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
+    final isScoped = isScopedDuboku || isScopedKubb;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -128,14 +134,14 @@ class FavoritesBody extends StatefulWidget {
             Icon(Icons.warning_amber_rounded, color: AppColors.accentForeground, size: 24),
             const SizedBox(width: AppSpacing.sm),
             Text(
-              isScoped ? '清空獨播庫收藏？' : '清空所有收藏？',
+              isScoped ? '清空$scopedName收藏？' : '清空所有收藏？',
               style: TextStyle(color: AppColors.textPrimary, fontSize: 18),
             ),
           ],
         ),
         content: Text(
           isScoped
-              ? '確定要清空所有獨播庫收藏的影片嗎？不會影響其他電視節目收藏。'
+              ? '確定要清空所有$scopedName收藏的影片嗎？不會影響其他電視節目收藏。'
               : '確定要清空所有收藏的節目嗎？此操作將移除全部收藏項目。',
           style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
         ),
@@ -226,6 +232,9 @@ class _FavoritesBodyState extends State<FavoritesBody> {
         .where((ep) => FavoritesBody.matchesShowFilter(ep, widget.showIdFilter))
         .toList();
     final isScopedDuboku = widget.showIdFilter == 'dbku';
+    final isScopedKubb = widget.showIdFilter == 'kubb';
+    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
+    final isScoped = isScopedDuboku || isScopedKubb;
     if (favorites.isEmpty) {
       return Center(
         child: Padding(
@@ -249,13 +258,13 @@ class _FavoritesBodyState extends State<FavoritesBody> {
               ),
               const SizedBox(height: AppSpacing.lg),
               Text(
-                isScopedDuboku ? '尚未加入獨播庫收藏' : '尚未加入任何收藏',
+                isScoped ? '尚未加入$scopedName收藏' : '尚未加入任何收藏',
                 style: AppType.title3Semibold,
               ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                isScopedDuboku
-                    ? '在獨播庫影片詳情頁或播放器點擊收藏按鈕，即可快速整理喜愛的劇集！'
+                isScoped
+                    ? '在$scopedName影片詳情頁或播放器點擊收藏按鈕，即可快速整理喜愛的劇集！'
                     : '在首頁或播放器點擊收藏按鈕，即可集中整理喜愛的集數！',
                 textAlign: TextAlign.center,
                 style: AppType.body2Medium.copyWith(
@@ -275,7 +284,7 @@ class _FavoritesBodyState extends State<FavoritesBody> {
                 ),
                 icon: const Icon(Icons.explore_outlined, size: 18),
                 label: Text(
-                  isScopedDuboku ? '返回瀏覽獨播庫' : '瀏覽節目清單',
+                  isScoped ? '返回瀏覽$scopedName' : '瀏覽節目清單',
                   style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
                 ),
                 onPressed: () => Navigator.of(context).pop(),
@@ -291,13 +300,16 @@ class _FavoritesBodyState extends State<FavoritesBody> {
       itemCount: favorites.length,
       itemBuilder: (context, index) {
         final ep = favorites[index];
-        final isDuboku = ep.showId == 'dbku' || ep.id.startsWith('dbku_');
+        final hasCatalogDetail = ep.showId == 'dbku' ||
+            ep.id.startsWith('dbku_') ||
+            ep.showId == 'kubb' ||
+            ep.id.startsWith('kubb_');
         return YouTubeEpisodeCard(
           key: ValueKey('fav_${ep.id}'),
           episode: ep,
           onPlayTapped: () => _playEpisode(ep, 0),
           onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-          onDetailTapped: (isDuboku && widget.onOpenDetail != null) ? () => widget.onOpenDetail!(ep) : null,
+          onDetailTapped: (hasCatalogDetail && widget.onOpenDetail != null) ? () => widget.onOpenDetail!(ep) : null,
           onShareTapped: () => showShareDialog(context, ep),
         );
       },

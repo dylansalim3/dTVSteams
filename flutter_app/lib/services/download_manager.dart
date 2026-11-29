@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
 import '../duboku/duboku_service.dart';
+import '../kubb/kubb_service.dart';
 import 'settings_manager.dart';
 
 enum DownloadStatus { idle, downloading, paused, completed, failed }
@@ -387,8 +388,8 @@ class DownloadManager extends ChangeNotifier {
             title = (matchWithoutShow.group(2) ?? '').replaceAll('_', ' ');
             partLabel = (matchWithoutShow.group(3) ?? 'Part 1').replaceAll('_', ' ');
             showId = CatalogParser.detectShowId(title);
-          } else if (isTs && fileName.startsWith('dbku_')) {
-            showId = 'dbku';
+          } else if (isTs && (fileName.startsWith('dbku_') || fileName.startsWith('kubb_'))) {
+            showId = fileName.startsWith('kubb_') ? 'kubb' : 'dbku';
             final stem = fileName.substring(0, fileName.length - 3);
             final parts = stem.split('_');
             if (parts.length >= 3) {
@@ -751,8 +752,10 @@ class DownloadManager extends ChangeNotifier {
       final sanitizedPart = part.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
       final isHlsHint = showId == 'dbku' ||
+          showId == 'kubb' ||
           part.url.contains('dbku.tv') ||
           part.url.contains('dbkk.cc') ||
+          part.url.contains('kubb.tv') ||
           part.streamUrl.toLowerCase().contains('.m3u8');
       final initialExt = isHlsHint ? '.ts' : '.mp4';
       final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
@@ -830,21 +833,25 @@ class DownloadManager extends ChangeNotifier {
         IOSink? sink;
 
         try {
-          // 1. Resolve live direct MP4 stream URL (fresh resolve on retry handles expired CDN tokens)
+          // 1. Resolve live direct MP4/HLS stream URL (fresh resolve on retry handles expired CDN tokens)
           String? streamUrl;
           if (part.url.isNotEmpty) {
             try {
-              final res = await activeClient
-                  .get(
-                    Uri.parse(part.url),
-                    headers: {
-                      'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
-                      'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-                    },
-                  )
-                  .timeout(const Duration(seconds: 8));
-              if (res.statusCode == 200) {
-                streamUrl = CatalogParser.parseStreamUrl(res.body);
+              if (part.url.contains('kubb.tv/play/')) {
+                streamUrl = await KubbService(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else {
+                final res = await activeClient
+                    .get(
+                      Uri.parse(part.url),
+                      headers: {
+                        'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
+                        'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                      },
+                    )
+                    .timeout(const Duration(seconds: 8));
+                if (res.statusCode == 200) {
+                  streamUrl = CatalogParser.parseStreamUrl(res.body);
+                }
               }
             } catch (_) {}
           }
@@ -861,6 +868,9 @@ class DownloadManager extends ChangeNotifier {
             throw Exception('無法取得下載串流位址');
           }
 
+          final isKubbStream = showId == 'kubb' ||
+              part.url.contains('kubb.tv') ||
+              streamUrl.contains('kubb.tv');
           final isDbkkStream = part.url.contains('dbkk.cc') ||
               streamUrl.contains('dbkk.cc');
           final isDubokuStream = isDbkkStream ||
@@ -869,9 +879,12 @@ class DownloadManager extends ChangeNotifier {
               streamUrl.contains('dbokutv.com') ||
               streamUrl.contains('dbku.tv');
           final streamHeaders = {
-            'Referer': isDbkkStream
-                ? 'https://www.dbkk.cc/'
-                : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'),
+            'Referer': isKubbStream
+                ? 'https://www.kubb.tv/'
+                : (isDbkkStream
+                    ? 'https://www.dbkk.cc/'
+                    : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')),
+            if (isKubbStream) 'Origin': 'https://www.kubb.tv',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };
 

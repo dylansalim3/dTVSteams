@@ -15,6 +15,7 @@ import 'ui/app_tokens.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
+import 'ui/kubb_screen.dart';
 import 'ui/player_screen.dart';
 import 'ui/share_dialog.dart';
 
@@ -286,85 +287,124 @@ class _HomeScreenState extends State<HomeScreen> {
       builder: (ctx) {
         AppColors.watch(ctx);
         final bottomInset = MediaQuery.of(ctx).padding.bottom;
-        return Container(
-          decoration: BoxDecoration(
-            color: AppColors.surfaceSecondary,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
-            border: Border(
-              top: BorderSide(color: AppColors.borderSubtle),
-            ),
+        return ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
           ),
-          child: SafeArea(
-            top: true,
-            bottom: true,
-            minimum: const EdgeInsets.only(top: AppSpacing.sm),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                AppSpacing.lg + 4,
-                AppSpacing.sm,
-                AppSpacing.lg + 4,
-                (bottomInset + AppSpacing.xl) / 2,
+          child: Container(
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSecondary,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+              border: Border(
+                top: BorderSide(color: AppColors.borderSubtle),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                      decoration: BoxDecoration(
-                        color: AppColors.borderDefault,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                    ),
-                  ),
-                  // Header
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Expanded(
-                        child: Row(
-                          children: [
-                            Container(
-                              width: 32,
-                              height: 32,
-                              decoration: BoxDecoration(
-                                color: AppColors.accentSoft,
-                                borderRadius: BorderRadius.circular(AppRadius.sm),
-                                border: Border.all(
-                                  color: AppColors.accent.withValues(alpha: 0.35),
-                                ),
-                              ),
-                              child: Icon(Icons.tv_rounded, color: AppColors.accent, size: 18),
-                            ),
-                            const SizedBox(width: AppSpacing.md - 2),
-                            Flexible(
-                              child: Text(
-                                '切換節目頻道 (Channels)',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: AppType.title3Semibold,
-                              ),
-                            ),
-                          ],
+            ),
+            child: SafeArea(
+              top: true,
+              bottom: true,
+              minimum: const EdgeInsets.only(top: AppSpacing.sm),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  AppSpacing.lg + 4,
+                  AppSpacing.sm,
+                  AppSpacing.lg + 4,
+                  (bottomInset + AppSpacing.xl) / 2,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                        decoration: BoxDecoration(
+                          color: AppColors.borderDefault,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                       ),
-                      IconButton(
-                        icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 20),
-                        onPressed: () => Navigator.pop(ctx),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: AppSpacing.xs + 2),
-                  Text(
-                    '選擇您想觀賞的綜藝節目，各頻道具備獨立集數清單與分頁快取',
-                    style: AppType.bodyRegular.copyWith(fontSize: 13),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  // Channel List
-                  ...ShowChannels.all.map((ch) {
+                    ),
+                    // Header
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Expanded(
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 32,
+                                height: 32,
+                                decoration: BoxDecoration(
+                                  color: AppColors.accentSoft,
+                                  borderRadius: BorderRadius.circular(AppRadius.sm),
+                                  border: Border.all(
+                                    color: AppColors.accent.withValues(alpha: 0.35),
+                                  ),
+                                ),
+                                child: Icon(Icons.tv_rounded, color: AppColors.accent, size: 18),
+                              ),
+                              const SizedBox(width: AppSpacing.md - 2),
+                              Flexible(
+                                child: Text(
+                                  '切換節目頻道 (Channels)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.title3Semibold,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 20),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xs + 2),
+                    Text(
+                      '選擇您想觀賞的綜藝節目，各頻道具備獨立集數清單與分頁快取',
+                      style: AppType.bodyRegular.copyWith(fontSize: 13),
+                    ),
+                    const SizedBox(height: AppSpacing.lg),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _buildPortalChannelCard(
+                            key: const Key('duboku_entry_button'),
+                            emoji: '🎬',
+                            title: '獨播庫',
+                            subtitle: 'Duboku · 港劇 / 陸劇',
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _openDuboku();
+                            },
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: _buildPortalChannelCard(
+                            key: const Key('kubb_entry_button'),
+                            emoji: '🎥',
+                            title: '酷播',
+                            subtitle: 'Kubb TV · 港劇 / 影劇',
+                            onTap: () {
+                              Navigator.pop(ctx);
+                              _openKubb();
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            // Channel List
+                            ...ShowChannels.all.map((ch) {
                     final isSelected = ch.id == currentChannel.id;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -459,96 +499,87 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   }),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                    child: Material(
-                      color: AppColors.surfaceRaised,
-                      borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                      child: InkWell(
-                        key: const Key('duboku_entry_button'),
-                        borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _openDuboku();
-                        },
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.lg,
-                            vertical: AppSpacing.md,
-                          ),
-                          decoration: BoxDecoration(
-                            borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                            border: Border.all(color: AppColors.borderSubtle),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 38,
-                                height: 38,
-                                alignment: Alignment.center,
-                                decoration: BoxDecoration(
-                                  color: AppColors.accentSoft,
-                                  borderRadius: BorderRadius.circular(AppRadius.control),
-                                  border: Border.all(
-                                    color: AppColors.accent.withValues(alpha: 0.45),
-                                  ),
-                                ),
-                                child: const Text('🎬', style: TextStyle(fontSize: 18)),
-                              ),
-                              const SizedBox(width: AppSpacing.md + 2),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Flexible(
-                                          child: Text(
-                                            '獨播庫',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppType.headlineMedium.copyWith(fontWeight: FontWeight.w600),
-                                          ),
-                                        ),
-                                        const SizedBox(width: AppSpacing.sm),
-                                        Flexible(
-                                          child: Text(
-                                            'Duboku TV',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: AppType.caption1Regular.copyWith(
-                                              color: AppColors.textSecondary,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '港劇 · 陸劇 · 日韓劇 · 台泰劇 · 綜藝 · 電影 · 動漫 · 短劇',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: AppType.caption1Regular.copyWith(
-                                        color: AppColors.textSecondary,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 20),
-                            ],
-                          ),
+                          ],
                         ),
                       ),
                     ),
-                  ),
                 ],
               ),
             ),
           ),
-        );
+        ),
+      );
   },
 );
+  }
+
+  Widget _buildPortalChannelCard({
+    required Key key,
+    required String emoji,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: AppColors.surfaceRaised,
+      borderRadius: BorderRadius.circular(AppRadius.control + 2),
+      child: InkWell(
+        key: key,
+        borderRadius: BorderRadius.circular(AppRadius.control + 2),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm + 2,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.control + 2),
+            border: Border.all(color: AppColors.borderSubtle),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: AppColors.accentSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.45)),
+                ),
+                child: Text(emoji, style: const TextStyle(fontSize: 16)),
+              ),
+              const SizedBox(width: AppSpacing.sm + 2),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.headlineMedium.copyWith(fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.caption1Regular.copyWith(
+                        color: AppColors.textSecondary,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 18),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> goToPage(int page) async {
@@ -665,6 +696,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const DubokuScreen(),
+      ),
+    );
+  }
+
+  void _openKubb() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const KubbScreen(),
       ),
     );
   }

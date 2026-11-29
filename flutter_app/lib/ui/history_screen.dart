@@ -108,6 +108,11 @@ class HistoryBody extends StatefulWidget {
           r.episode?.showId == 'dbku' ||
           r.showName == '獨播庫';
     }
+    if (showIdFilter == 'kubb') {
+      return r.episodeId.startsWith('kubb_') ||
+          r.episode?.showId == 'kubb' ||
+          r.showName == '酷播';
+    }
     return r.episode?.showId == showIdFilter;
   }
 
@@ -116,7 +121,10 @@ class HistoryBody extends StatefulWidget {
     PlaybackHistoryManager manager, {
     String? showIdFilter,
   }) {
-    final isScoped = showIdFilter == 'dbku';
+    final isScopedDuboku = showIdFilter == 'dbku';
+    final isScopedKubb = showIdFilter == 'kubb';
+    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
+    final isScoped = isScopedDuboku || isScopedKubb;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -127,14 +135,14 @@ class HistoryBody extends StatefulWidget {
             Icon(Icons.warning_amber_rounded, color: AppColors.accentForeground, size: 24),
             const SizedBox(width: AppSpacing.sm),
             Text(
-              isScoped ? '清空獨播庫觀看紀錄？' : '清空所有歷史紀錄？',
+              isScoped ? '清空$scopedName觀看紀錄？' : '清空所有歷史紀錄？',
               style: TextStyle(color: AppColors.textPrimary, fontSize: 18),
             ),
           ],
         ),
         content: Text(
           isScoped
-              ? '確定要清空所有獨播庫的觀看紀錄嗎？不會影響其他電視節目觀看紀錄。'
+              ? '確定要清空所有$scopedName的觀看紀錄嗎？不會影響其他電視節目觀看紀錄。'
               : '確定要清空所有的觀看紀錄嗎？此操作將清除所有集數的播放進度與暫存時間戳。',
           style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
         ),
@@ -294,6 +302,9 @@ class _HistoryBodyState extends State<HistoryBody> {
 
   Widget _buildEmptyState() {
     final isScopedDuboku = widget.showIdFilter == 'dbku';
+    final isScopedKubb = widget.showIdFilter == 'kubb';
+    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
+    final isScoped = isScopedDuboku || isScopedKubb;
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32.0),
@@ -316,13 +327,13 @@ class _HistoryBodyState extends State<HistoryBody> {
             ),
             const SizedBox(height: AppSpacing.lg),
             Text(
-              isScopedDuboku ? '尚無獨播庫觀看紀錄' : '尚無觀看歷史紀錄',
+              isScoped ? '尚無$scopedName觀看紀錄' : '尚無觀看歷史紀錄',
               style: AppType.title3Semibold,
             ),
             const SizedBox(height: AppSpacing.sm),
             Text(
-              isScopedDuboku
-                  ? '您播放過的任何獨播庫影片與集數都會自動記錄在這裡，隨時一鍵續播。'
+              isScoped
+                  ? '您播放過的任何$scopedName影片與集數都會自動記錄在這裡，隨時一鍵續播。'
                   : '您播放過的任何精彩節目與分段都會自動記錄在這裡，隨時隨地一鍵續播。',
               textAlign: TextAlign.center,
               style: AppType.body2Medium.copyWith(
@@ -344,7 +355,7 @@ class _HistoryBodyState extends State<HistoryBody> {
               ),
               icon: const Icon(Icons.explore_outlined, size: 18),
               label: Text(
-                isScopedDuboku ? '返回瀏覽獨播庫' : '開始探索節目',
+                isScoped ? '返回瀏覽$scopedName' : '開始探索節目',
                 style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
               ),
               onPressed: () => Navigator.of(context).pop(),
@@ -648,7 +659,9 @@ class _HistoryBodyState extends State<HistoryBody> {
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.onOpenDetail != null && HistoryBody.matchesShowFilter(record, 'dbku'))
+                    if (widget.onOpenDetail != null &&
+                        (HistoryBody.matchesShowFilter(record, 'dbku') ||
+                            HistoryBody.matchesShowFilter(record, 'kubb')))
                       IconButton(
                         icon: Container(
                           width: AppCardTokens.actionVisualSize,
