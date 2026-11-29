@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -17,7 +16,6 @@ import 'favorites_screen.dart';
 import 'history_screen.dart';
 import 'kubb_screen.dart';
 import 'player_screen.dart';
-import 'share_dialog.dart';
 import 'storage_location_sheet.dart';
 
 class DownloadsScreen extends StatefulWidget {
@@ -134,26 +132,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  void _shareEpisode(CatalogEpisode ep) {
-    final showId = ep.showId.isNotEmpty
-        ? ep.showId
-        : CatalogParser.detectShowId('${ep.title} ${ep.id}');
-    File? localFile;
-    for (final p in ep.parts) {
-      final f = _manager.getLocalFile(ep.id, p.label, showId: showId, title: ep.title);
-      if (f != null && f.existsSync()) {
-        localFile = f;
-        break;
-      }
-    }
-
-    showShareDialog(
-      context,
-      ep,
-      localFilePath: localFile?.path,
     );
   }
 
@@ -718,7 +696,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
                     onDetailTapped: hasDetail ? () => _openCatalogDetailFromEpisode(ep) : null,
                     onDeleteTapped: () => _confirmDeleteEpisode(ep),
-                    onShareTapped: () => _shareEpisode(ep),
                   );
                 },
                 childCount: episodes.length,

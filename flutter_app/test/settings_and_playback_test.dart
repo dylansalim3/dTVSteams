@@ -1,12 +1,42 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:video_player/video_player.dart';
 import 'package:dtvsteams/catalog/parser.dart';
+import 'package:dtvsteams/main.dart';
 import 'package:dtvsteams/services/playback_bridge.dart';
 import 'package:dtvsteams/services/settings_manager.dart';
 import 'package:dtvsteams/services/update_manager.dart';
 import 'package:dtvsteams/ui/about_update_dialog.dart';
+import 'package:dtvsteams/ui/duboku_screen.dart';
+import 'package:dtvsteams/ui/kubb_screen.dart';
 import 'package:dtvsteams/ui/player_screen.dart';
+
+class _FakeVideoPlayerController extends VideoPlayerController {
+  _FakeVideoPlayerController()
+      : super.networkUrl(Uri.parse('https://example.com/test.mp4')) {
+    value = VideoPlayerValue(
+      duration: const Duration(minutes: 45),
+      size: const Size(1280, 720),
+      position: const Duration(seconds: 1),
+      isInitialized: true,
+      isPlaying: true,
+    );
+  }
+
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> play() async {}
+  @override
+  Future<void> pause() async {}
+  @override
+  Future<void> seekTo(Duration position) async {
+    value = value.copyWith(position: position);
+  }
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -17,6 +47,7 @@ void main() {
       manager.resetForTesting();
       expect(manager.backgroundPlay, isTrue);
       expect(manager.keepScreenAwake, isTrue);
+      expect(manager.defaultHomePage, DefaultHomePage.tvShows);
     });
 
     test('Toggling settings updates values and notifies listeners', () async {
@@ -56,6 +87,14 @@ void main() {
       expect(manager.themeBrightness, Brightness.dark);
       expect(manager.activeTheme.brightness, Brightness.dark);
       expect(notifyCount, 5);
+
+      await manager.setDefaultHomePage(DefaultHomePage.kubb);
+      expect(manager.defaultHomePage, DefaultHomePage.kubb);
+      expect(notifyCount, 6);
+
+      await manager.setDefaultHomePage(DefaultHomePage.duboku);
+      expect(manager.defaultHomePage, DefaultHomePage.duboku);
+      expect(notifyCount, 7);
     });
   });
 
@@ -162,10 +201,30 @@ void main() {
       expect(switches[1].value, isTrue);
       expect(switches[2].value, isTrue);
 
-      // Tap to toggle background play off
+      // Scroll and tap to toggle background play off
+      await tester.ensureVisible(find.byType(Switch).first);
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(settingsManager.backgroundPlay, isFalse);
+
+      // Default homepage selector renders all 3 pages and updates SettingsManager
+      await tester.ensureVisible(find.byKey(const ValueKey('default_home_kubb')));
+      await tester.pumpAndSettle();
+      expect(find.text('預設首頁 (Default Homepage)'), findsOneWidget);
+      expect(find.byKey(const ValueKey('default_home_tv')), findsOneWidget);
+      expect(find.byKey(const ValueKey('default_home_duboku')), findsOneWidget);
+      expect(find.byKey(const ValueKey('default_home_kubb')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('default_home_kubb')));
+      await tester.pumpAndSettle();
+      expect(settingsManager.defaultHomePage, DefaultHomePage.kubb);
+
+      await tester.tap(find.byKey(const ValueKey('default_home_duboku')));
+      await tester.pumpAndSettle();
+      expect(settingsManager.defaultHomePage, DefaultHomePage.duboku);
+
+      settingsManager.resetForTesting();
 
       // Verify SafeArea has top: true for status bar and notch clearance
       final safeAreas = tester.widgetList<SafeArea>(find.byType(SafeArea)).toList();
@@ -243,6 +302,69 @@ void main() {
       await tester.pump(const Duration(milliseconds: 800));
       expect(find.text('+10 秒'), findsNothing);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Skip intro (30s) pill displays only for 5s upon entering PlayerScreen',
+        (WidgetTester tester) async {
+      final fakeController = _FakeVideoPlayerController();
+
+      final testEp = CatalogEpisode(
+        id: 'https://srgoideas.com/skip_intro_5s/',
+        title: '綜藝玩很大 2026-11-29 5秒跳過片頭測試',
+        date: '2026-11-29',
+        url: 'https://srgoideas.com/skip_intro_5s/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/skip_intro_5s/1'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: testEp,
+          initialPartIndex: 0,
+          testController: fakeController,
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Visible right after entering player and playback initializes
+      expect(find.text('跳過片頭 (30s)'), findsOneWidget);
+
+      // Still visible after 4 seconds
+      await tester.pump(const Duration(seconds: 4));
+      expect(find.text('跳過片頭 (30s)'), findsOneWidget);
+
+      // Automatically hidden once the 5s window elapses
+      await tester.pump(const Duration(seconds: 2));
+      expect(find.text('跳過片頭 (30s)'), findsNothing);
+    });
+
+    testWidgets('HomeScreen launches Duboku or Kubb directly when set as default homepage',
+        (WidgetTester tester) async {
+      final settings = SettingsManager();
+      addTearDown(settings.resetForTesting);
+
+      settings.resetForTesting(defaultHomePage: DefaultHomePage.kubb);
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('kubb_app'),
+          home: HomeScreen(key: ValueKey('kubb_home'), autoRefresh: false),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(KubbScreen), findsOneWidget);
+
+      settings.resetForTesting(defaultHomePage: DefaultHomePage.duboku);
+      await tester.pumpWidget(
+        const MaterialApp(
+          key: ValueKey('duboku_app'),
+          home: HomeScreen(key: ValueKey('duboku_home'), autoRefresh: false),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byType(DubokuScreen), findsOneWidget);
     });
   });
 }

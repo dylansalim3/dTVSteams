@@ -5,7 +5,6 @@ import '../services/favorites_manager.dart';
 import 'app_tokens.dart';
 import 'episode_card.dart';
 import 'player_screen.dart';
-import 'share_dialog.dart';
 
 class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key});
@@ -310,7 +309,6 @@ class _FavoritesBodyState extends State<FavoritesBody> {
           onPlayTapped: () => _playEpisode(ep, 0),
           onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
           onDetailTapped: (hasCatalogDetail && widget.onOpenDetail != null) ? () => widget.onOpenDetail!(ep) : null,
-          onShareTapped: () => showShareDialog(context, ep),
         );
       },
     );

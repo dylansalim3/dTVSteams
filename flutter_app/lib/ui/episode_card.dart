@@ -10,7 +10,6 @@ import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
-import 'share_dialog.dart';
 
 /// Segmented Single-Border Circular Progress Download Icon (3-piece pie border)
 /// Slice 1 (Top-Right): Part 1
@@ -754,24 +753,6 @@ void showDownloadSelectionSheet(
                                         padding: EdgeInsets.zero,
                                         constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                                         style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                                        icon: Icon(Icons.share_outlined, color: AppColors.textSecondary, size: 19),
-                                        tooltip: '分享此分段影片',
-                                        onPressed: () {
-                                          final localFile = downloadManager.getLocalFile(
-                                              episode.id, p.label,
-                                              showId: showId, title: episode.title);
-                                          showShareDialog(
-                                            context,
-                                            episode,
-                                            partIndex: i,
-                                            localFilePath: localFile?.path,
-                                          );
-                                        },
-                                      ),
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                                        style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                                         icon: Icon(Icons.play_circle_fill, color: AppColors.success, size: 24),
                                         tooltip: '播放本機離線檔案',
                                         onPressed: () {
@@ -981,7 +962,6 @@ class YouTubeEpisodeCard extends StatelessWidget {
   final VoidCallback onPlayTapped;
   final Function(int) onPartTapped;
   final VoidCallback? onDeleteTapped;
-  final VoidCallback? onShareTapped;
   final VoidCallback? onDetailTapped;
   final bool isDownloadView;
 
@@ -991,7 +971,6 @@ class YouTubeEpisodeCard extends StatelessWidget {
     required this.onPlayTapped,
     required this.onPartTapped,
     this.onDeleteTapped,
-    this.onShareTapped,
     this.onDetailTapped,
     this.isDownloadView = false,
   });
@@ -1301,13 +1280,6 @@ class YouTubeEpisodeCard extends StatelessWidget {
                   tooltip: '查看詳情與全集',
                   onPressed: onDetailTapped!,
                 ),
-              if (onShareTapped != null)
-                _buildCardActionButton(
-                  icon: Icons.share_outlined,
-                  color: AppColors.textSecondary,
-                  tooltip: '分享此集影片',
-                  onPressed: onShareTapped!,
-                ),
               if (isDownloadView && onDeleteTapped != null)
                 _buildCardActionButton(
                   icon: Icons.delete_outline,
@@ -1460,6 +1432,39 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                         : (isPartWatched ? AppColors.success : AppColors.textPrimary)),
                               ),
                             ),
+                            if (isDownloadView && (isPartDown || isPartDownloading || isPartFailed)) ...[
+                              const SizedBox(width: 4),
+                              Tooltip(
+                                message: isPartDownloading
+                                    ? '取消並刪除 ${p.label}'
+                                    : '刪除 ${p.label} 離線檔案',
+                                child: InkWell(
+                                  key: ValueKey('delete_part_${p.label}'),
+                                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                                  onTap: () => _confirmDeletePart(
+                                    dialogContext: context,
+                                    messenger: ScaffoldMessenger.of(context),
+                                    downloadManager: downloadManager,
+                                    episode: episode,
+                                    part: p,
+                                    showId: showId,
+                                    isDownloading: isPartDownloading,
+                                    isFailed: isPartFailed,
+                                    onDeleted: () {},
+                                  ),
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(2),
+                                    child: Icon(
+                                      Icons.close_rounded,
+                                      size: 13,
+                                      color: isPartDown
+                                          ? AppColors.success
+                                          : (isPartFailed ? AppColors.warning : AppColors.textSecondary),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ],
                         ),
                       ),

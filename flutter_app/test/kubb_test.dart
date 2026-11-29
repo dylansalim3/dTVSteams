@@ -567,6 +567,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('玫瑰战争(粤语)'), findsOneWidget);
+
+      // Verify Kubb left navbar matches HomeScreen (`[dTV] STEAMS` + channel selector pill)
+      expect(find.text('dTV'), findsOneWidget);
+      await tester.tap(find.text('酷播'));
+      await tester.pumpAndSettle();
+      expect(find.text('切換節目頻道 (Channels)'), findsOneWidget);
     });
   });
 }

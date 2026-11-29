@@ -9,8 +9,11 @@ import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
 import 'app_tokens.dart';
+import 'channel_switcher.dart';
 import 'downloads_screen.dart';
+import 'duboku_screen.dart';
 import 'player_screen.dart';
+import '../main.dart';
 
 enum _KubbBrowseMode { home, category, search }
 
@@ -491,12 +494,185 @@ class _KubbScreenState extends State<KubbScreen> {
     }
   }
 
-  String get _headerSubtitle {
-    return switch (_mode) {
-      _KubbBrowseMode.home => 'kubb.tv · 精選推薦',
-      _KubbBrowseMode.category => 'kubb.tv · ${_selectedCategory.name}',
-      _KubbBrowseMode.search => '搜尋「$_activeSearchQuery」',
-    };
+  void _showChannelPicker() {
+    showUnifiedChannelPicker(
+      context: context,
+      activeId: 'kubb',
+      onSelectShow: (ch) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => HomeScreen(initialChannelId: ch.id)),
+          (_) => false,
+        );
+      },
+      onSelectDuboku: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const DubokuScreen()),
+        );
+      },
+      onSelectKubb: () {},
+    );
+  }
+
+  Widget _buildTopBar() {
+    final isDrillDown = widget.initialCategoryId != null ||
+        widget.initialFilter != null ||
+        (widget.initialSearchQuery?.trim().isNotEmpty ?? false);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenWidth = constraints.maxWidth;
+        final isCompact = screenWidth < 370;
+        final isMedium = screenWidth < 430;
+        final btnConstraints = BoxConstraints(
+          minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
+          minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
+        );
+        final iconBtnStyle = IconButton.styleFrom(
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: Size.zero,
+        );
+
+        return Container(
+          decoration: BoxDecoration(
+            color: AppColors.surfaceSecondary,
+            border: Border(bottom: BorderSide(color: AppColors.borderSeparator)),
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 8.0 : (isMedium ? 12.0 : 16.0),
+            vertical: 10.0,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              BrandChannelNavbarLeft(
+                emoji: '🎥',
+                label: '酷播',
+                onSwitcherTap: _showChannelPicker,
+                isCompact: isCompact,
+                isMedium: isMedium,
+                onBack: isDrillDown ? () => Navigator.of(context).pop() : null,
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: btnConstraints.minWidth,
+                    height: btnConstraints.minHeight,
+                    child: IconButton(
+                      key: const Key('kubb_search_nav_btn'),
+                      style: iconBtnStyle,
+                      padding: EdgeInsets.zero,
+                      constraints: btnConstraints,
+                      icon: Icon(
+                        _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
+                        size: 20,
+                        color: (_showSearchBar || _activeSearchQuery.isNotEmpty)
+                            ? AppColors.accentForeground
+                            : AppColors.textSecondary,
+                      ),
+                      tooltip: '搜尋酷播',
+                      onPressed: () {
+                        setState(() => _showSearchBar = !_showSearchBar);
+                        if (!_showSearchBar && _mode == _KubbBrowseMode.search) {
+                          _clearSearch();
+                        }
+                      },
+                    ),
+                  ),
+                  ListenableBuilder(
+                    listenable: _downloadManager,
+                    builder: (context, _) {
+                      final activeCount = _downloadManager.activeDownloads
+                          .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
+                          .length;
+                      final downloadedCount = _downloadManager.completedDownloads
+                          .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
+                          .length;
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          SizedBox(
+                            width: btnConstraints.minWidth,
+                            height: btnConstraints.minHeight,
+                            child: IconButton(
+                              key: const Key('kubb_downloads_nav_btn'),
+                              style: iconBtnStyle,
+                              padding: EdgeInsets.zero,
+                              constraints: btnConstraints,
+                              icon: Icon(
+                                Icons.folder_special,
+                                size: 20,
+                                color: (activeCount > 0 || downloadedCount > 0)
+                                    ? AppColors.accentForeground
+                                    : AppColors.textSecondary,
+                              ),
+                              tooltip: '酷播媒體庫（下載 / 收藏 / 紀錄）',
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (activeCount > 0)
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: IgnorePointer(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent,
+                                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                                  ),
+                                  constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    activeCount > 99 ? '99+' : '$activeCount',
+                                    style: TextStyle(
+                                      color: AppColors.onAccent,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  ListenableBuilder(
+                    listenable: _updateManager,
+                    builder: (context, _) {
+                      return SizedBox(
+                        width: btnConstraints.minWidth,
+                        height: btnConstraints.minHeight,
+                        child: IconButton(
+                          key: const Key('kubb_settings_nav_btn'),
+                          style: iconBtnStyle,
+                          padding: EdgeInsets.zero,
+                          constraints: btnConstraints,
+                          icon: Icon(
+                            _updateManager.updateAvailable ? Icons.system_update_alt : Icons.settings_outlined,
+                            size: 20,
+                            color: _updateManager.updateAvailable ? AppColors.accentForeground : AppColors.textSecondary,
+                          ),
+                          tooltip: '設定與關於',
+                          onPressed: () => AboutUpdateDialog.show(context, _updateManager),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 
   @override
@@ -506,140 +682,16 @@ class _KubbScreenState extends State<KubbScreen> {
       value: AppSystemUi.normalOverlayStyle,
       child: Scaffold(
         backgroundColor: AppColors.canvas,
-        appBar: AppBar(
-          backgroundColor: AppColors.surfaceSecondary,
-          elevation: 0,
-          scrolledUnderElevation: 0,
-          titleSpacing: 0,
-          bottom: PreferredSize(
-            preferredSize: const Size.fromHeight(1),
-            child: Divider(color: AppColors.borderSeparator, height: 1),
-          ),
-          leading: IconButton(
-            icon: Icon(Icons.arrow_back_rounded, color: AppColors.textPrimary),
-            tooltip: '返回首頁',
-            onPressed: () => Navigator.of(context).pop(),
-          ),
-          title: Row(
+        body: SafeArea(
+          child: Column(
             children: [
-              const Text('🎥', style: TextStyle(fontSize: 18)),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text('酷播', style: AppType.title3Semibold, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    Text(
-                      _headerSubtitle,
-                      style: AppType.caption1Regular.copyWith(color: AppColors.textSecondary, fontSize: 11),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ],
-                ),
-              ),
+              _buildTopBar(),
+              if (_showSearchBar) _buildSearchBar(),
+              _buildNavStrip(),
+              if (_mode == _KubbBrowseMode.category) _buildSortAndFilterBar(),
+              Expanded(child: _buildBody()),
             ],
           ),
-          actions: [
-            IconButton(
-              key: const Key('kubb_search_nav_btn'),
-              icon: Icon(
-                _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
-                size: 20,
-                color: (_showSearchBar || _activeSearchQuery.isNotEmpty)
-                    ? AppColors.accentForeground
-                    : AppColors.textSecondary,
-              ),
-              tooltip: '搜尋酷播',
-              onPressed: () {
-                setState(() => _showSearchBar = !_showSearchBar);
-                if (!_showSearchBar && _mode == _KubbBrowseMode.search) {
-                  _clearSearch();
-                }
-              },
-            ),
-            ListenableBuilder(
-              listenable: _downloadManager,
-              builder: (context, _) {
-                final activeCount = _downloadManager.activeDownloads
-                    .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
-                    .length;
-                final downloadedCount = _downloadManager.completedDownloads
-                    .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
-                    .length;
-                return Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    IconButton(
-                      key: const Key('kubb_downloads_nav_btn'),
-                      icon: Icon(
-                        Icons.folder_special,
-                        size: 20,
-                        color: (activeCount > 0 || downloadedCount > 0)
-                            ? AppColors.accentForeground
-                            : AppColors.textSecondary,
-                      ),
-                      tooltip: '酷播媒體庫（下載 / 收藏 / 紀錄）',
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute(
-                          builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
-                        ),
-                      ),
-                    ),
-                    if (activeCount > 0)
-                      Positioned(
-                        top: 4,
-                        right: 4,
-                        child: IgnorePointer(
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: AppColors.accent,
-                              borderRadius: BorderRadius.circular(AppRadius.pill),
-                            ),
-                            constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                            alignment: Alignment.center,
-                            child: Text(
-                              activeCount > 99 ? '99+' : '$activeCount',
-                              style: TextStyle(
-                                color: AppColors.onAccent,
-                                fontSize: 9.5,
-                                fontWeight: FontWeight.w700,
-                                height: 1.1,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                );
-              },
-            ),
-            ListenableBuilder(
-              listenable: _updateManager,
-              builder: (context, _) {
-                return IconButton(
-                  key: const Key('kubb_settings_nav_btn'),
-                  icon: Icon(
-                    _updateManager.updateAvailable ? Icons.system_update_alt : Icons.settings_outlined,
-                    size: 20,
-                    color: _updateManager.updateAvailable ? AppColors.accentForeground : AppColors.textSecondary,
-                  ),
-                  tooltip: '設定與關於',
-                  onPressed: () => AboutUpdateDialog.show(context, _updateManager),
-                );
-              },
-            ),
-          ],
-        ),
-        body: Column(
-          children: [
-            if (_showSearchBar) _buildSearchBar(),
-            _buildNavStrip(),
-            if (_mode == _KubbBrowseMode.category) _buildSortAndFilterBar(),
-            Expanded(child: _buildBody()),
-          ],
         ),
       ),
     );
@@ -1791,11 +1843,20 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                     ),
                                   ),
                                   clipBehavior: Clip.antiAlias,
-                                  child: CheckboxListTile(
-                                    value: done ? true : checked,
-                                    enabled: !done && !active,
-                                    activeColor: AppColors.accent,
-                                    secondary: done
+                                  child: ListTile(
+                                    dense: true,
+                                    onTap: (done || active)
+                                        ? null
+                                        : () {
+                                            setSheetState(() {
+                                              if (checked) {
+                                                selectedIndices.remove(idx);
+                                              } else {
+                                                selectedIndices.add(idx);
+                                              }
+                                            });
+                                          },
+                                    leading: done
                                         ? Icon(Icons.check_circle_rounded, color: AppColors.success)
                                         : (active
                                             ? SizedBox(
@@ -1807,11 +1868,23 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                                   color: AppColors.accent,
                                                 ),
                                               )
-                                            : null),
+                                            : Checkbox(
+                                                value: checked,
+                                                activeColor: AppColors.accent,
+                                                onChanged: (val) {
+                                                  setSheetState(() {
+                                                    if (val == true) {
+                                                      selectedIndices.add(idx);
+                                                    } else {
+                                                      selectedIndices.remove(idx);
+                                                    }
+                                                  });
+                                                },
+                                              )),
                                     title: Text(part.label, style: AppType.bodyMedium),
                                     subtitle: Text(
                                       done
-                                          ? '已下載至本機'
+                                          ? '已下載至本機${dlItem != null && dlItem.downloadedBytes > 0 ? " • ${_downloadManager.formatBytes(dlItem.downloadedBytes)}" : ""}'
                                           : (active
                                               ? '下載中...'
                                               : (failed ? '上次下載失敗 · 點擊重試' : 'HLS 串流下載 (.ts)')),
@@ -1821,15 +1894,29 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                             : (failed ? AppColors.warning : AppColors.textSecondary),
                                       ),
                                     ),
-                                    onChanged: (val) {
-                                      setSheetState(() {
-                                        if (val == true) {
-                                          selectedIndices.add(idx);
-                                        } else {
-                                          selectedIndices.remove(idx);
-                                        }
-                                      });
-                                    },
+                                    trailing: active
+                                        ? IconButton(
+                                            icon: Icon(Icons.pause_rounded, color: AppColors.textSecondary, size: 18),
+                                            tooltip: '暫停',
+                                            onPressed: () => _downloadManager.cancelDownload(
+                                              catalogEpisode.id,
+                                              part.label,
+                                              showId: 'kubb',
+                                              title: catalogEpisode.title,
+                                            ),
+                                          )
+                                        : (done
+                                            ? IconButton(
+                                                icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
+                                                tooltip: '刪除',
+                                                onPressed: () => _downloadManager.deleteDownload(
+                                                  catalogEpisode.id,
+                                                  part.label,
+                                                  showId: 'kubb',
+                                                  title: catalogEpisode.title,
+                                                ),
+                                              )
+                                            : null),
                                   ),
                                 ),
                               );

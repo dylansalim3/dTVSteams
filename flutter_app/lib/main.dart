@@ -12,17 +12,18 @@ import 'services/settings_manager.dart';
 import 'services/update_manager.dart';
 import 'ui/about_update_dialog.dart';
 import 'ui/app_tokens.dart';
+import 'ui/channel_switcher.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
 import 'ui/kubb_screen.dart';
 import 'ui/player_screen.dart';
-import 'ui/share_dialog.dart';
 
 export 'ui/episode_card.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SettingsManager().init();
   AppSystemUi.restoreNormalChrome();
   runApp(const DTVSteamsApp());
 }
@@ -73,7 +74,13 @@ class DTVSteamsApp extends StatelessWidget {
 class HomeScreen extends StatefulWidget {
   final bool autoRefresh;
   final List<CatalogEpisode>? initialEpisodes;
-  const HomeScreen({super.key, this.autoRefresh = true, this.initialEpisodes});
+  final String? initialChannelId;
+  const HomeScreen({
+    super.key,
+    this.autoRefresh = true,
+    this.initialEpisodes,
+    this.initialChannelId,
+  });
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -89,6 +96,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isLoading = true;
   bool isRefreshing = false;
   bool isLoadingPage = false;
+  bool _appliedDefaultHomePage = false;
   int currentPage = 1;
   CatalogEpisode? selectedEpisode;
 
@@ -107,6 +115,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialChannelId != null) {
+      currentChannel = ShowChannels.all.firstWhere(
+        (c) => c.id == widget.initialChannelId,
+        orElse: () => ShowChannels.defaultChannel,
+      );
+    }
     _downloadManager.addListener(_onDownloadUpdate);
     _downloadManager.init();
     _historyManager.addListener(_onDownloadUpdate);
@@ -115,9 +129,39 @@ class _HomeScreenState extends State<HomeScreen> {
     _updateManager.init();
     _favoritesManager.addListener(_onDownloadUpdate);
     _favoritesManager.init();
-    SettingsManager().init();
+    _initStartupHomePage();
     _loadCatalog();
     _checkRemoteUpdate();
+  }
+
+  Future<void> _initStartupHomePage() async {
+    if (!SettingsManager().isInitialized) {
+      await SettingsManager().init();
+    }
+    if (!mounted ||
+        _appliedDefaultHomePage ||
+        widget.initialEpisodes != null ||
+        widget.initialChannelId != null) {
+      return;
+    }
+    final target = SettingsManager().defaultHomePage;
+    if (target == DefaultHomePage.tvShows) return;
+    _appliedDefaultHomePage = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final route = ModalRoute.of(context);
+      if (route != null && !route.isCurrent) return;
+      final Widget screen = target == DefaultHomePage.duboku
+          ? const DubokuScreen()
+          : const KubbScreen();
+      Navigator.of(context).push(
+        PageRouteBuilder<void>(
+          transitionDuration: Duration.zero,
+          reverseTransitionDuration: const Duration(milliseconds: 220),
+          pageBuilder: (_, _, _) => screen,
+        ),
+      );
+    });
   }
 
   Future<void> _checkRemoteUpdate() async {
@@ -279,306 +323,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showChannelPicker() {
-    showModalBottomSheet(
+    showUnifiedChannelPicker(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      useSafeArea: true,
-      builder: (ctx) {
-        AppColors.watch(ctx);
-        final bottomInset = MediaQuery.of(ctx).padding.bottom;
-        return ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.85,
-          ),
-          child: Container(
-            decoration: BoxDecoration(
-              color: AppColors.surfaceSecondary,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
-              border: Border(
-                top: BorderSide(color: AppColors.borderSubtle),
-              ),
-            ),
-            child: SafeArea(
-              top: true,
-              bottom: true,
-              minimum: const EdgeInsets.only(top: AppSpacing.sm),
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(
-                  AppSpacing.lg + 4,
-                  AppSpacing.sm,
-                  AppSpacing.lg + 4,
-                  (bottomInset + AppSpacing.xl) / 2,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                        decoration: BoxDecoration(
-                          color: AppColors.borderDefault,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                      ),
-                    ),
-                    // Header
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Expanded(
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  color: AppColors.accentSoft,
-                                  borderRadius: BorderRadius.circular(AppRadius.sm),
-                                  border: Border.all(
-                                    color: AppColors.accent.withValues(alpha: 0.35),
-                                  ),
-                                ),
-                                child: Icon(Icons.tv_rounded, color: AppColors.accent, size: 18),
-                              ),
-                              const SizedBox(width: AppSpacing.md - 2),
-                              Flexible(
-                                child: Text(
-                                  '切換節目頻道 (Channels)',
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: AppType.title3Semibold,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        IconButton(
-                          icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 20),
-                          onPressed: () => Navigator.pop(ctx),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.xs + 2),
-                    Text(
-                      '選擇您想觀賞的綜藝節目，各頻道具備獨立集數清單與分頁快取',
-                      style: AppType.bodyRegular.copyWith(fontSize: 13),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _buildPortalChannelCard(
-                            key: const Key('duboku_entry_button'),
-                            emoji: '🎬',
-                            title: '獨播庫',
-                            subtitle: 'Duboku · 港劇 / 陸劇',
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _openDuboku();
-                            },
-                          ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: _buildPortalChannelCard(
-                            key: const Key('kubb_entry_button'),
-                            emoji: '🎥',
-                            title: '酷播',
-                            subtitle: 'Kubb TV · 港劇 / 影劇',
-                            onTap: () {
-                              Navigator.pop(ctx);
-                              _openKubb();
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: AppSpacing.md),
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            // Channel List
-                            ...ShowChannels.all.map((ch) {
-                    final isSelected = ch.id == currentChannel.id;
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                      child: Material(
-                        color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
-                        borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            _switchChannel(ch);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.lg,
-                              vertical: AppSpacing.md,
-                            ),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                              border: Border.all(
-                                color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-                                width: isSelected ? 1.5 : 1,
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 38,
-                                  height: 38,
-                                  alignment: Alignment.center,
-                                  decoration: BoxDecoration(
-                                    color: isSelected
-                                        ? AppColors.accent.withValues(alpha: 0.22)
-                                        : AppColors.surfacePrimary,
-                                    borderRadius: BorderRadius.circular(AppRadius.control),
-                                    border: Border.all(
-                                      color: isSelected
-                                          ? AppColors.accent.withValues(alpha: 0.45)
-                                          : AppColors.borderSubtle,
-                                    ),
-                                  ),
-                                  child: Text(ch.iconEmoji, style: const TextStyle(fontSize: 18)),
-                                ),
-                                const SizedBox(width: AppSpacing.md + 2),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Flexible(
-                                            child: Text(
-                                              ch.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppType.headlineMedium.copyWith(
-                                                fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: AppSpacing.sm),
-                                          Flexible(
-                                            child: Text(
-                                              ch.englishName,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppType.caption1Regular.copyWith(
-                                                color: AppColors.textSecondary,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 2),
-                                      Text(
-                                        ch.tagline,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: AppType.caption1Regular.copyWith(
-                                          color: AppColors.textSecondary,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                if (isSelected)
-                                  Icon(Icons.check_circle_rounded, color: AppColors.accent, size: 20),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ),
-      );
-  },
-);
-  }
-
-  Widget _buildPortalChannelCard({
-    required Key key,
-    required String emoji,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    return Material(
-      color: AppColors.surfaceRaised,
-      borderRadius: BorderRadius.circular(AppRadius.control + 2),
-      child: InkWell(
-        key: key,
-        borderRadius: BorderRadius.circular(AppRadius.control + 2),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + 2,
-          ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.control + 2),
-            border: Border.all(color: AppColors.borderSubtle),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 34,
-                height: 34,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: AppColors.accentSoft,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  border: Border.all(color: AppColors.accent.withValues(alpha: 0.45)),
-                ),
-                child: Text(emoji, style: const TextStyle(fontSize: 16)),
-              ),
-              const SizedBox(width: AppSpacing.sm + 2),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.headlineMedium.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 1),
-                    Text(
-                      subtitle,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.caption1Regular.copyWith(
-                        color: AppColors.textSecondary,
-                        fontSize: 11,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 18),
-            ],
-          ),
-        ),
-      ),
+      activeId: currentChannel.id,
+      onSelectShow: _switchChannel,
+      onSelectDuboku: _openDuboku,
+      onSelectKubb: _openKubb,
     );
   }
 
@@ -864,79 +614,12 @@ class _HomeScreenState extends State<HomeScreen> {
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
                         // Left Section: Brand Logo + Channel Switcher
-                        Flexible(
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: AppColors.accent,
-                                  borderRadius: BorderRadius.circular(AppRadius.badge),
-                                ),
-                                child: Text(
-                                  'dTV',
-                                  style: TextStyle(
-                                    color: AppColors.onAccent,
-                                    fontWeight: FontWeight.w800,
-                                    fontSize: 14,
-                                    letterSpacing: 0.6,
-                                  ),
-                                ),
-                              ),
-                              if (!isCompact) ...[
-                                const SizedBox(width: 6),
-                                Text(
-                                  'STEAMS',
-                                  style: AppType.body2Medium.copyWith(
-                                    fontWeight: FontWeight.w700,
-                                    letterSpacing: 1.2,
-                                  ),
-                                ),
-                              ],
-                              SizedBox(width: isCompact ? 6 : 10),
-
-                              // Channel Switcher Selector (BoardUI rounded-2lg control)
-                              Flexible(
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: isCompact ? 96 : (isMedium ? 116 : 165)),
-                                  child: TvFocusableButton(
-                                    onPressed: _showChannelPicker,
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.surfacePrimary,
-                                        borderRadius: BorderRadius.circular(AppRadius.control),
-                                        border: Border.all(color: AppColors.borderSubtle),
-                                        boxShadow: AppShadows.card,
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(currentChannel.iconEmoji, style: const TextStyle(fontSize: 12)),
-                                          const SizedBox(width: 5),
-                                          Flexible(
-                                            child: Text(
-                                              currentChannel.name,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppType.caption1Semibold,
-                                            ),
-                                          ),
-                                          const SizedBox(width: 2),
-                                          Icon(
-                                            Icons.arrow_drop_down,
-                                            color: AppColors.textSecondary,
-                                            size: 16,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
+                        BrandChannelNavbarLeft(
+                          emoji: currentChannel.iconEmoji,
+                          label: currentChannel.name,
+                          onSwitcherTap: _showChannelPicker,
+                          isCompact: isCompact,
+                          isMedium: isMedium,
                         ),
 
                         // Action Buttons: Downloads (Library), Settings
@@ -1298,7 +981,6 @@ class _HomeScreenState extends State<HomeScreen> {
                       episode: ep,
                       onPlayTapped: () => _openPlayer(ep, 0),
                       onPartTapped: (partIdx) => _openPlayer(ep, partIdx),
-                      onShareTapped: () => showShareDialog(context, ep),
                     );
                   },
                   childCount: currentDisplayEpisodes.length + 1,

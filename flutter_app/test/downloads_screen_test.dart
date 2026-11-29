@@ -365,5 +365,73 @@ void main() {
       expect(fFail.existsSync(), isFalse);
       expect(manager.failedDownloads, isEmpty);
     });
+
+    testWidgets('Download card allows deleting an individual part/episode inline without removing siblings',
+        (WidgetTester tester) async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final f1 = File('${tempDir.path}/ep_inline_p1.mp4')..writeAsBytesSync(List.filled(400, 1));
+      final f2 = File('${tempDir.path}/ep_inline_p2.mp4')..writeAsBytesSync(List.filled(600, 2));
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'ep_inline',
+        episodeTitle: '綜藝玩很大 2026-11-26 個別刪除測試',
+        date: '2026-11-26',
+        partLabel: 'Part 1',
+        partUrl: 'https://srgoideas.com/inline/p1',
+        localFilePath: f1.path,
+        status: DownloadStatus.completed,
+        downloadedBytes: 400,
+        totalBytes: 400,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'ep_inline',
+        episodeTitle: '綜藝玩很大 2026-11-26 個別刪除測試',
+        date: '2026-11-26',
+        partLabel: 'Part 2',
+        partUrl: 'https://srgoideas.com/inline/p2',
+        localFilePath: f2.path,
+        status: DownloadStatus.completed,
+        downloadedBytes: 600,
+        totalBytes: 600,
+      ));
+
+      final ep = CatalogEpisode(
+        id: 'ep_inline',
+        title: '綜藝玩很大 2026-11-26 個別刪除測試',
+        date: '2026-11-26',
+        url: 'https://srgoideas.com/inline/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/inline/p1'),
+          CatalogPart(label: 'Part 2', url: 'https://srgoideas.com/inline/p2'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: YouTubeEpisodeCard(
+            episode: ep,
+            isDownloadView: true,
+            onPlayTapped: () {},
+            onPartTapped: (_) {},
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('delete_part_Part 1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('delete_part_Part 2')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('delete_part_Part 1')));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除離線檔案'), findsOneWidget);
+
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+
+      expect(f1.existsSync(), isFalse);
+      expect(f2.existsSync(), isTrue);
+      expect(manager.isDownloaded('ep_inline', 'Part 1'), isFalse);
+      expect(manager.isDownloaded('ep_inline', 'Part 2'), isTrue);
+    });
   });
 }

@@ -16,7 +16,6 @@ import '../services/sleep_timer_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
-import 'share_dialog.dart';
 import 'sleep_timer_sheet.dart';
 
 enum VideoScaleMode {
@@ -30,6 +29,7 @@ class NativePlayerScreen extends StatefulWidget {
   final int initialPartIndex;
   final File? localFile;
   final List<CatalogEpisode>? playlist;
+  final VideoPlayerController? testController;
 
   const NativePlayerScreen({
     super.key,
@@ -37,6 +37,7 @@ class NativePlayerScreen extends StatefulWidget {
     this.initialPartIndex = 0,
     this.localFile,
     this.playlist,
+    @visibleForTesting this.testController,
   });
 
   @override
@@ -117,9 +118,26 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   // Skip intro & smart stall fallback state (Feature 12)
   bool _skipIntroDismissedForThisPart = false;
+  bool _skipIntroWindowActive = false;
+  bool _hasStartedEntrySkipIntroTimer = false;
+  Timer? _skipIntroTimer;
   bool _showStallFallbackHud = false;
   bool _completionCleanupShownForThisPart = false;
   DateTime? _bufferingStartTime;
+
+  void _startEntrySkipIntroTimer() {
+    if (_hasStartedEntrySkipIntroTimer || _skipIntroDismissedForThisPart) return;
+    _hasStartedEntrySkipIntroTimer = true;
+    _skipIntroTimer?.cancel();
+    _skipIntroWindowActive = true;
+    _skipIntroTimer = Timer(const Duration(seconds: 5), () {
+      if (!mounted) return;
+      setState(() {
+        _skipIntroWindowActive = false;
+        _skipIntroDismissedForThisPart = true;
+      });
+    });
+  }
 
   Future<void> _safeSeekTo(VideoPlayerController? controller, Duration target) async {
     if (controller == null || _isExiting || !mounted) return;
@@ -144,7 +162,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   bool get _canShowSkipIntro {
     final c = _controller;
     if (c == null || !c.value.isInitialized) return false;
-    if (_isScreenLocked || _skipIntroDismissedForThisPart || _isAudioOnlyMode) return false;
+    if (_isScreenLocked ||
+        _skipIntroDismissedForThisPart ||
+        !_skipIntroWindowActive ||
+        _isAudioOnlyMode) {
+      return false;
+    }
     final pos = c.value.position;
     return pos >= Duration.zero && pos <= const Duration(seconds: 60) && c.value.isPlaying;
   }
@@ -152,11 +175,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _skipIntro() {
     final c = _controller;
     if (c == null) return;
+    _skipIntroTimer?.cancel();
     final cur = c.value.position;
     final dur = c.value.duration;
     final target = cur + const Duration(seconds: 30);
     _safeSeekTo(c, dur > Duration.zero && target > dur ? dur : target);
     setState(() {
+      _skipIntroWindowActive = false;
       _skipIntroDismissedForThisPart = true;
     });
     ScaffoldMessenger.of(context).removeCurrentSnackBar();
@@ -666,6 +691,21 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     final parts = widget.episode.parts;
     final part = parts.isNotEmpty && partIndex < parts.length ? parts[partIndex] : null;
 
+    if (widget.testController != null) {
+      final controller = widget.testController!;
+      controller.addListener(_videoPlayerListener);
+      if (mounted) {
+        setState(() {
+          _controller = controller;
+          _isLoading = false;
+          _isAutoAdvancing = false;
+        });
+        _startEntrySkipIntroTimer();
+        _resetOsdTimer();
+      }
+      return;
+    }
+
     // Check if offline local file is provided or already downloaded
     File? fileToPlay;
     if (widget.localFile != null && partIndex == widget.initialPartIndex && widget.localFile!.existsSync()) {
@@ -705,6 +745,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             _isLoading = false;
             _isAutoAdvancing = false;
           });
+          _startEntrySkipIntroTimer();
           _resetOsdTimer();
         }
         return;
@@ -809,6 +850,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           _isLoading = false;
           _isAutoAdvancing = false;
         });
+        _startEntrySkipIntroTimer();
         _resetOsdTimer();
       }
     } catch (e) {
@@ -1356,6 +1398,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _singleTapDebounce?.cancel();
     _longPressTimer?.cancel();
     _unlockHintTimer?.cancel();
+    _skipIntroTimer?.cancel();
     _autoPlayCountdownTimer?.cancel();
     _vinylAnimationController.dispose();
     _waveformAnimationController.dispose();
@@ -2606,20 +2649,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                       tooltip: '播放偏好設定 (背景播放 / 防止休眠)',
                                       icon: const Icon(Icons.tune, color: Colors.white, size: 22),
                                       onPressed: _showPlaybackSettingsSheet,
-                                    ),
-
-                                    // Share Button in OSD (QR Code & Link)
-                                    IconButton(
-                                      tooltip: '分享此集影片 (QR Code / 連結)',
-                                      icon: const Icon(Icons.share_outlined, color: Colors.white, size: 22),
-                                      onPressed: () {
-                                        showShareDialog(
-                                          context,
-                                          _currentEpisode,
-                                          partIndex: _currentPartIndex,
-                                          localFilePath: widget.localFile?.path,
-                                        );
-                                      },
                                     ),
 
                                     // Favorite Button in OSD (Watch Later)

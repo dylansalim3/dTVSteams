@@ -321,6 +321,37 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
 
                         const SizedBox(height: AppSpacing.md),
 
+                        // Default Homepage Selector Section
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                '預設首頁 (Default Homepage)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              '開啟時顯示',
+                              style: TextStyle(
+                                color: AppColors.textMuted,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.sm),
+                        _buildDefaultHomePageCard(context),
+
+                        const SizedBox(height: AppSpacing.md),
+
                         // Playback Preferences Settings Section (with declared autosave indicator)
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -610,6 +641,88 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildDefaultHomePageCard(BuildContext context) {
+    final current = _settingsManager.defaultHomePage;
+    return Material(
+      color: AppColors.cardBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        side: BorderSide(color: AppColors.borderSubtle),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '啟動 App 時自動開啟「${current.emoji} ${current.label}」',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: List.generate(DefaultHomePage.values.length, (i) {
+                final page = DefaultHomePage.values[i];
+                final selected = page == current;
+                return Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      right: i < DefaultHomePage.values.length - 1 ? AppSpacing.xs + 2 : 0,
+                    ),
+                    child: Material(
+                      color: selected ? AppColors.accentSoft : AppColors.surfaceSecondary,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      child: InkWell(
+                        key: ValueKey('default_home_${page.key}'),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        onTap: () => _settingsManager.setDefaultHomePage(page),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                            border: Border.all(
+                              color: selected ? AppColors.accent : AppColors.borderSubtle,
+                              width: selected ? 1.4 : 1,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(page.emoji, style: const TextStyle(fontSize: 14)),
+                              const SizedBox(width: 4),
+                              Flexible(
+                                child: Text(
+                                  page.label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: selected
+                                        ? AppColors.accentForeground
+                                        : AppColors.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -99,9 +99,8 @@ void main() {
     });
   });
 
-  group('YouTubeEpisodeCard Share Button Widget Tests', () {
-    testWidgets('renders share button in download view and triggers callback', (WidgetTester tester) async {
-      bool shareTapped = false;
+  group('YouTubeEpisodeCard Action Button Tests (Share Removed)', () {
+    testWidgets('does not render share button in download or feed view', (WidgetTester tester) async {
       final ep = CatalogEpisode(
         id: 'ep1',
         title: '【綜藝玩很大】第450集 嘉義 經典大對決',
@@ -114,90 +113,30 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: YouTubeEpisodeCard(
-              episode: ep,
-              isDownloadView: true,
-              onPlayTapped: () {},
-              onPartTapped: (_) {},
-              onShareTapped: () {
-                shareTapped = true;
-              },
+            body: Column(
+              children: [
+                YouTubeEpisodeCard(
+                  episode: ep,
+                  isDownloadView: true,
+                  onPlayTapped: () {},
+                  onPartTapped: (_) {},
+                  onDeleteTapped: () {},
+                ),
+                YouTubeEpisodeCard(
+                  episode: ep,
+                  isDownloadView: false,
+                  onPlayTapped: () {},
+                  onPartTapped: (_) {},
+                ),
+              ],
             ),
           ),
         ),
       );
 
-      final shareBtn = find.byTooltip('分享此集影片');
-      expect(shareBtn, findsOneWidget);
-
-      await tester.tap(shareBtn);
-      await tester.pumpAndSettle();
-
-      expect(shareTapped, isTrue);
-    });
-
-    testWidgets('renders share button in home feed view when onShareTapped is provided', (WidgetTester tester) async {
-      bool shareTapped = false;
-      final ep = CatalogEpisode(
-        id: 'ep1',
-        title: '【綜藝玩很大】第450集 嘉義 經典大對決',
-        date: '2026-11-08',
-        url: 'https://example.com/ep1',
-        overview: '測試簡介',
-        parts: [CatalogPart(label: 'Part 1', url: 'https://example.com/p1')],
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: YouTubeEpisodeCard(
-              episode: ep,
-              isDownloadView: false,
-              onPlayTapped: () {},
-              onPartTapped: (_) {},
-              onShareTapped: () {
-                shareTapped = true;
-              },
-            ),
-          ),
-        ),
-      );
-
-      final shareBtn = find.byTooltip('分享此集影片');
-      expect(shareBtn, findsOneWidget);
-
-      await tester.tap(shareBtn);
-      await tester.pumpAndSettle();
-
-      expect(shareTapped, isTrue);
-    });
-
-    testWidgets('does not render share button when onShareTapped is null', (WidgetTester tester) async {
-      final ep = CatalogEpisode(
-        id: 'ep1',
-        title: '【綜藝玩很大】第450集 嘉義 經典大對決',
-        date: '2026-11-08',
-        url: 'https://example.com/ep1',
-        overview: '測試簡介',
-        parts: [CatalogPart(label: 'Part 1', url: 'https://example.com/p1')],
-      );
-
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: YouTubeEpisodeCard(
-              episode: ep,
-              isDownloadView: false,
-              onPlayTapped: () {},
-              onPartTapped: (_) {},
-              onShareTapped: null,
-            ),
-          ),
-        ),
-      );
-
-      final shareBtn = find.byTooltip('分享此集影片');
-      expect(shareBtn, findsNothing);
+      expect(find.byTooltip('分享此集影片'), findsNothing);
+      expect(find.byIcon(Icons.share_outlined), findsNothing);
+      expect(find.byTooltip('刪除此集離線檔案'), findsOneWidget);
     });
 
     testWidgets('all list item action buttons share identical 44x44 touch targets and vertical center alignment',
@@ -219,7 +158,6 @@ void main() {
               isDownloadView: true,
               onPlayTapped: () {},
               onPartTapped: (_) {},
-              onShareTapped: () {},
               onDeleteTapped: () {},
             ),
           ),
@@ -228,18 +166,15 @@ void main() {
 
       final playCenter = tester.getCenter(find.byTooltip('播放節目'));
       final favCenter = tester.getCenter(find.byTooltip('加入收藏'));
-      final shareCenter = tester.getCenter(find.byTooltip('分享此集影片'));
       final deleteCenter = tester.getCenter(find.byTooltip('刪除此集離線檔案'));
       final downloadCenter = tester.getCenter(find.byType(TripleCircleDownloadButton));
 
       expect(favCenter.dy, equals(downloadCenter.dy));
-      expect(shareCenter.dy, equals(downloadCenter.dy));
       expect(deleteCenter.dy, equals(downloadCenter.dy));
       expect(playCenter.dy, equals(downloadCenter.dy));
 
       expect(tester.getSize(find.byTooltip('播放節目')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('加入收藏')), equals(const Size(44, 44)));
-      expect(tester.getSize(find.byTooltip('分享此集影片')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byType(TripleCircleDownloadButton)), equals(const Size(44, 44)));
     });

@@ -6,6 +6,25 @@ import 'package:path_provider/path_provider.dart';
 import '../ui/app_themes.dart';
 import '../ui/app_tokens.dart';
 
+enum DefaultHomePage {
+  tvShows('tv', '綜藝節目', '📺'),
+  duboku('duboku', '獨播庫', '🎬'),
+  kubb('kubb', '酷播', '🎥');
+
+  final String key;
+  final String label;
+  final String emoji;
+
+  const DefaultHomePage(this.key, this.label, this.emoji);
+
+  static DefaultHomePage fromKey(String? raw) {
+    for (final value in values) {
+      if (value.key == raw) return value;
+    }
+    return DefaultHomePage.tvShows;
+  }
+}
+
 /// Manages application-wide playback and appearance preferences, persisting to disk.
 class SettingsManager extends ChangeNotifier {
   static final SettingsManager _instance = SettingsManager._internal();
@@ -18,6 +37,7 @@ class SettingsManager extends ChangeNotifier {
   String? _customDownloadPath; // Null means default app storage
   String _themeId = AppThemes.defaultThemeId;
   Brightness _themeBrightness = Brightness.dark;
+  DefaultHomePage _defaultHomePage = DefaultHomePage.tvShows;
 
   bool get backgroundPlay => _backgroundPlay;
   bool get keepScreenAwake => _keepScreenAwake;
@@ -25,6 +45,7 @@ class SettingsManager extends ChangeNotifier {
   String? get customDownloadPath => _customDownloadPath;
   String get themeId => _themeId;
   Brightness get themeBrightness => _themeBrightness;
+  DefaultHomePage get defaultHomePage => _defaultHomePage;
   bool get isDarkMode => _themeBrightness == Brightness.dark;
   AppThemePalette get activeTheme =>
       AppThemes.byId(_themeId, brightness: _themeBrightness);
@@ -52,6 +73,10 @@ class SettingsManager extends ChangeNotifier {
         }
         if (json.containsKey('customDownloadPath')) {
           _customDownloadPath = json['customDownloadPath'] as String?;
+        }
+        if (json.containsKey('defaultHomePage')) {
+          _defaultHomePage =
+              DefaultHomePage.fromKey(json['defaultHomePage'] as String?);
         }
 
         var appearanceChanged = false;
@@ -137,6 +162,13 @@ class SettingsManager extends ChangeNotifier {
   Future<void> toggleThemeBrightness() =>
       setThemeBrightness(isDarkMode ? Brightness.light : Brightness.dark);
 
+  Future<void> setDefaultHomePage(DefaultHomePage page) async {
+    if (_defaultHomePage == page) return;
+    _defaultHomePage = page;
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> _persist() async {
     try {
       if (_settingsFile == null) {
@@ -150,6 +182,7 @@ class SettingsManager extends ChangeNotifier {
         'customDownloadPath': _customDownloadPath,
         'themeId': _themeId,
         'themeBrightness': _themeBrightness == Brightness.light ? 'light' : 'dark',
+        'defaultHomePage': _defaultHomePage.key,
       };
       await _settingsFile!.writeAsString(jsonEncode(data));
     } catch (e) {
@@ -165,11 +198,13 @@ class SettingsManager extends ChangeNotifier {
     String? customDownloadPath,
     String themeId = AppThemes.defaultThemeId,
     Brightness themeBrightness = Brightness.dark,
+    DefaultHomePage defaultHomePage = DefaultHomePage.tvShows,
   }) {
     _backgroundPlay = backgroundPlay;
     _keepScreenAwake = keepScreenAwake;
     _autoPlayNext = autoPlayNext;
     _customDownloadPath = customDownloadPath;
+    _defaultHomePage = defaultHomePage;
     _themeBrightness = themeBrightness;
     _themeId = AppThemes.byId(themeId, brightness: _themeBrightness).id;
     AppColors.setThemeById(_themeId, brightness: _themeBrightness);

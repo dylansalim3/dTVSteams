@@ -9,8 +9,11 @@ import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
 import 'app_tokens.dart';
+import 'channel_switcher.dart';
 import 'downloads_screen.dart';
+import 'kubb_screen.dart';
 import 'player_screen.dart';
+import '../main.dart';
 
 enum _DubokuBrowseMode { home, updates, category, search }
 
@@ -559,13 +562,29 @@ class _DubokuScreenState extends State<DubokuScreen> {
     );
   }
 
+  void _showChannelPicker() {
+    showUnifiedChannelPicker(
+      context: context,
+      activeId: 'duboku',
+      onSelectShow: (ch) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => HomeScreen(initialChannelId: ch.id)),
+          (_) => false,
+        );
+      },
+      onSelectDuboku: () {},
+      onSelectKubb: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const KubbScreen()),
+        );
+      },
+    );
+  }
+
   Widget _buildTopBar() {
-    final String subtitle = switch (_mode) {
-      _DubokuBrowseMode.home => 'dbku.tv · 精選推薦',
-      _DubokuBrowseMode.updates => 'dbku.tv · 最近更新',
-      _DubokuBrowseMode.category => 'dbku.tv · ${_selectedCategory.name}',
-      _DubokuBrowseMode.search => '搜尋：$_activeSearchQuery',
-    };
+    final isDrillDown = widget.initialCategoryId != null ||
+        widget.initialFilter != null ||
+        (widget.initialSearchQuery?.trim().isNotEmpty ?? false);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -594,47 +613,13 @@ class _DubokuScreenState extends State<DubokuScreen> {
           child: Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: btnConstraints.minWidth,
-                      height: btnConstraints.minHeight,
-                      child: IconButton(
-                        style: iconBtnStyle,
-                        padding: EdgeInsets.zero,
-                        constraints: btnConstraints,
-                        icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: AppColors.textPrimary),
-                        tooltip: '返回',
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                    ),
-                    const SizedBox(width: 2),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: AppColors.accent,
-                        borderRadius: BorderRadius.circular(AppRadius.badge),
-                      ),
-                      child: Text(
-                        '獨播庫',
-                        style: AppType.caption1Semibold.copyWith(
-                          color: AppColors.onAccent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    SizedBox(width: isCompact ? 6 : 10),
-                    Flexible(
-                      child: Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppType.body2Medium.copyWith(color: AppColors.textSecondary),
-                      ),
-                    ),
-                  ],
-                ),
+              BrandChannelNavbarLeft(
+                emoji: '🎬',
+                label: '獨播庫',
+                onSwitcherTap: _showChannelPicker,
+                isCompact: isCompact,
+                isMedium: isMedium,
+                onBack: isDrillDown ? () => Navigator.of(context).pop() : null,
               ),
               Row(
                 mainAxisSize: MainAxisSize.min,
