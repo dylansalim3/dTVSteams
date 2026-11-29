@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.1](https://github.com/dylansalim3/dTVSteams/compare/v1.6.0...v1.6.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **player,duboku:** restrict PiP to active player, add HK drama 3rd tab, and ship web/desktop updates ([ec3bc54](https://github.com/dylansalim3/dTVSteams/commit/ec3bc54f3e0ff08897125bbfd67726f7973f1f3d))
+
 ## [1.6.0](https://github.com/dylansalim3/dTVSteams/compare/v1.5.0...v1.6.0) (2026-11-29)
 
 
