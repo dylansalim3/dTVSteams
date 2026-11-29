@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.1](https://github.com/dylansalim3/dTVSteams/compare/v1.7.0...v1.7.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **kubb:** resolve detail category chips to exact KubbCategories IDs ([e4d7ebe](https://github.com/dylansalim3/dTVSteams/commit/e4d7ebe4f3ed2789e43bfeedd8f8d866e5427149))
+
 ## [1.7.0](https://github.com/dylansalim3/dTVSteams/compare/v1.6.2...v1.7.0) (2026-11-29)
 
 
