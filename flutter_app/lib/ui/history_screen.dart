@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
 import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
+import 'downloads_screen.dart';
 import 'player_screen.dart';
 
 class HistoryScreen extends StatefulWidget {
@@ -472,7 +473,13 @@ class _HistoryBodyState extends State<HistoryBody> {
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _playHistoryRecord(record),
+          onTap: () {
+            if (widget.onOpenDetail != null) {
+              widget.onOpenDetail!(record);
+            } else {
+              DownloadsScreen.openSourceDetailFromRecord(context, record);
+            }
+          },
           child: Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Row(
@@ -667,33 +674,58 @@ class _HistoryBodyState extends State<HistoryBody> {
                 Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.onOpenDetail != null &&
-                        (HistoryBody.matchesShowFilter(record, 'dbku') ||
-                            HistoryBody.matchesShowFilter(record, 'kubb') ||
-                            HistoryBody.matchesShowFilter(record, 'xiaobao')))
-                      IconButton(
-                        icon: Container(
-                          width: AppCardTokens.actionVisualSize,
-                          height: AppCardTokens.actionVisualSize,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: AppColors.actionCircleBg,
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(Icons.info_outline_rounded, color: AppColors.accentForeground, size: AppCardTokens.actionIconSize),
+                    IconButton(
+                      icon: Container(
+                        width: AppCardTokens.actionVisualSize,
+                        height: AppCardTokens.actionVisualSize,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.actionCircleBg,
+                          shape: BoxShape.circle,
                         ),
-                        tooltip: '查看詳情與全集',
-                        padding: EdgeInsets.zero,
-                        constraints: const BoxConstraints.tightFor(
-                          width: AppCardTokens.actionHitSize,
-                          height: AppCardTokens.actionHitSize,
-                        ),
-                        style: IconButton.styleFrom(
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: const CircleBorder(),
-                        ),
-                        onPressed: () => widget.onOpenDetail!(record),
+                        child: Icon(Icons.play_arrow_rounded, color: AppColors.accentForeground, size: AppCardTokens.actionIconSize),
                       ),
+                      tooltip: '繼續播放',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: AppCardTokens.actionHitSize,
+                        height: AppCardTokens.actionHitSize,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: const CircleBorder(),
+                      ),
+                      onPressed: () => _playHistoryRecord(record),
+                    ),
+                    IconButton(
+                      icon: Container(
+                        width: AppCardTokens.actionVisualSize,
+                        height: AppCardTokens.actionVisualSize,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.actionCircleBg,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.info_outline_rounded, color: AppColors.textSecondary, size: AppCardTokens.actionIconSize),
+                      ),
+                      tooltip: '查看詳情與全集',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: AppCardTokens.actionHitSize,
+                        height: AppCardTokens.actionHitSize,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: const CircleBorder(),
+                      ),
+                      onPressed: () {
+                        if (widget.onOpenDetail != null) {
+                          widget.onOpenDetail!(record);
+                        } else {
+                          DownloadsScreen.openSourceDetailFromRecord(context, record);
+                        }
+                      },
+                    ),
 
                     // Direct Delete Button (44x44 hit box, 36x36 visual slot)
                     IconButton(

@@ -10,6 +10,7 @@ import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
 import 'app_tokens.dart';
 import 'channel_switcher.dart';
+import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'kubb_screen.dart';
 import 'player_screen.dart';
@@ -556,7 +557,6 @@ class _DubokuScreenState extends State<DubokuScreen> {
       MaterialPageRoute(
         builder: (_) => DownloadsScreen(
           initialTabIndex: initialTabIndex,
-          dubokuOnly: true,
           dubokuService: _service,
         ),
       ),
@@ -652,12 +652,8 @@ class _DubokuScreenState extends State<DubokuScreen> {
                   ListenableBuilder(
                     listenable: _downloadManager,
                     builder: (context, _) {
-                      final activeCount = _downloadManager.activeDownloads
-                          .where((i) => i.showId == 'dbku' || i.episodeId.startsWith('dbku_'))
-                          .length;
-                      final downloadedCount = _downloadManager.completedDownloads
-                          .where((i) => i.showId == 'dbku' || i.episodeId.startsWith('dbku_'))
-                          .length;
+                      final activeCount = _downloadManager.pendingDownloads.length;
+                      final downloadedCount = _downloadManager.completedDownloads.length;
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -1636,20 +1632,22 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
         showId: 'dbku', title: catalogEp.title);
     final isDl = _downloadManager.isDownloading(catalogEp.id, ep.label,
         showId: 'dbku', title: catalogEp.title);
+    final isQueued = _downloadManager.isQueued(catalogEp.id, ep.label,
+        showId: 'dbku', title: catalogEp.title);
 
-    if (isDl) {
-      _downloadManager.cancelDownload(catalogEp.id, ep.label,
+    if (isDl || isQueued) {
+      await _downloadManager.deleteDownload(catalogEp.id, ep.label,
           showId: 'dbku', title: catalogEp.title);
       if (!mounted) return;
       ScaffoldMessenger.of(context).removeCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('已暫停下載 ${ep.label}'),
+          content: Text('已停止並刪除 ${ep.label}'),
           action: SnackBarAction(
             label: '下載庫',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => DownloadsScreen(dubokuOnly: true, dubokuService: _service),
+                builder: (_) => DownloadsScreen(dubokuService: _service),
               ),
             ),
           ),
@@ -1723,7 +1721,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
       for (final p in parts)
         if (!_downloadManager.isDownloaded(catalogEpisode.id, p.label,
                 showId: 'dbku', title: catalogEpisode.title) &&
-            !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+            !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
                 showId: 'dbku', title: catalogEpisode.title))
           p.label,
     };
@@ -1783,7 +1781,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                         .where((p) =>
                                             !_downloadManager.isDownloaded(catalogEpisode.id, p.label,
                                                 showId: 'dbku', title: catalogEpisode.title) &&
-                                            !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+                                            !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
                                                 showId: 'dbku', title: catalogEpisode.title))
                                         .map((p) => p.label)
                                         .toSet();
@@ -1827,7 +1825,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                         for (final p in parts.take(10)) {
                                           if (!_downloadManager.isDownloaded(catalogEpisode.id, p.label,
                                                   showId: 'dbku', title: catalogEpisode.title) &&
-                                              !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+                                              !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
                                                   showId: 'dbku', title: catalogEpisode.title)) {
                                             selectedLabels.add(p.label);
                                           }
@@ -1848,7 +1846,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                         for (final p in parts.skip(start)) {
                                           if (!_downloadManager.isDownloaded(catalogEpisode.id, p.label,
                                                   showId: 'dbku', title: catalogEpisode.title) &&
-                                              !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+                                              !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
                                                   showId: 'dbku', title: catalogEpisode.title)) {
                                             selectedLabels.add(p.label);
                                           }
@@ -1874,7 +1872,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                             final p = parts[i];
                                             if (!_downloadManager.isDownloaded(catalogEpisode.id, p.label,
                                                     showId: 'dbku', title: catalogEpisode.title) &&
-                                                !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+                                                !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
                                                     showId: 'dbku', title: catalogEpisode.title)) {
                                               selectedLabels.add(p.label);
                                             }
@@ -1897,8 +1895,13 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                   showId: 'dbku', title: catalogEpisode.title);
                               final isDl = _downloadManager.isDownloading(catalogEpisode.id, p.label,
                                   showId: 'dbku', title: catalogEpisode.title);
+                              final isQueued = !isDone &&
+                                  !isDl &&
+                                  _downloadManager.isQueued(catalogEpisode.id, p.label,
+                                      showId: 'dbku', title: catalogEpisode.title);
                               final isFail = !isDone &&
                                   !isDl &&
+                                  !isQueued &&
                                   _downloadManager.isFailed(catalogEpisode.id, p.label,
                                       showId: 'dbku', title: catalogEpisode.title);
                               final item = _downloadManager.getItem(catalogEpisode.id, p.label,
@@ -1920,7 +1923,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                   clipBehavior: Clip.antiAlias,
                                   child: ListTile(
                                     dense: true,
-                                    onTap: (isDone || isDl)
+                                    onTap: (isDone || isDl || isQueued)
                                         ? null
                                         : () {
                                             setSheetState(() {
@@ -1943,19 +1946,21 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                                   color: AppColors.accent,
                                                 ),
                                               )
-                                            : Checkbox(
-                                                value: isSelected,
-                                                activeColor: AppColors.accent,
-                                                onChanged: (v) {
-                                                  setSheetState(() {
-                                                    if (v == true) {
-                                                      selectedLabels.add(p.label);
-                                                    } else {
-                                                      selectedLabels.remove(p.label);
-                                                    }
-                                                  });
-                                                },
-                                              )),
+                                            : (isQueued
+                                                ? Icon(Icons.schedule_rounded, color: AppColors.warning, size: 20)
+                                                : Checkbox(
+                                                    value: isSelected,
+                                                    activeColor: AppColors.accent,
+                                                    onChanged: (v) {
+                                                      setSheetState(() {
+                                                        if (v == true) {
+                                                          selectedLabels.add(p.label);
+                                                        } else {
+                                                          selectedLabels.remove(p.label);
+                                                        }
+                                                      });
+                                                    },
+                                                  ))),
                                     title: Text(p.label, style: AppType.body2Medium),
                                     subtitle: isDone && item != null
                                         ? Text(
@@ -1967,37 +1972,31 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                                 '下載中 ${item.progressPercentage} • ${_downloadManager.formatBytes(item.downloadedBytes)}',
                                                 style: AppType.caption1Regular.copyWith(color: AppColors.accentForeground),
                                               )
-                                            : (isFail
+                                            : (isQueued
                                                 ? Text(
-                                                    item?.error ?? '下載失敗，勾選可重試',
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
+                                                    '排隊等待中 · 將自動接續下載',
                                                     style: AppType.caption1Regular.copyWith(color: AppColors.warning),
                                                   )
-                                                : null)),
-                                    trailing: isDl
+                                                : (isFail
+                                                    ? Text(
+                                                        item?.error ?? '下載失敗，勾選可重試',
+                                                        maxLines: 1,
+                                                        overflow: TextOverflow.ellipsis,
+                                                        style: AppType.caption1Regular.copyWith(color: AppColors.warning),
+                                                      )
+                                                    : null))),
+                                    trailing: (isDl || isQueued || isDone || isFail)
                                         ? IconButton(
-                                            icon: Icon(Icons.pause_rounded, color: AppColors.textSecondary, size: 18),
-                                            tooltip: '暫停',
-                                            onPressed: () => _downloadManager.cancelDownload(
+                                            icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
+                                            tooltip: (isDl || isQueued) ? '停止並刪除' : '刪除',
+                                            onPressed: () => _downloadManager.deleteDownload(
                                               catalogEpisode.id,
                                               p.label,
                                               showId: 'dbku',
                                               title: catalogEpisode.title,
                                             ),
                                           )
-                                        : (isDone
-                                            ? IconButton(
-                                                icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
-                                                tooltip: '刪除',
-                                                onPressed: () => _downloadManager.deleteDownload(
-                                                  catalogEpisode.id,
-                                                  p.label,
-                                                  showId: 'dbku',
-                                                  title: catalogEpisode.title,
-                                                ),
-                                              )
-                                            : null),
+                                        : null,
                                   ),
                                 ),
                               );
@@ -2028,7 +2027,6 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                             onPressed: () => rootNavigator.push(
                                               MaterialPageRoute(
                                                 builder: (_) => DownloadsScreen(
-                                                  dubokuOnly: true,
                                                   dubokuService: _service,
                                                 ),
                                               ),
@@ -2290,6 +2288,32 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                               icon: const Icon(Icons.download_rounded, size: 18),
                               label: Text('下載', style: AppType.body2Medium),
                             ),
+                            if (_downloadManager.getItemsForEpisode(_buildCatalogEpisode()).isNotEmpty) ...[
+                              const SizedBox(width: AppSpacing.xs),
+                              OutlinedButton(
+                                key: const Key('duboku_delete_downloads_btn'),
+                                onPressed: () {
+                                  final ep = _buildCatalogEpisode();
+                                  showDeleteDownloadsSheet(
+                                    context: context,
+                                    downloadManager: _downloadManager,
+                                    items: _downloadManager.getItemsForEpisode(ep),
+                                    title: '選擇要刪除的集數',
+                                    subtitle: detail?.title ?? '',
+                                  );
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.warning,
+                                  side: BorderSide(color: AppColors.borderDefault),
+                                  minimumSize: const Size(46, 46),
+                                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(AppRadius.control),
+                                  ),
+                                ),
+                                child: const Icon(Icons.delete_outline_rounded, size: 19),
+                              ),
+                            ],
                           ],
                         ),
                       if (detail != null && detail.overview.isNotEmpty) ...[
@@ -2374,6 +2398,8 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                   showId: 'dbku', title: detail.title);
                               final isDl = _downloadManager.isDownloading(_episodeId, ep.label,
                                   showId: 'dbku', title: detail.title);
+                              final isQueued = _downloadManager.isQueued(_episodeId, ep.label,
+                                  showId: 'dbku', title: detail.title);
                               final dlItem = _downloadManager.getItem(_episodeId, ep.label,
                                   showId: 'dbku', title: detail.title);
                               final isLastWatched = resumeRecord != null && idx == resumeIndex;
@@ -2416,6 +2442,9 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                             color: AppColors.accent,
                                           ),
                                         ),
+                                        const SizedBox(width: 4),
+                                      ] else if (isQueued) ...[
+                                        Icon(Icons.schedule_rounded, size: 13, color: AppColors.warning),
                                         const SizedBox(width: 4),
                                       ] else if (isLastWatched) ...[
                                         Icon(Icons.play_circle_outline_rounded, size: 14, color: AppColors.accentForeground),

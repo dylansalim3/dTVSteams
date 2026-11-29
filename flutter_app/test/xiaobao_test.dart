@@ -342,15 +342,15 @@ void main() {
 
       await tester.tap(find.byTooltip('小寶影院下載庫'));
       await tester.pumpAndSettle();
-      expect(find.text('小寶影院 · 下載資料夾'), findsOneWidget);
+      expect(find.text('下載資料夾 (Downloads)'), findsOneWidget);
 
       await tester.tap(find.text('收藏 (1)'));
       await tester.pumpAndSettle();
-      expect(find.text('小寶影院 · 我的收藏'), findsOneWidget);
+      expect(find.text('我的收藏 (Favorites)'), findsOneWidget);
       expect(find.text('玫瑰战争(粤)'), findsOneWidget);
 
       // Pop back to XiaobaoScreen and test Search + Channel Switcher
-      Navigator.of(tester.element(find.text('小寶影院 · 我的收藏'))).pop();
+      Navigator.of(tester.element(find.text('我的收藏 (Favorites)'))).pop();
       await tester.pumpAndSettle();
       Navigator.of(tester.element(find.text('劇情簡介'))).pop();
       await tester.pumpAndSettle();

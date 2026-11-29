@@ -10,6 +10,7 @@ import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
 import 'app_tokens.dart';
 import 'channel_switcher.dart';
+import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
 import 'player_screen.dart';
@@ -589,12 +590,8 @@ class _KubbScreenState extends State<KubbScreen> {
                   ListenableBuilder(
                     listenable: _downloadManager,
                     builder: (context, _) {
-                      final activeCount = _downloadManager.activeDownloads
-                          .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
-                          .length;
-                      final downloadedCount = _downloadManager.completedDownloads
-                          .where((i) => i.showId == 'kubb' || i.episodeId.startsWith('kubb_'))
-                          .length;
+                      final activeCount = _downloadManager.pendingDownloads.length;
+                      final downloadedCount = _downloadManager.completedDownloads.length;
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
@@ -616,7 +613,7 @@ class _KubbScreenState extends State<KubbScreen> {
                               tooltip: '酷播媒體庫（下載 / 收藏 / 紀錄）',
                               onPressed: () => Navigator.of(context).push(
                                 MaterialPageRoute(
-                                  builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
+                                  builder: (_) => DownloadsScreen(kubbService: _service),
                                 ),
                               ),
                             ),
@@ -1529,9 +1526,15 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
       showId: 'kubb',
       title: catalogEp.title,
     );
+    final isQueued = _downloadManager.isQueued(
+      catalogEp.id,
+      ep.name,
+      showId: 'kubb',
+      title: catalogEp.title,
+    );
 
-    if (isDl) {
-      _downloadManager.cancelDownload(
+    if (isDl || isQueued) {
+      await _downloadManager.deleteDownload(
         catalogEp.id,
         ep.name,
         showId: 'kubb',
@@ -1541,13 +1544,13 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
       ScaffoldMessenger.of(context).removeCurrentSnackBar();
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('已暫停下載 ${ep.name}'),
+          content: Text('已停止並刪除 ${ep.name}'),
           action: SnackBarAction(
             label: '下載庫',
             textColor: AppColors.accentForeground,
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
-                builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
+                builder: (_) => DownloadsScreen(kubbService: _service),
               ),
             ),
           ),
@@ -1628,7 +1631,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
       final p = parts[i];
       if (!_downloadManager.isDownloaded(catalogEpisode.id, p.label,
               showId: 'kubb', title: catalogEpisode.title) &&
-          !_downloadManager.isDownloading(catalogEpisode.id, p.label,
+          !_downloadManager.isActiveOrQueued(catalogEpisode.id, p.label,
               showId: 'kubb', title: catalogEpisode.title)) {
         selectedIndices.add(i);
       }
@@ -1692,7 +1695,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                         if (!_downloadManager.isDownloaded(
                                                 catalogEpisode.id, parts[i].label,
                                                 showId: 'kubb', title: catalogEpisode.title) &&
-                                            !_downloadManager.isDownloading(
+                                            !_downloadManager.isActiveOrQueued(
                                                 catalogEpisode.id, parts[i].label,
                                                 showId: 'kubb', title: catalogEpisode.title))
                                           i,
@@ -1738,7 +1741,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                           if (!_downloadManager.isDownloaded(
                                                   catalogEpisode.id, parts[i].label,
                                                   showId: 'kubb', title: catalogEpisode.title) &&
-                                              !_downloadManager.isDownloading(
+                                              !_downloadManager.isActiveOrQueued(
                                                   catalogEpisode.id, parts[i].label,
                                                   showId: 'kubb', title: catalogEpisode.title)) {
                                             selectedIndices.add(i);
@@ -1761,7 +1764,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                           if (!_downloadManager.isDownloaded(
                                                   catalogEpisode.id, parts[i].label,
                                                   showId: 'kubb', title: catalogEpisode.title) &&
-                                              !_downloadManager.isDownloading(
+                                              !_downloadManager.isActiveOrQueued(
                                                   catalogEpisode.id, parts[i].label,
                                                   showId: 'kubb', title: catalogEpisode.title)) {
                                             selectedIndices.add(i);
@@ -1788,7 +1791,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                             if (!_downloadManager.isDownloaded(
                                                     catalogEpisode.id, parts[i].label,
                                                     showId: 'kubb', title: catalogEpisode.title) &&
-                                                !_downloadManager.isDownloading(
+                                                !_downloadManager.isActiveOrQueued(
                                                     catalogEpisode.id, parts[i].label,
                                                     showId: 'kubb', title: catalogEpisode.title)) {
                                               selectedIndices.add(i);
@@ -1821,8 +1824,17 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                 showId: 'kubb',
                                 title: catalogEpisode.title,
                               );
+                              final queued = !done &&
+                                  !active &&
+                                  _downloadManager.isQueued(
+                                    catalogEpisode.id,
+                                    part.label,
+                                    showId: 'kubb',
+                                    title: catalogEpisode.title,
+                                  );
                               final failed = !done &&
                                   !active &&
+                                  !queued &&
                                   _downloadManager.isFailed(
                                     catalogEpisode.id,
                                     part.label,
@@ -1851,7 +1863,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                   clipBehavior: Clip.antiAlias,
                                   child: ListTile(
                                     dense: true,
-                                    onTap: (done || active)
+                                    onTap: (done || active || queued)
                                         ? null
                                         : () {
                                             setSheetState(() {
@@ -1874,55 +1886,48 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                                   color: AppColors.accent,
                                                 ),
                                               )
-                                            : Checkbox(
-                                                value: checked,
-                                                activeColor: AppColors.accent,
-                                                onChanged: (val) {
-                                                  setSheetState(() {
-                                                    if (val == true) {
-                                                      selectedIndices.add(idx);
-                                                    } else {
-                                                      selectedIndices.remove(idx);
-                                                    }
-                                                  });
-                                                },
-                                              )),
+                                            : (queued
+                                                ? Icon(Icons.schedule_rounded, color: AppColors.warning, size: 20)
+                                                : Checkbox(
+                                                    value: checked,
+                                                    activeColor: AppColors.accent,
+                                                    onChanged: (val) {
+                                                      setSheetState(() {
+                                                        if (val == true) {
+                                                          selectedIndices.add(idx);
+                                                        } else {
+                                                          selectedIndices.remove(idx);
+                                                        }
+                                                      });
+                                                    },
+                                                  ))),
                                     title: Text(part.label, style: AppType.bodyMedium),
                                     subtitle: Text(
                                       done
                                           ? '已下載至本機${dlItem != null && dlItem.downloadedBytes > 0 ? " • ${_downloadManager.formatBytes(dlItem.downloadedBytes)}" : ""}'
                                           : (active
                                               ? '下載中...'
-                                              : (failed ? '上次下載失敗 · 點擊重試' : 'HLS 串流下載 (.ts)')),
+                                              : (queued
+                                                  ? '排隊等待中 · 將自動接續下載'
+                                                  : (failed ? '上次下載失敗 · 點擊重試' : 'HLS 串流下載 (.ts)'))),
                                       style: AppType.caption1Regular.copyWith(
                                         color: done
                                             ? AppColors.success
-                                            : (failed ? AppColors.warning : AppColors.textSecondary),
+                                            : ((failed || queued) ? AppColors.warning : AppColors.textSecondary),
                                       ),
                                     ),
-                                    trailing: active
+                                    trailing: (active || queued || done || failed)
                                         ? IconButton(
-                                            icon: Icon(Icons.pause_rounded, color: AppColors.textSecondary, size: 18),
-                                            tooltip: '暫停',
-                                            onPressed: () => _downloadManager.cancelDownload(
+                                            icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
+                                            tooltip: (active || queued) ? '停止並刪除' : '刪除',
+                                            onPressed: () => _downloadManager.deleteDownload(
                                               catalogEpisode.id,
                                               part.label,
                                               showId: 'kubb',
                                               title: catalogEpisode.title,
                                             ),
                                           )
-                                        : (done
-                                            ? IconButton(
-                                                icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
-                                                tooltip: '刪除',
-                                                onPressed: () => _downloadManager.deleteDownload(
-                                                  catalogEpisode.id,
-                                                  part.label,
-                                                  showId: 'kubb',
-                                                  title: catalogEpisode.title,
-                                                ),
-                                              )
-                                            : null),
+                                        : null,
                                   ),
                                 ),
                               );
@@ -1962,7 +1967,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                                             textColor: AppColors.accentForeground,
                                             onPressed: () => Navigator.of(context).push(
                                               MaterialPageRoute(
-                                                builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
+                                                builder: (_) => DownloadsScreen(kubbService: _service),
                                               ),
                                             ),
                                           ),
@@ -2026,7 +2031,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
               tooltip: '酷播下載庫',
               onPressed: () => Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => DownloadsScreen(kubbOnly: true, kubbService: _service),
+                  builder: (_) => DownloadsScreen(kubbService: _service),
                 ),
               ),
             ),
@@ -2192,6 +2197,27 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                 label: const Text('下載'),
                 onPressed: activeGroup.episodes.isEmpty ? null : _openBatchDownloadSheet,
               ),
+              if (_downloadManager.getItemsForEpisode(catalogEpisode).isNotEmpty) ...[
+                const SizedBox(width: AppSpacing.xs),
+                OutlinedButton(
+                  key: const Key('kubb_delete_downloads_btn'),
+                  onPressed: () => showDeleteDownloadsSheet(
+                    context: context,
+                    downloadManager: _downloadManager,
+                    items: _downloadManager.getItemsForEpisode(catalogEpisode),
+                    title: '選擇要刪除的集數',
+                    subtitle: detail.title,
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: AppColors.warning,
+                    side: BorderSide(color: AppColors.borderDefault),
+                    minimumSize: const Size(46, 46),
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                  ),
+                  child: const Icon(Icons.delete_outline_rounded, size: 19),
+                ),
+              ],
             ],
           ),
           if (detail.overview.isNotEmpty) ...[
@@ -2277,6 +2303,14 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                 showId: 'kubb',
                 title: detail.title,
               );
+              final isQueued = !isDownloaded &&
+                  !isDownloading &&
+                  _downloadManager.isQueued(
+                    _episodeId,
+                    ep.name,
+                    showId: 'kubb',
+                    title: detail.title,
+                  );
               return InkWell(
                 borderRadius: BorderRadius.circular(AppRadius.control),
                 onTap: () => _playEpisode(epIdx),
@@ -2319,6 +2353,9 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                             color: AppColors.accentForeground,
                           ),
                         ),
+                      ] else if (isQueued) ...[
+                        const SizedBox(width: 4),
+                        Icon(Icons.schedule_rounded, size: 12, color: AppColors.warning),
                       ],
                     ],
                   ),

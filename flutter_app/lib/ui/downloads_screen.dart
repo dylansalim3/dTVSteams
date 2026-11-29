@@ -2,18 +2,20 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
+import '../catalog/show_channel.dart';
 import '../duboku/duboku_models.dart';
 import '../duboku/duboku_service.dart';
 import '../kubb/kubb_models.dart';
 import '../kubb/kubb_service.dart';
+import '../main.dart';
 import '../xiaobao/xiaobao_models.dart';
 import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
+import 'delete_selection_sheet.dart';
 import 'duboku_screen.dart';
-import 'episode_card.dart';
 import 'favorites_screen.dart';
 import 'history_screen.dart';
 import 'kubb_screen.dart';
@@ -40,6 +42,156 @@ class DownloadsScreen extends StatefulWidget {
     this.xiaobaoOnly = false,
     this.xiaobaoService,
   });
+
+  /// Navigates from any unified library item (Downloads, Bookmarks, History) to its
+  /// respective source page (Xiaobao, Kubb, Duboku, or Normal TV Show).
+  static void openSourceDetailFromEpisode(
+    BuildContext context,
+    CatalogEpisode ep, {
+    DubokuService? dubokuService,
+    KubbService? kubbService,
+    XiaobaoService? xiaobaoService,
+  }) {
+    if (ep.showId == 'xiaobao' || ep.id.startsWith('xbtv_')) {
+      final vodId = XiaobaoService.extractVodId(ep.id);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XiaobaoDetailScreen(
+            service: xiaobaoService,
+            item: XiaobaoVodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: XiaobaoService.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'kubb' || ep.id.startsWith('kubb_')) {
+      final vodKey = KubbService.extractVodKey(ep.id);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => KubbDetailScreen(
+            service: kubbService,
+            item: KubbVodItem(
+              key: vodKey,
+              title: ep.title,
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'dbku' || ep.id.startsWith('dbku_')) {
+      final vodId = DubokuService.extractVodId(ep.id);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DubokuDetailScreen(
+            service: dubokuService,
+            item: DubokuVodItem(
+              id: vodId,
+              title: ep.title,
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+              detailUrl: DubokuService.detailUrl(vodId),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final detectedShowId = ep.showId.isNotEmpty
+        ? ep.showId
+        : CatalogParser.detectShowId('${ep.title} ${ep.id}');
+    final targetChannelId =
+        detectedShowId.isNotEmpty ? detectedShowId : ShowChannels.defaultChannel.id;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HomeScreen(initialChannelId: targetChannelId),
+      ),
+    );
+  }
+
+  /// Navigates from a history [PlaybackRecord] to its respective source page.
+  static void openSourceDetailFromRecord(
+    BuildContext context,
+    PlaybackRecord rec, {
+    DubokuService? dubokuService,
+    KubbService? kubbService,
+    XiaobaoService? xiaobaoService,
+  }) {
+    if (rec.episode != null) {
+      openSourceDetailFromEpisode(
+        context,
+        rec.episode!,
+        dubokuService: dubokuService,
+        kubbService: kubbService,
+        xiaobaoService: xiaobaoService,
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('xbtv_') || rec.showName == '小寶影院') {
+      final vodId = XiaobaoService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XiaobaoDetailScreen(
+            service: xiaobaoService,
+            item: XiaobaoVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: XiaobaoService.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('kubb_') || rec.showName == '酷播') {
+      final vodKey = KubbService.extractVodKey(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => KubbDetailScreen(
+            service: kubbService,
+            item: KubbVodItem(
+              key: vodKey,
+              title: rec.effectiveTitle,
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('dbku_') || rec.showName == '獨播庫') {
+      final vodId = DubokuService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DubokuDetailScreen(
+            service: dubokuService,
+            item: DubokuVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              posterUrl: rec.effectiveThumbnail,
+              detailUrl: DubokuService.detailUrl(vodId),
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    final detectedShowId =
+        CatalogParser.detectShowId('${rec.effectiveTitle} ${rec.episodeId} ${rec.showName}');
+    final targetChannelId =
+        detectedShowId.isNotEmpty ? detectedShowId : ShowChannels.defaultChannel.id;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => HomeScreen(initialChannelId: targetChannelId),
+      ),
+    );
+  }
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -93,156 +245,40 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 
-  void _confirmDeleteEpisode(CatalogEpisode ep) {
-    showDialog(
+  Future<void> _confirmDeleteEpisode(CatalogEpisode ep) async {
+    final items = _manager.getItemsForEpisode(ep);
+    if (items.isEmpty) {
+      await _manager.deleteEpisodeDownloads(ep);
+      if (mounted) setState(() {});
+      return;
+    }
+    await showDeleteDownloadsSheet(
       context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surfaceOverlay,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.modal),
-          side: BorderSide(color: AppColors.borderSubtle, width: 1),
-        ),
-        title: Text('刪除此集離線檔案', style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold)),
-        content: Text(
-          '確定要刪除「${ep.title}」的所有已下載分段檔案嗎？',
-          style: TextStyle(color: AppColors.textSecondary, height: 1.4),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: Text('取消', style: TextStyle(color: AppColors.textMuted)),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppColors.accent,
-              foregroundColor: AppColors.onAccent,
-              minimumSize: const Size(0, 44),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
-            ),
-            onPressed: () async {
-              Navigator.of(ctx).pop();
-              final freedBytes = await _manager.deleteEpisodeDownloads(ep);
-              if (!mounted) return;
-              setState(() {});
-              ScaffoldMessenger.of(context).removeCurrentSnackBar();
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    freedBytes > 0
-                        ? '已刪除「${ep.title}」（釋出 ${_manager.formatBytes(freedBytes)}）'
-                        : '已清除「${ep.title}」的下載紀錄',
-                  ),
-                ),
-              );
-            },
-            child: const Text('刪除', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-        ],
-      ),
+      downloadManager: _manager,
+      items: items,
+      title: '選擇要刪除的集數',
+      subtitle: ep.title,
+      showEpisodeTitle: false,
     );
   }
 
   void _openCatalogDetailFromEpisode(CatalogEpisode ep) {
-    if (ep.showId == 'xiaobao' || ep.id.startsWith('xbtv_')) {
-      final vodId = XiaobaoService.extractVodId(ep.id);
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => XiaobaoDetailScreen(
-            service: widget.xiaobaoService,
-            item: XiaobaoVodItem(
-              id: vodId,
-              title: ep.title,
-              detailUrl: XiaobaoService.detailUrl(vodId),
-              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    if (ep.showId == 'kubb' || ep.id.startsWith('kubb_')) {
-      final vodKey = KubbService.extractVodKey(ep.id);
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => KubbDetailScreen(
-            service: widget.kubbService,
-            item: KubbVodItem(
-              key: vodKey,
-              title: ep.title,
-              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    final vodId = DubokuService.extractVodId(ep.id);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DubokuDetailScreen(
-          service: widget.dubokuService,
-          item: DubokuVodItem(
-            id: vodId,
-            title: ep.title,
-            posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
-            detailUrl: DubokuService.detailUrl(vodId),
-          ),
-        ),
-      ),
+    DownloadsScreen.openSourceDetailFromEpisode(
+      context,
+      ep,
+      dubokuService: widget.dubokuService,
+      kubbService: widget.kubbService,
+      xiaobaoService: widget.xiaobaoService,
     );
   }
 
   void _openCatalogDetailFromRecord(PlaybackRecord rec) {
-    if (rec.episode != null) {
-      _openCatalogDetailFromEpisode(rec.episode!);
-      return;
-    }
-    if (rec.episodeId.startsWith('xbtv_') || rec.showName == '小寶影院') {
-      final vodId = XiaobaoService.extractVodId(rec.episodeId);
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => XiaobaoDetailScreen(
-            service: widget.xiaobaoService,
-            item: XiaobaoVodItem(
-              id: vodId,
-              title: rec.effectiveTitle,
-              detailUrl: XiaobaoService.detailUrl(vodId),
-              posterUrl: rec.effectiveThumbnail,
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    if (rec.episodeId.startsWith('kubb_') || rec.showName == '酷播') {
-      final vodKey = KubbService.extractVodKey(rec.episodeId);
-      Navigator.of(context).push(
-        MaterialPageRoute(
-          builder: (_) => KubbDetailScreen(
-            service: widget.kubbService,
-            item: KubbVodItem(
-              key: vodKey,
-              title: rec.effectiveTitle,
-              posterUrl: rec.effectiveThumbnail,
-            ),
-          ),
-        ),
-      );
-      return;
-    }
-    final vodId = DubokuService.extractVodId(rec.episodeId);
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => DubokuDetailScreen(
-          service: widget.dubokuService,
-          item: DubokuVodItem(
-            id: vodId,
-            title: rec.effectiveTitle,
-            posterUrl: rec.effectiveThumbnail,
-            detailUrl: DubokuService.detailUrl(vodId),
-          ),
-        ),
-      ),
+    DownloadsScreen.openSourceDetailFromRecord(
+      context,
+      rec,
+      dubokuService: widget.dubokuService,
+      kubbService: widget.kubbService,
+      xiaobaoService: widget.xiaobaoService,
     );
   }
 
@@ -264,7 +300,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   List<CatalogEpisode> get downloadedEpisodes {
     final Map<String, List<DownloadItem>> grouped = {};
-    for (final item in [..._manager.completedDownloads, ..._manager.activeDownloads, ..._manager.failedDownloads]) {
+    for (final item in [
+      ..._manager.completedDownloads,
+      ..._manager.activeDownloads,
+      ..._manager.queuedDownloads,
+      ..._manager.failedDownloads,
+    ]) {
       if (!_matchesScope(item)) continue;
       grouped.putIfAbsent(item.episodeId, () => []).add(item);
     }
@@ -331,14 +372,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     AppColors.watch(context);
     final completedList = _manager.completedDownloads.where(_matchesScope).toList();
     final activeList = _manager.activeDownloads.where(_matchesScope).toList();
+    final queuedList = _manager.queuedDownloads.where(_matchesScope).toList();
     final failedList = _manager.failedDownloads.where(_matchesScope).toList();
-    final totalItemCount = completedList.length + activeList.length + failedList.length;
+    final allScopeItems = [...activeList, ...queuedList, ...completedList, ...failedList];
+    final totalItemCount = allScopeItems.length;
     final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly;
     final scopedName = widget.xiaobaoOnly
         ? '小寶影院'
         : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : ''));
     final int scopedBytes = isScoped
-        ? [...completedList, ...activeList, ...failedList].fold<int>(0, (sum, item) => sum + item.downloadedBytes)
+        ? allScopeItems.fold<int>(0, (sum, item) => sum + item.downloadedBytes)
         : _manager.totalDownloadedBytes;
     final totalSize = _manager.formatBytes(scopedBytes);
     final folderPath = _manager.downloadDirectoryPath;
@@ -437,60 +480,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             if (totalItemCount > 0)
               IconButton(
                 icon: Icon(Icons.delete_sweep, color: AppColors.textSecondary),
-                tooltip: '清空所有下載檔案',
+                tooltip: '選擇刪除下載項目',
                 onPressed: () {
-                  showDialog(
+                  showDeleteDownloadsSheet(
                     context: context,
-                    builder: (ctx) => AlertDialog(
-                      backgroundColor: AppColors.surfaceOverlay,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.modal)),
-                      title: Text('清空所有下載檔案', style: TextStyle(color: AppColors.textPrimary)),
-                      content: Text(
-                        '確定要刪除全部 $totalItemCount 個下載紀錄與離線檔案嗎？\n將釋出 $totalSize 儲存空間。',
-                        style: TextStyle(color: AppColors.textSecondary),
-                      ),
-                      actions: [
-                        ElevatedButton(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.surfaceInteractive,
-                            foregroundColor: AppColors.textPrimary,
-                          ),
-                          onPressed: () => Navigator.of(ctx).pop(),
-                          child: const Text('取消'),
-                        ),
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppColors.accentForeground,
-                            side: BorderSide(color: AppColors.accentForeground),
-                          ),
-                          onPressed: () async {
-                            Navigator.of(ctx).pop();
-                            int freed = 0;
-                            if (isScoped) {
-                              for (final ep in episodes) {
-                                freed += await _manager.deleteEpisodeDownloads(ep);
-                              }
-                            } else {
-                              freed = await _manager.deleteAllDownloads();
-                            }
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).removeCurrentSnackBar();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  freed > 0
-                                      ? (isScoped
-                                          ? '已清空$scopedName下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間'
-                                          : '已清空所有下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間')
-                                      : (isScoped ? '已清空$scopedName下載紀錄' : '已清空所有下載紀錄'),
-                                ),
-                              ),
-                            );
-                          },
-                          child: const Text('清空下載'),
-                        ),
-                      ],
-                    ),
+                    downloadManager: _manager,
+                    items: allScopeItems,
+                    title: isScoped ? '刪除$scopedName下載項目' : '選擇要刪除的下載項目',
+                    subtitle: '共 $totalItemCount 個項目 · 釋出 $totalSize',
+                    showEpisodeTitle: true,
                   );
                 },
               ),
@@ -560,7 +558,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                             Text('本機離線空間', style: AppType.caption1Medium),
                             const SizedBox(height: 2),
                             Text(
-                              '$totalSize • ${episodes.length} 部節目${activeList.isNotEmpty ? " (${activeList.length} 個分段下載中)" : ""}',
+                              '$totalSize • ${episodes.length} 部節目${(activeList.isNotEmpty || queuedList.isNotEmpty) ? " (${activeList.length} 下載中${queuedList.isNotEmpty ? " · ${queuedList.length} 排隊中" : ""})" : ""}',
                               style: AppType.headlineMedium.copyWith(
                                 fontWeight: FontWeight.w600,
                                 fontFeatures: AppType.tabular,
@@ -737,16 +735,12 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
                   final ep = episodes[index];
-                  final hasDetail = ep.showId == 'dbku' ||
-                      ep.id.startsWith('dbku_') ||
-                      ep.showId == 'kubb' ||
-                      ep.id.startsWith('kubb_');
                   return YouTubeEpisodeCard(
                     episode: ep,
                     isDownloadView: true,
                     onPlayTapped: () => _playEpisode(ep, 0),
                     onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-                    onDetailTapped: hasDetail ? () => _openCatalogDetailFromEpisode(ep) : null,
+                    onDetailTapped: () => _openCatalogDetailFromEpisode(ep),
                     onDeleteTapped: () => _confirmDeleteEpisode(ep),
                   );
                 },

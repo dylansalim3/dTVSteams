@@ -10,7 +10,12 @@ import '../kubb/kubb_service.dart';
 import '../xiaobao/xiaobao_service.dart';
 import 'settings_manager.dart';
 
-enum DownloadStatus { idle, downloading, paused, completed, failed }
+enum DownloadStatus { idle, queued, downloading, paused, completed, failed }
+
+class _DownloadCancelToken {
+  bool isCancelled = false;
+  void cancel() => isCancelled = true;
+}
 
 class DownloadItem {
   final String episodeId;
@@ -118,6 +123,8 @@ class DownloadManager extends ChangeNotifier {
 
   final Map<String, DownloadItem> _items = {};
   final Map<String, http.Client> _activeClients = {};
+  final Map<String, _DownloadCancelToken> _activeCancelTokens = {};
+  final Set<String> _queuedKeys = {};
   final Set<String> _inFlightStarts = {};
   String? _downloadDirectoryPath;
   bool _isInitialized = false;
@@ -141,9 +148,42 @@ class DownloadManager extends ChangeNotifier {
     final list = <DownloadItem>[];
     for (final item in _items.values) {
       if (item.status == DownloadStatus.downloading) {
-        if (seen.add(item.localFilePath)) {
+        final dedupKey = item.localFilePath.isNotEmpty
+            ? item.localFilePath
+            : _buildKey(item.episodeId, item.partLabel);
+        if (seen.add(dedupKey)) {
           list.add(item);
         }
+      }
+    }
+    return list;
+  }
+
+  List<DownloadItem> get queuedDownloads {
+    final seen = <String>{};
+    final list = <DownloadItem>[];
+    for (final item in _items.values) {
+      if (item.status == DownloadStatus.queued) {
+        final dedupKey = item.localFilePath.isNotEmpty
+            ? item.localFilePath
+            : _buildKey(item.episodeId, item.partLabel);
+        if (seen.add(dedupKey)) {
+          list.add(item);
+        }
+      }
+    }
+    return list;
+  }
+
+  List<DownloadItem> get pendingDownloads {
+    final seen = <String>{};
+    final list = <DownloadItem>[];
+    for (final item in [...activeDownloads, ...queuedDownloads]) {
+      final dedupKey = item.localFilePath.isNotEmpty
+          ? item.localFilePath
+          : _buildKey(item.episodeId, item.partLabel);
+      if (seen.add(dedupKey)) {
+        list.add(item);
       }
     }
     return list;
@@ -186,6 +226,15 @@ class DownloadManager extends ChangeNotifier {
     return s.toLowerCase();
   }
 
+  bool _isPortalSource(String showId, String episodeId) {
+    return showId == 'dbku' ||
+        showId == 'kubb' ||
+        showId == 'xiaobao' ||
+        episodeId.startsWith('dbku_') ||
+        episodeId.startsWith('kubb_') ||
+        episodeId.startsWith('xbtv_');
+  }
+
   /// Unified matcher to locate a DownloadItem across various ID schemes (URL vs Date_Title)
   DownloadItem? _findItem(
     String episodeId,
@@ -224,10 +273,15 @@ class DownloadManager extends ChangeNotifier {
       }
     }
 
-    // 3. Match by showId + date + partLabel (NEVER match date alone across different shows!)
+    // 3. Match by showId + YYYY-MM-DD broadcast date + partLabel for normal TV shows ONLY.
+    // Portal series (Duboku, Kubb, Xiaobao) use release years like "2026" as `date`, so they MUST
+    // match strictly by episodeId above and never cross-match another series released the same year.
     var effectiveShowId = (showId != null && showId.isNotEmpty)
         ? showId
         : CatalogParser.detectShowId('$episodeId ${title ?? ''}');
+    if (_isPortalSource(effectiveShowId, episodeId)) {
+      return null;
+    }
 
     String? epDate = date;
     if (epDate == null || epDate.isEmpty) {
@@ -235,13 +289,16 @@ class DownloadManager extends ChangeNotifier {
       if (match != null) epDate = match.group(0);
     }
 
-    if (epDate != null && epDate.isNotEmpty && effectiveShowId.isNotEmpty) {
+    if (epDate != null &&
+        RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(epDate) &&
+        effectiveShowId.isNotEmpty) {
       for (final item in _items.values) {
         if (item.partLabel.toLowerCase().replaceAll(' ', '') != normPart) continue;
 
         final itemShowId = item.showId.isNotEmpty
             ? item.showId
             : CatalogParser.detectShowId('${item.episodeTitle} ${item.episodeId} ${item.localFilePath}');
+        if (_isPortalSource(itemShowId, item.episodeId)) continue;
 
         // Strict guard: MUST belong to the SAME show!
         if (itemShowId.isNotEmpty && itemShowId != effectiveShowId) {
@@ -266,6 +323,11 @@ class DownloadManager extends ChangeNotifier {
 
   @visibleForTesting
   void clearForTesting() {
+    for (final token in _activeCancelTokens.values) {
+      token.cancel();
+    }
+    _activeCancelTokens.clear();
+    _queuedKeys.clear();
     _items.clear();
     _activeClients.clear();
     _inFlightStarts.clear();
@@ -325,7 +387,11 @@ class DownloadManager extends ChangeNotifier {
 
             final file = item.localFilePath.isNotEmpty ? File(item.localFilePath) : null;
             final exists = file != null && await file.exists();
-            if (item.status == DownloadStatus.failed || item.status == DownloadStatus.paused) {
+            if (item.status == DownloadStatus.queued) {
+              item.status = DownloadStatus.paused;
+              item.downloadedBytes = exists ? await file.length() : 0;
+              _items[_buildKey(item.episodeId, item.partLabel)] = item;
+            } else if (item.status == DownloadStatus.failed || item.status == DownloadStatus.paused) {
               item.downloadedBytes = exists ? await file.length() : 0;
               _items[_buildKey(item.episodeId, item.partLabel)] = item;
             } else if (exists) {
@@ -600,9 +666,56 @@ class DownloadManager extends ChangeNotifier {
     return item?.status == DownloadStatus.downloading;
   }
 
+  bool isQueued(String episodeId, String partLabel, {String? showId, String? title}) {
+    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
+    return item?.status == DownloadStatus.queued;
+  }
+
+  bool isActiveOrQueued(String episodeId, String partLabel, {String? showId, String? title}) {
+    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
+    return item?.status == DownloadStatus.downloading || item?.status == DownloadStatus.queued;
+  }
+
   bool isFailed(String episodeId, String partLabel, {String? showId, String? title}) {
     final item = _findItem(episodeId, partLabel, showId: showId, title: title);
     return item?.status == DownloadStatus.failed || item?.status == DownloadStatus.paused;
+  }
+
+  /// Returns all tracked [DownloadItem]s belonging to [episode] (completed, downloading, queued, failed, paused),
+  /// ordered by [episode.parts] order with any orphan items appended.
+  List<DownloadItem> getItemsForEpisode(CatalogEpisode episode) {
+    final showId = episode.showId.isNotEmpty
+        ? episode.showId
+        : CatalogParser.detectShowId('${episode.title} ${episode.id}');
+    final seen = <DownloadItem>{};
+    final result = <DownloadItem>[];
+
+    for (final part in episode.parts) {
+      final item = _findItem(episode.id, part.label, showId: showId, title: episode.title);
+      if (item != null &&
+          item.status != DownloadStatus.idle &&
+          seen.add(item)) {
+        result.add(item);
+      }
+    }
+
+    final normEpId = _normalizeId(episode.id);
+    final isPortalEp = _isPortalSource(showId, episode.id);
+    final hasCalendarDate = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(episode.date);
+    for (final it in _items.values) {
+      if (it.status == DownloadStatus.idle) continue;
+      final sameId = _normalizeId(it.episodeId) == normEpId || it.episodeId == episode.id;
+      final sameShowDate = !isPortalEp &&
+          !_isPortalSource(it.showId, it.episodeId) &&
+          showId.isNotEmpty &&
+          it.showId == showId &&
+          hasCalendarDate &&
+          it.date == episode.date;
+      if ((sameId || sameShowDate) && seen.add(it)) {
+        result.add(it);
+      }
+    }
+    return result;
   }
 
   DownloadItem? getItem(String episodeId, String partLabel, {String? showId, String? title}) {
@@ -618,13 +731,22 @@ class DownloadManager extends ChangeNotifier {
     return null;
   }
 
+  void _cancelActiveKey(String key) {
+    _queuedKeys.remove(key);
+    _activeCancelTokens.remove(key)?.cancel();
+    _activeClients.remove(key)?.close();
+  }
+
   void cancelDownload(String episodeId, String partLabel, {String? showId, String? title}) {
     final item = _findItem(episodeId, partLabel, showId: showId, title: title);
     final key = _buildKey(episodeId, partLabel);
-    _activeClients.remove(key)?.close();
+    _cancelActiveKey(key);
     if (item != null) {
-      _activeClients.remove(_buildKey(item.episodeId, item.partLabel))?.close();
-      if (item.status == DownloadStatus.downloading) {
+      final itemKey = _buildKey(item.episodeId, item.partLabel);
+      if (itemKey != key) {
+        _cancelActiveKey(itemKey);
+      }
+      if (item.status == DownloadStatus.downloading || item.status == DownloadStatus.queued) {
         item.status = DownloadStatus.paused;
         item.speedBytesPerSec = 0;
         notifyListeners();
@@ -731,6 +853,25 @@ class DownloadManager extends ChangeNotifier {
     return err is TimeoutException || err is SocketException || err is HttpException;
   }
 
+  String _resolveTargetPath(CatalogEpisode episode, CatalogPart part, {required String showId}) {
+    final sanitizedTitle = episode.title
+        .replaceAll(RegExp(r'[\\/:*?"<>| ]'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
+    final sanitizedPart = part.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
+    final isHlsHint = showId == 'dbku' ||
+        showId == 'kubb' ||
+        showId == 'xiaobao' ||
+        part.url.contains('dbku.tv') ||
+        part.url.contains('dbkk.cc') ||
+        part.url.contains('kubb.tv') ||
+        part.url.contains('xiaobaotv.tv') ||
+        part.streamUrl.toLowerCase().contains('.m3u8');
+    final initialExt = isHlsHint ? '.ts' : '.mp4';
+    final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
+    return '$_downloadDirectoryPath/$filename';
+  }
+
   Future<bool> startDownload(
     CatalogEpisode episode,
     CatalogPart part, {
@@ -746,26 +887,16 @@ class DownloadManager extends ChangeNotifier {
     }
     _inFlightStarts.add(startLockKey);
 
+    final key = _buildKey(episode.id, part.label);
+    final cancelToken = _DownloadCancelToken();
+
     try {
       await init();
 
       final showId = episode.showId.isNotEmpty ? episode.showId : CatalogParser.detectShowId('${episode.title} ${episode.id}');
       final showName = episode.showName.isNotEmpty ? episode.showName : CatalogParser.detectShowName('${episode.title} ${episode.id}');
 
-      final sanitizedTitle = episode.title
-          .replaceAll(RegExp(r'[\\/:*?"<>| ]'), '_')
-          .replaceAll(RegExp(r'_+'), '_');
-      final sanitizedPart = part.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-      final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
-      final isHlsHint = showId == 'dbku' ||
-          showId == 'kubb' ||
-          part.url.contains('dbku.tv') ||
-          part.url.contains('dbkk.cc') ||
-          part.url.contains('kubb.tv') ||
-          part.streamUrl.toLowerCase().contains('.m3u8');
-      final initialExt = isHlsHint ? '.ts' : '.mp4';
-      final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
-      var targetPath = '$_downloadDirectoryPath/$filename';
+      var targetPath = _resolveTargetPath(episode, part, showId: showId);
       var targetFile = File(targetPath);
 
       // Check if already downloaded or existing file on disk is complete
@@ -784,7 +915,7 @@ class DownloadManager extends ChangeNotifier {
         if (existingItem != null) {
           existingItem.status = DownloadStatus.completed;
           existingItem.error = null;
-          _items[_buildKey(episode.id, part.label)] = existingItem;
+          _items[key] = existingItem;
           await _saveManifest();
           notifyListeners();
         }
@@ -796,7 +927,6 @@ class DownloadManager extends ChangeNotifier {
         return false;
       }
 
-      final key = _buildKey(episode.id, part.label);
       if (targetFile.existsSync() && !_isValidPartialFile(targetFile)) {
         _deleteFileQuietly(targetFile);
       }
@@ -824,13 +954,15 @@ class DownloadManager extends ChangeNotifier {
         _items[key] = downloadItem;
       }
       final DownloadItem currentItem = downloadItem;
+      _queuedKeys.remove(key);
+      _activeCancelTokens[key] = cancelToken;
       notifyListeners();
 
       const int maxAttempts = 3;
       Object? lastError;
 
       for (int attempt = 1; attempt <= maxAttempts; attempt++) {
-        if (currentItem.status == DownloadStatus.paused) {
+        if (cancelToken.isCancelled || currentItem.status == DownloadStatus.paused) {
           return false;
         }
 
@@ -910,6 +1042,7 @@ class DownloadManager extends ChangeNotifier {
             final hlsOk = await _downloadHlsStream(
               client: activeClient,
               key: key,
+              cancelToken: cancelToken,
               playlistUrl: streamUrl,
               headers: streamHeaders,
               targetFile: targetFile,
@@ -917,6 +1050,9 @@ class DownloadManager extends ChangeNotifier {
               maxBytes: maxBytes,
             );
             _activeClients.remove(key);
+            if (_activeCancelTokens[key] == cancelToken) {
+              _activeCancelTokens.remove(key);
+            }
             if (client == null) {
               activeClient.close();
             }
@@ -1008,8 +1144,15 @@ class DownloadManager extends ChangeNotifier {
           await sink.close();
           sink = null;
           _activeClients.remove(key);
+          if (_activeCancelTokens[key] == cancelToken) {
+            _activeCancelTokens.remove(key);
+          }
           if (client == null) {
             activeClient.close();
+          }
+
+          if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+            return false;
           }
 
           currentItem.downloadedBytes = received;
@@ -1036,6 +1179,10 @@ class DownloadManager extends ChangeNotifier {
           }
           currentItem.speedBytesPerSec = 0.0;
 
+          if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+            return false;
+          }
+
           if (currentItem.status == DownloadStatus.paused) {
             await _saveManifest();
             notifyListeners();
@@ -1052,7 +1199,10 @@ class DownloadManager extends ChangeNotifier {
         }
       }
 
-      if (currentItem.status != DownloadStatus.paused && currentItem.status != DownloadStatus.completed) {
+      if (!cancelToken.isCancelled &&
+          identical(_items[key], currentItem) &&
+          currentItem.status != DownloadStatus.paused &&
+          currentItem.status != DownloadStatus.completed) {
         currentItem.status = DownloadStatus.failed;
         currentItem.error = _formatDownloadError(lastError ?? Exception('未知錯誤'));
         currentItem.downloadedBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
@@ -1061,6 +1211,9 @@ class DownloadManager extends ChangeNotifier {
       }
       return false;
     } finally {
+      if (_activeCancelTokens[key] == cancelToken) {
+        _activeCancelTokens.remove(key);
+      }
       _inFlightStarts.remove(startLockKey);
     }
   }
@@ -1084,6 +1237,7 @@ class DownloadManager extends ChangeNotifier {
   Future<bool> _downloadHlsStream({
     required http.Client client,
     required String key,
+    required _DownloadCancelToken cancelToken,
     required String playlistUrl,
     required Map<String, String> headers,
     required File targetFile,
@@ -1093,6 +1247,9 @@ class DownloadManager extends ChangeNotifier {
   }) async {
     var mediaUri = Uri.parse(playlistUrl);
     final res = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+    if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+      return false;
+    }
     if (res.statusCode != 200) {
       throw _DownloadHttpException(res.statusCode);
     }
@@ -1101,6 +1258,9 @@ class DownloadManager extends ChangeNotifier {
     if (playlist.isMaster && playlist.variants.isNotEmpty) {
       mediaUri = Uri.parse(playlist.variants.first.url);
       final variantRes = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+      if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+        return false;
+      }
       if (variantRes.statusCode != 200) {
         throw _DownloadHttpException(variantRes.statusCode);
       }
@@ -1154,7 +1314,9 @@ class DownloadManager extends ChangeNotifier {
 
     Future<void> runWorker() async {
       while (true) {
-        if (currentItem.status == DownloadStatus.paused ||
+        if (cancelToken.isCancelled ||
+            currentItem.status == DownloadStatus.paused ||
+            !identical(_items[key], currentItem) ||
             !_activeClients.containsKey(key) ||
             workerError != null ||
             hitMaxBytes) {
@@ -1172,7 +1334,10 @@ class DownloadManager extends ChangeNotifier {
           if (segRes.statusCode != 200) {
             throw _DownloadHttpException(segRes.statusCode);
           }
-          if (currentItem.status == DownloadStatus.paused || !_activeClients.containsKey(key)) {
+          if (cancelToken.isCancelled ||
+              currentItem.status == DownloadStatus.paused ||
+              !identical(_items[key], currentItem) ||
+              !_activeClients.containsKey(key)) {
             return;
           }
           final bytes = segRes.bodyBytes;
@@ -1213,6 +1378,10 @@ class DownloadManager extends ChangeNotifier {
       await Future.wait(List.generate(workerCount, (_) => runWorker()));
     }
 
+    if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+      return false;
+    }
+
     if (currentItem.status == DownloadStatus.paused) {
       await _saveManifest();
       notifyListeners();
@@ -1238,6 +1407,11 @@ class DownloadManager extends ChangeNotifier {
       await sink.flush();
     } finally {
       await sink.close();
+    }
+
+    if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+      _deleteFileQuietly(tmpFile);
+      return false;
     }
 
     if (targetFile.existsSync()) {
@@ -1279,88 +1453,151 @@ class DownloadManager extends ChangeNotifier {
 
   Future<int> deleteDownload(String episodeId, String partLabel, {String? showId, String? title}) async {
     final item = _findItem(episodeId, partLabel, showId: showId, title: title);
-    cancelDownload(episodeId, partLabel, showId: showId, title: title);
+    final key = _buildKey(episodeId, partLabel);
+    _cancelActiveKey(key);
+    if (item != null) {
+      return await deleteDownloadItems([item]);
+    }
+    return 0;
+  }
+
+  /// Atomically stops/dequeues and deletes all provided [items] (completed, downloading, queued, failed, paused)
+  /// along with their files/partials, preventing any worker coroutine from picking up queued items mid-delete.
+  Future<int> deleteDownloadItems(List<DownloadItem> items) async {
+    if (items.isEmpty) return 0;
+
+    final filePathsToDelete = <String>{};
+    final keysToRemove = <String>{};
+    final targetItemSet = items.toSet();
+    final targetPathSet = items.map((e) => e.localFilePath).where((p) => p.isNotEmpty).toSet();
+
+    for (final entry in _items.entries) {
+      final it = entry.value;
+      if (targetItemSet.contains(it) ||
+          (it.localFilePath.isNotEmpty && targetPathSet.contains(it.localFilePath))) {
+        keysToRemove.add(entry.key);
+        keysToRemove.add(_buildKey(it.episodeId, it.partLabel));
+        _cancelActiveKey(entry.key);
+        _cancelActiveKey(_buildKey(it.episodeId, it.partLabel));
+        it.status = DownloadStatus.paused;
+        it.speedBytesPerSec = 0;
+        if (it.localFilePath.isNotEmpty) {
+          filePathsToDelete.add(it.localFilePath);
+        }
+      }
+    }
+
+    for (final it in items) {
+      final k = _buildKey(it.episodeId, it.partLabel);
+      keysToRemove.add(k);
+      _cancelActiveKey(k);
+      it.status = DownloadStatus.paused;
+      it.speedBytesPerSec = 0;
+      if (it.localFilePath.isNotEmpty) {
+        filePathsToDelete.add(it.localFilePath);
+      }
+    }
+
+    _items.removeWhere((k, v) =>
+        keysToRemove.contains(k) ||
+        targetItemSet.contains(v) ||
+        (v.localFilePath.isNotEmpty && targetPathSet.contains(v.localFilePath)));
 
     int freedBytes = 0;
-    if (item != null) {
-      final filePath = item.localFilePath;
-      if (filePath.isNotEmpty) {
-        freedBytes += _deleteFileQuietly(File(filePath));
-        freedBytes += _deleteFileQuietly(File('$filePath.tmp'));
-        freedBytes += _deleteDirQuietly(Directory('$filePath.hls_parts'));
-      }
-      _items.removeWhere((k, v) =>
-          v == item || (filePath.isNotEmpty && v.localFilePath == filePath));
-      await _saveManifest();
-      notifyListeners();
+    for (final filePath in filePathsToDelete) {
+      freedBytes += _deleteFileQuietly(File(filePath));
+      freedBytes += _deleteFileQuietly(File('$filePath.tmp'));
+      freedBytes += _deleteDirQuietly(Directory('$filePath.hls_parts'));
     }
+
+    await _saveManifest();
+    notifyListeners();
     return freedBytes;
   }
 
-  /// Deletes all parts (completed, downloading, paused, failed, and partial files) for [episode].
+  /// Deletes all parts (completed, downloading, queued, paused, failed, and partial files) for [episode].
   /// Returns the total freed disk bytes.
   Future<int> deleteEpisodeDownloads(CatalogEpisode episode) async {
-    int freedBytes = 0;
-    final showId = episode.showId.isNotEmpty
-        ? episode.showId
-        : CatalogParser.detectShowId('${episode.title} ${episode.id}');
-
-    for (final p in episode.parts) {
-      final item = _findItem(episode.id, p.label, showId: showId, title: episode.title);
-      if (item != null) {
-        freedBytes += await deleteDownload(
-          episode.id,
-          p.label,
-          showId: showId,
-          title: episode.title,
-        );
-      }
-    }
-
-    // Catch any tracked items whose partLabel wasn't in episode.parts
-    final remainingKeys = <String>[];
-    final normEpId = _normalizeId(episode.id);
-    for (final entry in _items.entries) {
-      final it = entry.value;
-      final sameId = _normalizeId(it.episodeId) == normEpId || it.episodeId == episode.id;
-      final sameShowDate = showId.isNotEmpty &&
-          it.showId == showId &&
-          episode.date.isNotEmpty &&
-          it.date == episode.date;
-      if (sameId || sameShowDate) {
-        remainingKeys.add(entry.key);
-      }
-    }
-    for (final k in remainingKeys) {
-      final it = _items[k];
-      if (it != null) {
-        freedBytes += await deleteDownload(it.episodeId, it.partLabel, showId: it.showId, title: it.episodeTitle);
-      }
-    }
-
-    return freedBytes;
+    final matchingItems = getItemsForEpisode(episode);
+    if (matchingItems.isEmpty) return 0;
+    return await deleteDownloadItems(matchingItems);
   }
 
   /// One-click batch download of selected [parts] using a bounded concurrency queue
-  /// (default 2 episodes in parallel).
+  /// (default 2 episodes in parallel). Every queued item is registered immediately as
+  /// [DownloadStatus.queued] so users can inspect, stop, or delete queued tasks at any time.
   Future<void> startBatchPartsDownload(
     CatalogEpisode episode,
     List<CatalogPart> parts, {
     int concurrency = 2,
     http.Client? client,
   }) async {
+    await init();
+
+    final showId = episode.showId.isNotEmpty
+        ? episode.showId
+        : CatalogParser.detectShowId('${episode.title} ${episode.id}');
+    final showName = episode.showName.isNotEmpty
+        ? episode.showName
+        : CatalogParser.detectShowName('${episode.title} ${episode.id}');
+
     final queue = parts
         .where((part) =>
-            !isDownloaded(episode.id, part.label, showId: episode.showId, title: episode.title) &&
-            !isDownloading(episode.id, part.label, showId: episode.showId, title: episode.title))
+            !isDownloaded(episode.id, part.label, showId: showId, title: episode.title) &&
+            !isDownloading(episode.id, part.label, showId: showId, title: episode.title) &&
+            !isQueued(episode.id, part.label, showId: showId, title: episode.title))
         .toList();
     if (queue.isEmpty) return;
+
+    for (final part in queue) {
+      final key = _buildKey(episode.id, part.label);
+      final targetPath = _resolveTargetPath(episode, part, showId: showId);
+      final targetFile = File(targetPath);
+      final existingBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+
+      final existingItem = _findItem(
+        episode.id,
+        part.label,
+        showId: showId,
+        localFilePath: targetPath,
+        date: episode.date,
+        title: episode.title,
+      );
+      final item = existingItem ??
+          DownloadItem(
+            episodeId: episode.id,
+            episodeTitle: episode.title,
+            showId: showId,
+            showName: showName,
+            partLabel: part.label,
+            partUrl: part.url,
+            localFilePath: targetPath,
+            date: episode.date,
+          );
+      item.status = DownloadStatus.queued;
+      item.downloadedBytes = existingBytes;
+      item.speedBytesPerSec = 0.0;
+      item.error = null;
+      _items[key] = item;
+      _queuedKeys.add(key);
+    }
+
+    await _saveManifest();
+    notifyListeners();
 
     int cursor = 0;
     final workers = concurrency < 1 ? 1 : (queue.length < concurrency ? queue.length : concurrency);
     Future<void> runWorker() async {
       while (cursor < queue.length) {
         final part = queue[cursor++];
+        final key = _buildKey(episode.id, part.label);
+        if (!_queuedKeys.remove(key)) {
+          continue;
+        }
+        final item = _findItem(episode.id, part.label, showId: showId, title: episode.title);
+        if (item == null || item.status != DownloadStatus.queued) {
+          continue;
+        }
         await startDownload(episode, part, client: client);
       }
     }
@@ -1374,9 +1611,16 @@ class DownloadManager extends ChangeNotifier {
     await startBatchPartsDownload(episode, episode.parts, concurrency: concurrency);
   }
 
-  /// Purges all downloaded/partial/failed files and clears the manifest.
+  /// Purges all downloaded/queued/partial/failed files and clears the manifest.
   /// Returns total freed disk bytes.
   Future<int> deleteAllDownloads() async {
+    _queuedKeys.clear();
+    final tokens = List<_DownloadCancelToken>.from(_activeCancelTokens.values);
+    for (final t in tokens) {
+      t.cancel();
+    }
+    _activeCancelTokens.clear();
+
     final clients = List<http.Client>.from(_activeClients.values);
     for (final c in clients) {
       try {
@@ -1384,6 +1628,11 @@ class DownloadManager extends ChangeNotifier {
       } catch (_) {}
     }
     _activeClients.clear();
+
+    for (final it in _items.values) {
+      it.status = DownloadStatus.paused;
+      it.speedBytesPerSec = 0;
+    }
 
     int freedBytes = 0;
     final filePaths = _items.values.map((e) => e.localFilePath).where((p) => p.isNotEmpty).toSet();

@@ -1018,29 +1018,29 @@ media_1.ts
       await tester.tap(find.byTooltip('關閉設定'));
       await tester.pumpAndSettle();
 
-      // 1. Open Duboku Library (Downloads / Bookmarks / History) -> Downloads tab
+      // 1. Open Unified Library (Downloads / Bookmarks / History) -> Downloads tab shows all sources
       await tester.tap(find.byKey(const Key('duboku_downloads_nav_btn')));
       await tester.pumpAndSettle();
-      expect(find.text('獨播庫 · 下載資料夾'), findsOneWidget);
+      expect(find.text('下載資料夾 (Downloads)'), findsOneWidget);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
-      expect(find.text('Normal TV Show Episode'), findsNothing);
+      expect(find.text('Normal TV Show Episode'), findsOneWidget);
 
-      // 2. Switch to Duboku Bookmarks (收藏) via bottom bar
+      // 2. Switch to Bookmarks (收藏) via bottom bar
       await tester.tap(find.textContaining('收藏'));
       await tester.pumpAndSettle();
-      expect(find.text('獨播庫 · 我的收藏'), findsOneWidget);
+      expect(find.text('我的收藏 (Favorites)'), findsOneWidget);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
-      expect(find.text('Normal TV Show Episode'), findsNothing);
+      expect(find.text('Normal TV Show Episode'), findsOneWidget);
 
-      // 3. Switch to Duboku History (觀看紀錄) via bottom bar
+      // 3. Switch to History (觀看紀錄) via bottom bar
       await tester.tap(find.text('觀看紀錄'));
       await tester.pumpAndSettle();
-      expect(find.text('獨播庫 · 觀看紀錄'), findsOneWidget);
+      expect(find.text('觀看紀錄'), findsWidgets);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
-      expect(find.text('Normal TV Show Episode'), findsNothing);
+      expect(find.text('Normal TV Show Episode'), findsOneWidget);
 
-      // 4. Tap detail deep-link button -> opens DubokuDetailScreen
-      await tester.tap(find.byTooltip('查看詳情與全集').first);
+      // 4. Tap Duboku history item -> opens DubokuDetailScreen
+      await tester.tap(find.text('奔跑吧大湾区篇').first);
       await tester.pumpAndSettle();
       expect(find.text('劇情簡介'), findsOneWidget);
     });

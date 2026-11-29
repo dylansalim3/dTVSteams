@@ -43,10 +43,12 @@ class TripleCircleDownloadButton extends StatelessWidget {
         final p = parts[i];
         final isDown = downloadManager.isDownloaded(episode.id, p.label,
             showId: episode.showId, title: episode.title);
-        final isDl = downloadManager.isDownloading(episode.id, p.label,
+        final isDl = downloadManager.isActiveOrQueued(episode.id, p.label,
             showId: episode.showId, title: episode.title);
-        final isFail = downloadManager.isFailed(episode.id, p.label,
-            showId: episode.showId, title: episode.title);
+        final isFail = !isDown &&
+            !isDl &&
+            downloadManager.isFailed(episode.id, p.label,
+                showId: episode.showId, title: episode.title);
         final item = downloadManager.getItem(episode.id, p.label,
             showId: episode.showId, title: episode.title);
 
@@ -381,7 +383,7 @@ Future<void> _confirmDeletePart({
   required bool isFailed,
   required VoidCallback onDeleted,
 }) async {
-  final actionVerb = isDownloading ? '取消並刪除' : (isFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案');
+  final actionVerb = isDownloading ? '停止並刪除下載' : (isFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案');
   final confirmed = await showDialog<bool>(
     context: dialogContext,
     builder: (ctx) => AlertDialog(
@@ -393,7 +395,7 @@ Future<void> _confirmDeletePart({
       title: Text(actionVerb, style: TextStyle(color: AppColors.textPrimary, fontWeight: FontWeight.bold)),
       content: Text(
         isDownloading
-            ? '確定要取消下載「${episode.title} - ${part.label}」並刪除已下載的部分檔案嗎？'
+            ? '確定要停止下載「${episode.title} - ${part.label}」並刪除已下載的部分檔案與佇列紀錄嗎？'
             : '確定要刪除「${episode.title} - ${part.label}」的${isFailed ? "失敗下載紀錄與暫存檔" : "離線檔案"}嗎？',
         style: TextStyle(color: AppColors.textSecondary, height: 1.4),
       ),
@@ -416,7 +418,7 @@ Future<void> _confirmDeletePart({
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
           ),
           onPressed: () => Navigator.of(ctx).pop(true),
-          child: Text(isDownloading ? '取消下載' : '刪除', style: const TextStyle(fontWeight: FontWeight.bold)),
+          child: Text(isDownloading ? '停止並刪除' : '刪除', style: const TextStyle(fontWeight: FontWeight.bold)),
         ),
       ],
     ),
@@ -607,8 +609,13 @@ void showDownloadSelectionSheet(
                               showId: showId, title: episode.title);
                           final isDl = downloadManager.isDownloading(episode.id, p.label,
                               showId: showId, title: episode.title);
+                          final isQueued = !isDown &&
+                              !isDl &&
+                              downloadManager.isQueued(episode.id, p.label,
+                                  showId: showId, title: episode.title);
                           final isFail = !isDown &&
                               !isDl &&
+                              !isQueued &&
                               downloadManager.isFailed(episode.id, p.label,
                                   showId: showId, title: episode.title);
                           final item = downloadManager.getItem(episode.id, p.label,
@@ -712,6 +719,27 @@ void showDownloadSelectionSheet(
                                           ],
                                         ),
                                       )
+                                    else if (isQueued)
+                                      Expanded(
+                                        child: Row(
+                                          children: [
+                                            Icon(Icons.schedule_rounded, size: 14, color: AppColors.warning),
+                                            const SizedBox(width: AppSpacing.xs),
+                                            Flexible(
+                                              child: Text(
+                                                '排隊等待中...',
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: AppColors.warning,
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )
                                     else if (isFail)
                                       Expanded(
                                         child: Row(
@@ -791,13 +819,13 @@ void showDownloadSelectionSheet(
                                           onDeleted: () {},
                                         ),
                                       ),
-                                    ] else if (isDl || isFail) ...[
+                                    ] else if (isDl || isQueued || isFail) ...[
                                       IconButton(
                                         padding: EdgeInsets.zero,
                                         constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                                         style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                                         icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 19),
-                                        tooltip: isDl ? '取消並刪除下載' : '刪除失敗下載檔案',
+                                        tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除失敗下載檔案',
                                         onPressed: () => _confirmDeletePart(
                                           dialogContext: sheetContext,
                                           messenger: rootMessenger,
@@ -805,7 +833,7 @@ void showDownloadSelectionSheet(
                                           episode: episode,
                                           part: p,
                                           showId: showId,
-                                          isDownloading: isDl,
+                                          isDownloading: isDl || isQueued,
                                           isFailed: isFail,
                                           onDeleted: () {},
                                         ),
@@ -829,7 +857,7 @@ void showDownloadSelectionSheet(
                                 ],
 
                                 // Row 2: Retry or Download Action
-                                if (!isDown && !isDl) ...[
+                                if (!isDown && !isDl && !isQueued) ...[
                                   const SizedBox(height: AppSpacing.sm),
                                   SizedBox(
                                     width: double.infinity,
@@ -1077,7 +1105,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
                 );
 
             final titleSection = TvFocusableButton(
-                    onPressed: onPlayTapped,
+                    onPressed: onDetailTapped ?? onPlayTapped,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -1344,8 +1372,13 @@ class YouTubeEpisodeCard extends StatelessWidget {
                       showId: showId, title: episode.title);
                   final isPartDownloading = downloadManager.isDownloading(episode.id, p.label,
                       showId: showId, title: episode.title);
+                  final isPartQueued = !isPartDown &&
+                      !isPartDownloading &&
+                      downloadManager.isQueued(episode.id, p.label,
+                          showId: showId, title: episode.title);
                   final isPartFailed = !isPartDown &&
                       !isPartDownloading &&
+                      !isPartQueued &&
                       downloadManager.isFailed(episode.id, p.label,
                           showId: showId, title: episode.title);
                   final item = downloadManager.getItem(episode.id, p.label,
@@ -1359,6 +1392,8 @@ class YouTubeEpisodeCard extends StatelessWidget {
                     chipLabel = '${p.label} (已下載)';
                   } else if (isPartDownloading && item != null) {
                     chipLabel = '${p.label} ${(item.progress * 100).toInt()}%';
+                  } else if (isPartQueued) {
+                    chipLabel = '${p.label} (排隊中)';
                   } else if (isPartFailed) {
                     chipLabel = '${p.label} (失敗)';
                   } else if (isPartWatched) {
@@ -1432,11 +1467,11 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                         : (isPartWatched ? AppColors.success : AppColors.textPrimary)),
                               ),
                             ),
-                            if (isDownloadView && (isPartDown || isPartDownloading || isPartFailed)) ...[
+                            if (isDownloadView && (isPartDown || isPartDownloading || isPartQueued || isPartFailed)) ...[
                               const SizedBox(width: 4),
                               Tooltip(
-                                message: isPartDownloading
-                                    ? '取消並刪除 ${p.label}'
+                                message: (isPartDownloading || isPartQueued)
+                                    ? '停止並刪除 ${p.label}'
                                     : '刪除 ${p.label} 離線檔案',
                                 child: InkWell(
                                   key: ValueKey('delete_part_${p.label}'),
@@ -1448,7 +1483,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                     episode: episode,
                                     part: p,
                                     showId: showId,
-                                    isDownloading: isPartDownloading,
+                                    isDownloading: isPartDownloading || isPartQueued,
                                     isFailed: isPartFailed,
                                     onDeleted: () {},
                                   ),

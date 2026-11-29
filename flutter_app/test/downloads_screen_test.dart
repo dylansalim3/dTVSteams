@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -98,15 +99,15 @@ void main() {
       final deleteButtons = find.byTooltip('刪除此集離線檔案');
       expect(deleteButtons, findsNWidgets(2));
 
-      // 6. Tap delete button on first card to trigger confirmation dialog
+      // 6. Tap delete button on first card to open delete selection bottom sheet
       await tester.tap(deleteButtons.first);
       await tester.pumpAndSettle();
 
-      expect(find.text('刪除此集離線檔案'), findsOneWidget);
-      expect(find.textContaining('確定要刪除「綜藝玩很大 2026-11-21 台南 美食大作戰」的所有已下載分段檔案嗎？'), findsOneWidget);
+      expect(find.text('選擇要刪除的集數'), findsOneWidget);
+      expect(find.text('刪除所選 (1 集)'), findsOneWidget);
 
       // Confirm deletion
-      await tester.tap(find.text('刪除'));
+      await tester.tap(find.byKey(const Key('delete_sheet_confirm_btn')));
       await tester.pumpAndSettle();
 
       // After deleting 2026-11-21, only 1 episode card remains
@@ -432,6 +433,254 @@ void main() {
       expect(f2.existsSync(), isTrue);
       expect(manager.isDownloaded('ep_inline', 'Part 1'), isFalse);
       expect(manager.isDownloaded('ep_inline', 'Part 2'), isTrue);
+    });
+
+    test('startBatchPartsDownload registers queued items immediately and atomic delete prevents queued workers from starting them',
+        () async {
+      manager.setDirectoryForTesting(tempDir.path);
+
+      final ep1Started = Completer<void>();
+      final ep2Started = Completer<void>();
+      final unblockEp1 = Completer<void>();
+      final unblockEp2 = Completer<void>();
+      final requestedUrls = <String>[];
+
+      final client = MockClient((req) async {
+        final url = req.url.toString();
+        requestedUrls.add(url);
+        if (url.contains('ep1.mp4')) {
+          if (!ep1Started.isCompleted) ep1Started.complete();
+          await unblockEp1.future;
+          return http.Response.bytes(List.filled(1500, 0x11), 200);
+        }
+        if (url.contains('ep2.mp4')) {
+          if (!ep2Started.isCompleted) ep2Started.complete();
+          await unblockEp2.future;
+          return http.Response.bytes(List.filled(1500, 0x22), 200);
+        }
+        return http.Response.bytes(List.filled(1500, 0x33), 200);
+      });
+
+      final ep = CatalogEpisode(
+        id: 'xbtv_queue_test',
+        title: '排隊刪除測試劇集',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/queue.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [
+          CatalogPart(label: '第1集', url: '', streamUrl: 'https://cdn.example.com/ep1.mp4'),
+          CatalogPart(label: '第2集', url: '', streamUrl: 'https://cdn.example.com/ep2.mp4'),
+          CatalogPart(label: '第3集', url: '', streamUrl: 'https://cdn.example.com/ep3.mp4'),
+          CatalogPart(label: '第4集', url: '', streamUrl: 'https://cdn.example.com/ep4.mp4'),
+        ],
+      );
+
+      final batchFuture = manager.startBatchPartsDownload(
+        ep,
+        ep.parts,
+        concurrency: 2,
+        client: client,
+      );
+
+      await Future.wait([ep1Started.future, ep2Started.future]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(manager.isDownloading(ep.id, '第1集', showId: 'xiaobao'), isTrue);
+      expect(manager.isDownloading(ep.id, '第2集', showId: 'xiaobao'), isTrue);
+      expect(manager.isQueued(ep.id, '第3集', showId: 'xiaobao'), isTrue);
+      expect(manager.isQueued(ep.id, '第4集', showId: 'xiaobao'), isTrue);
+      expect(manager.pendingDownloads.length, equals(4));
+
+      // Delete ongoing 第1集 and queued 第3集 + 第4集, keeping only ongoing 第2集
+      final itemsToDelete = [
+        manager.getItem(ep.id, '第1集', showId: 'xiaobao')!,
+        manager.getItem(ep.id, '第3集', showId: 'xiaobao')!,
+        manager.getItem(ep.id, '第4集', showId: 'xiaobao')!,
+      ];
+      await manager.deleteDownloadItems(itemsToDelete);
+
+      unblockEp1.complete();
+      unblockEp2.complete();
+      await batchFuture;
+
+      expect(requestedUrls.any((u) => u.contains('ep3.mp4')), isFalse);
+      expect(requestedUrls.any((u) => u.contains('ep4.mp4')), isFalse);
+      expect(manager.getItem(ep.id, '第1集', showId: 'xiaobao'), isNull);
+      expect(manager.getItem(ep.id, '第3集', showId: 'xiaobao'), isNull);
+      expect(manager.getItem(ep.id, '第4集', showId: 'xiaobao'), isNull);
+      expect(manager.isDownloaded(ep.id, '第2集', showId: 'xiaobao'), isTrue);
+    });
+
+    testWidgets('DownloadsScreen delete buttons open selection bottom sheet covering completed, active, and queued episodes',
+        (WidgetTester tester) async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final fDone = File('${tempDir.path}/xbtv_2026_測試影集_第1集.ts')..writeAsBytesSync(List.filled(500, 1));
+
+      final ep = CatalogEpisode(
+        id: 'xbtv_999',
+        title: '測試影集',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/999.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [
+          CatalogPart(label: '第1集', url: 'https://www.xiaobaotv.tv/movie/play/999-1-1.html'),
+          CatalogPart(label: '第2集', url: 'https://www.xiaobaotv.tv/movie/play/999-1-2.html'),
+          CatalogPart(label: '第3集', url: 'https://www.xiaobaotv.tv/movie/play/999-1-3.html'),
+        ],
+      );
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第1集',
+        partUrl: ep.parts[0].url,
+        localFilePath: fDone.path,
+        date: ep.date,
+        downloadedBytes: 500,
+        totalBytes: 500,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第2集',
+        partUrl: ep.parts[1].url,
+        localFilePath: '${tempDir.path}/xbtv_2026_測試影集_第2集.ts',
+        date: ep.date,
+        downloadedBytes: 250,
+        totalBytes: 1000,
+        status: DownloadStatus.downloading,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第3集',
+        partUrl: ep.parts[2].url,
+        localFilePath: '${tempDir.path}/xbtv_2026_測試影集_第3集.ts',
+        date: ep.date,
+        downloadedBytes: 0,
+        totalBytes: 0,
+        status: DownloadStatus.queued,
+      ));
+
+      await tester.pumpWidget(const MaterialApp(
+        home: DownloadsScreen(xiaobaoOnly: true),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('第3集 (排隊中)'), findsOneWidget);
+
+      // Tap episode card delete icon -> opens selection bottom sheet
+      await tester.tap(find.byTooltip('刪除此集離線檔案'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('選擇要刪除的集數'), findsOneWidget);
+      expect(find.text('第1集'), findsOneWidget);
+      expect(find.text('第2集'), findsOneWidget);
+      expect(find.text('第3集'), findsOneWidget);
+      expect(find.text('停止並刪除所選 (3 集)'), findsOneWidget);
+
+      // Quick-select only active + queued episodes (第2集 & 第3集), keeping completed 第1集
+      await tester.ensureVisible(find.text('僅選下載/排隊中 (2)'));
+      await tester.tap(find.text('僅選下載/排隊中 (2)'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('停止並刪除所選 (2 集)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('delete_sheet_confirm_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(manager.isDownloading(ep.id, '第2集', showId: 'xiaobao'), isFalse);
+      expect(manager.isQueued(ep.id, '第3集', showId: 'xiaobao'), isFalse);
+      expect(manager.getItem(ep.id, '第2集', showId: 'xiaobao'), isNull);
+      expect(manager.getItem(ep.id, '第3集', showId: 'xiaobao'), isNull);
+      expect(manager.isDownloaded(ep.id, '第1集', showId: 'xiaobao'), isTrue);
+      expect(fDone.existsSync(), isTrue);
+
+      // AppBar delete sweep button also opens selection bottom sheet for remaining item
+      await tester.tap(find.byTooltip('選擇刪除下載項目'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.text('刪除小寶影院下載項目'), findsOneWidget);
+      expect(find.text('刪除所選 (1 集)'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('delete_sheet_confirm_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(manager.isDownloaded(ep.id, '第1集', showId: 'xiaobao'), isFalse);
+      expect(fDone.existsSync(), isFalse);
+    });
+
+    test('Deleting one portal movie series does not affect another series released in the same year',
+        () async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final fileA = File('${tempDir.path}/xbtv_2026_玫瑰戰爭_第1集.ts')..writeAsBytesSync([1, 2, 3]);
+      final fileB = File('${tempDir.path}/xbtv_2026_新聞女王2_第1集.ts')..writeAsBytesSync([4, 5, 6]);
+
+      final seriesA = CatalogEpisode(
+        id: 'xbtv_101',
+        title: '玫瑰戰爭',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/101.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [CatalogPart(label: '第1集', url: 'https://www.xiaobaotv.tv/movie/play/101-1-1.html')],
+      );
+      final seriesB = CatalogEpisode(
+        id: 'xbtv_202',
+        title: '新聞女王2',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/202.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [CatalogPart(label: '第1集', url: 'https://www.xiaobaotv.tv/movie/play/202-1-1.html')],
+      );
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: seriesA.id,
+        episodeTitle: seriesA.title,
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第1集',
+        partUrl: seriesA.parts.first.url,
+        localFilePath: fileA.path,
+        date: '2026',
+        downloadedBytes: 3,
+        totalBytes: 3,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: seriesB.id,
+        episodeTitle: seriesB.title,
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第1集',
+        partUrl: seriesB.parts.first.url,
+        localFilePath: fileB.path,
+        date: '2026',
+        downloadedBytes: 3,
+        totalBytes: 3,
+        status: DownloadStatus.completed,
+      ));
+
+      await manager.deleteEpisodeDownloads(seriesA);
+
+      expect(fileA.existsSync(), isFalse);
+      expect(manager.isDownloaded(seriesA.id, '第1集', showId: 'xiaobao'), isFalse);
+      expect(fileB.existsSync(), isTrue);
+      expect(manager.isDownloaded(seriesB.id, '第1集', showId: 'xiaobao'), isTrue);
+      expect(manager.getItemsForEpisode(seriesB).length, equals(1));
     });
   });
 }

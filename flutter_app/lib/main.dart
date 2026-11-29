@@ -587,7 +587,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
     final currentDisplayEpisodes = displayEpisodes;
     final downloadedCount = _downloadManager.completedDownloads.length;
-    final activeCount = _downloadManager.activeDownloads.length;
+    final activeCount = _downloadManager.pendingDownloads.length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppSystemUi.normalOverlayStyle,

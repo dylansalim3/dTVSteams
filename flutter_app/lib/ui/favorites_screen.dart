@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
 import '../services/favorites_manager.dart';
 import 'app_tokens.dart';
+import 'downloads_screen.dart';
 import 'episode_card.dart';
 import 'player_screen.dart';
 
@@ -305,18 +306,18 @@ class _FavoritesBodyState extends State<FavoritesBody> {
       itemCount: favorites.length,
       itemBuilder: (context, index) {
         final ep = favorites[index];
-        final hasCatalogDetail = ep.showId == 'dbku' ||
-            ep.id.startsWith('dbku_') ||
-            ep.showId == 'kubb' ||
-            ep.id.startsWith('kubb_') ||
-            ep.showId == 'xiaobao' ||
-            ep.id.startsWith('xbtv_');
         return YouTubeEpisodeCard(
           key: ValueKey('fav_${ep.id}'),
           episode: ep,
           onPlayTapped: () => _playEpisode(ep, 0),
           onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-          onDetailTapped: (hasCatalogDetail && widget.onOpenDetail != null) ? () => widget.onOpenDetail!(ep) : null,
+          onDetailTapped: () {
+            if (widget.onOpenDetail != null) {
+              widget.onOpenDetail!(ep);
+            } else {
+              DownloadsScreen.openSourceDetailFromEpisode(context, ep);
+            }
+          },
         );
       },
     );

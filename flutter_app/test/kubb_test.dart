@@ -517,16 +517,16 @@ void main() {
 
       await tester.tap(find.byTooltip('酷播下載庫'));
       await tester.pumpAndSettle();
-      expect(find.text('酷播 · 下載資料夾'), findsOneWidget);
+      expect(find.text('下載資料夾 (Downloads)'), findsOneWidget);
 
       await tester.tap(find.text('收藏 (1)'));
       await tester.pumpAndSettle();
-      expect(find.text('酷播 · 我的收藏'), findsOneWidget);
+      expect(find.text('我的收藏 (Favorites)'), findsOneWidget);
       expect(find.text('玫瑰战争'), findsOneWidget);
 
       await tester.tap(find.text('觀看紀錄'));
       await tester.pumpAndSettle();
-      expect(find.text('酷播 · 觀看紀錄'), findsOneWidget);
+      expect(find.text('觀看紀錄'), findsWidgets);
     });
 
     testWidgets('KubbScreen searches via kubb_search_nav_btn and shows results',
