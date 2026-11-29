@@ -1488,7 +1488,10 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
       _errorMessage = null;
     });
     try {
-      final detail = await _service.fetchDetail(widget.item.id);
+      final target = widget.item.detailUrl.isNotEmpty
+          ? widget.item.detailUrl
+          : widget.item.id;
+      final detail = await _service.fetchDetail(target);
       if (!mounted) return;
       setState(() {
         _detail = detail;
@@ -1597,6 +1600,7 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
   int? _resolveCategoryId(String categoryName) {
     final name = categoryName.trim();
     if (name.isEmpty) return null;
+    if (name.contains('港')) return 20;
     if (name.contains('陆') || name.contains('陸') || name.contains('国产')) return 13;
     if (name.contains('日') || name.contains('韩') || name.contains('韓')) return 15;
     if (name.contains('台') || name.contains('泰')) return 14;

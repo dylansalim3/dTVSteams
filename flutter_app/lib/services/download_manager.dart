@@ -752,6 +752,7 @@ class DownloadManager extends ChangeNotifier {
       final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
       final isHlsHint = showId == 'dbku' ||
           part.url.contains('dbku.tv') ||
+          part.url.contains('dbkk.cc') ||
           part.streamUrl.toLowerCase().contains('.m3u8');
       final initialExt = isHlsHint ? '.ts' : '.mp4';
       final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
@@ -860,12 +861,17 @@ class DownloadManager extends ChangeNotifier {
             throw Exception('無法取得下載串流位址');
           }
 
-          final isDubokuStream = showId == 'dbku' ||
+          final isDbkkStream = part.url.contains('dbkk.cc') ||
+              streamUrl.contains('dbkk.cc');
+          final isDubokuStream = isDbkkStream ||
+              showId == 'dbku' ||
               part.url.contains('dbku.tv') ||
               streamUrl.contains('dbokutv.com') ||
               streamUrl.contains('dbku.tv');
           final streamHeaders = {
-            'Referer': isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/',
+            'Referer': isDbkkStream
+                ? 'https://www.dbkk.cc/'
+                : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'),
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };
 

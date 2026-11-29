@@ -3,10 +3,11 @@ import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'duboku_models.dart';
 
-/// Client and HTML/JS/HLS parser for Duboku (https://www.dbku.tv/)
+/// Client and HTML/JS/HLS parser for Duboku (https://www.dbku.tv/ & https://www.dbkk.cc/)
 /// reverse-engineered via api-anything.
 class DubokuService {
   static const String baseUrl = 'https://www.dbku.tv';
+  static const String dbkkBaseUrl = 'https://www.dbkk.cc';
 
   static const Map<String, String> defaultHeaders = {
     'User-Agent':
@@ -42,30 +43,72 @@ class DubokuService {
     return '$baseUrl/vodsearch/${Uri.encodeComponent(trimmed)}----------$page---.html';
   }
 
+  /// Builds the dbkk.cc Hong Kong drama listing URL (`/vtype/tv.html?country=hk...`).
+  static String dbkkHkCategoryUrl({
+    int page = 1,
+    DubokuFilterState? filter,
+  }) {
+    final safePage = page < 1 ? 1 : page;
+    final f = filter ?? const DubokuFilterState();
+    final params = <String, String>{
+      'country': f.area == '台湾' ? 'tw' : 'hk',
+    };
+    if (f.subClass.isNotEmpty) {
+      params['cat'] = f.subClass;
+    }
+    if (f.year.isNotEmpty) {
+      params['year'] = f.year;
+    }
+    if (safePage > 1) {
+      params['page'] = safePage.toString();
+    }
+    return Uri.parse('$dbkkBaseUrl/vtype/tv.html')
+        .replace(queryParameters: params)
+        .toString();
+  }
+
+  /// Builds the dbkk.cc search URL (`/vodsearch?wd=...`).
+  static String dbkkSearchUrl(String query) {
+    return Uri.parse('$dbkkBaseUrl/vodsearch')
+        .replace(queryParameters: {'wd': query.trim()})
+        .toString();
+  }
+
   /// Builds the recent updates URL (`/label/new.html`).
   static String recentUpdatesUrl() => '$baseUrl/label/new.html';
 
   /// Builds the detail page URL for a VOD ID or path.
   static String detailUrl(String idOrPath) {
-    if (idOrPath.startsWith('http://') || idOrPath.startsWith('https://')) {
-      return idOrPath;
+    final trimmed = idOrPath.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
     }
-    if (idOrPath.startsWith('/')) {
-      return '$baseUrl$idOrPath';
+    if (trimmed.startsWith('/detail/')) {
+      return '$dbkkBaseUrl$trimmed';
     }
-    final cleanId = extractVodId(idOrPath);
+    if (trimmed.startsWith('/')) {
+      return '$baseUrl$trimmed';
+    }
+    final cleanId = extractVodId(trimmed);
+    if (cleanId.startsWith('cc_')) {
+      return '$dbkkBaseUrl/detail/${cleanId.substring(3)}';
+    }
     return '$baseUrl/voddetail/$cleanId.html';
   }
 
-  /// Builds the play page URL for a `/vodplay/...html` path or full URL.
+  /// Builds the play page URL for a `/vodplay/...html`, `/play/...`, `/dbkp/...`, or full URL.
   static String playUrl(String pathOrUrl) {
-    if (pathOrUrl.startsWith('http://') || pathOrUrl.startsWith('https://')) {
-      return pathOrUrl;
+    final trimmed = pathOrUrl.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return trimmed;
     }
-    if (pathOrUrl.startsWith('/')) {
-      return '$baseUrl$pathOrUrl';
+    if (trimmed.startsWith('/play/') || trimmed.startsWith('/dbkp/')) {
+      return '$dbkkBaseUrl$trimmed';
     }
-    return '$baseUrl/vodplay/$pathOrUrl.html';
+    if (trimmed.startsWith('/')) {
+      return '$baseUrl$trimmed';
+    }
+    return '$baseUrl/vodplay/$trimmed.html';
   }
 
   Future<List<DubokuHomeSection>> fetchHome() async {
@@ -88,11 +131,33 @@ class DubokuService {
     return parseRecentUpdatesHtml(res.body);
   }
 
+  static String _normalizeTitleKey(String title) {
+    return title
+        .toLowerCase()
+        .replaceAll(RegExp(r'[\s·・:：\-—_（）()《》【】\[\]]+'), '');
+  }
+
+  static bool _isDetailHref(String href) =>
+      href.contains('/voddetail/') || href.contains('/detail/');
+
+  static Map<String, String> _headersForUrl(String url) {
+    if (url.contains('dbkk.cc')) {
+      return {
+        ...defaultHeaders,
+        'Referer': '$dbkkBaseUrl/',
+      };
+    }
+    return defaultHeaders;
+  }
+
   Future<DubokuPageResult> fetchCategory(
     int typeId, {
     int page = 1,
     DubokuFilterState? filter,
   }) async {
+    if (typeId == 20) {
+      return _fetchHkCategory(page: page, filter: filter);
+    }
     final url = categoryUrl(typeId, page: page, filter: filter);
     final res = await _client
         .get(Uri.parse(url), headers: defaultHeaders)
@@ -103,57 +168,219 @@ class DubokuService {
     return parseCategoryHtml(res.body, currentPage: page);
   }
 
+  Future<DubokuPageResult> _fetchHkCategory({
+    int page = 1,
+    DubokuFilterState? filter,
+  }) async {
+    final dbkkUrl = dbkkHkCategoryUrl(page: page, filter: filter);
+    final dbkuUrl = categoryUrl(20, page: page, filter: filter);
+
+    Future<DubokuPageResult?> fetchDbkk() async {
+      try {
+        final res = await _client
+            .get(Uri.parse(dbkkUrl), headers: _headersForUrl(dbkkUrl))
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          return parseCategoryHtml(
+            res.body,
+            currentPage: page,
+            sourceBaseUrl: dbkkBaseUrl,
+          );
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    Future<DubokuPageResult?> fetchDbku() async {
+      try {
+        final res = await _client
+            .get(Uri.parse(dbkuUrl), headers: defaultHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          return parseCategoryHtml(
+            res.body,
+            currentPage: page,
+            sourceBaseUrl: baseUrl,
+          );
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    final results = await Future.wait([
+      fetchDbkk(),
+      if (page == 1) fetchDbku() else Future.value(null),
+    ]);
+    final dbkkRes = results[0];
+    final dbkuRes = results[1];
+
+    if (dbkkRes == null && dbkuRes == null) {
+      throw Exception('Duboku HK drama fetch failed');
+    }
+    if (dbkkRes == null) return dbkuRes!;
+    if (dbkuRes == null || page > 1) return dbkkRes;
+
+    final merged = <DubokuVodItem>[];
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    for (final item in [...dbkkRes.items, ...dbkuRes.items]) {
+      final titleKey = _normalizeTitleKey(item.title);
+      if (!seenIds.add(item.id)) continue;
+      if (titleKey.isNotEmpty && !seenTitles.add(titleKey)) continue;
+      merged.add(item);
+    }
+
+    return DubokuPageResult(
+      items: merged,
+      currentPage: dbkkRes.currentPage,
+      totalPages: dbkkRes.totalPages,
+      filterGroups: dbkkRes.filterGroups.isNotEmpty
+          ? dbkkRes.filterGroups
+          : dbkuRes.filterGroups,
+    );
+  }
+
   Future<DubokuPageResult> search(String query, {int page = 1}) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) {
       return DubokuPageResult(items: const [], currentPage: page, totalPages: 1);
     }
-    final url = searchUrl(trimmed, page: page);
-    final res = await _client
-        .get(Uri.parse(url), headers: defaultHeaders)
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode != 200) {
-      throw Exception('Duboku search HTTP ${res.statusCode}');
+    final dbkuUrl = searchUrl(trimmed, page: page);
+    final dbkkUrl = dbkkSearchUrl(trimmed);
+
+    Object? lastError;
+
+    Future<DubokuPageResult?> fetchDbku() async {
+      try {
+        final res = await _client
+            .get(Uri.parse(dbkuUrl), headers: defaultHeaders)
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          return parseSearchHtml(
+            res.body,
+            currentPage: page,
+            sourceBaseUrl: baseUrl,
+          );
+        }
+        lastError = Exception('Duboku search HTTP ${res.statusCode}');
+      } catch (e) {
+        lastError = e;
+      }
+      return null;
     }
-    return parseSearchHtml(res.body, currentPage: page);
+
+    Future<DubokuPageResult?> fetchDbkk() async {
+      try {
+        final res = await _client
+            .get(Uri.parse(dbkkUrl), headers: _headersForUrl(dbkkUrl))
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 200) {
+          return parseSearchHtml(
+            res.body,
+            currentPage: page,
+            sourceBaseUrl: dbkkBaseUrl,
+          );
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    final results = await Future.wait([
+      fetchDbku(),
+      if (page == 1) fetchDbkk() else Future.value(null),
+    ]);
+    final dbkuRes = results[0];
+    final dbkkRes = results[1];
+
+    if (dbkuRes == null && dbkkRes == null) {
+      throw lastError ?? Exception('Duboku search failed');
+    }
+    if (dbkkRes == null || dbkkRes.items.isEmpty) return dbkuRes!;
+    if (dbkuRes == null || dbkuRes.items.isEmpty) return dbkkRes;
+
+    final merged = <DubokuVodItem>[];
+    final seenIds = <String>{};
+    final seenTitles = <String>{};
+    for (final item in [...dbkuRes.items, ...dbkkRes.items]) {
+      final titleKey = _normalizeTitleKey(item.title);
+      if (!seenIds.add(item.id)) continue;
+      if (titleKey.isNotEmpty && !seenTitles.add(titleKey)) continue;
+      merged.add(item);
+    }
+
+    return DubokuPageResult(
+      items: merged,
+      currentPage: dbkuRes.currentPage,
+      totalPages: dbkuRes.totalPages > dbkkRes.totalPages
+          ? dbkuRes.totalPages
+          : dbkkRes.totalPages,
+    );
   }
 
   Future<DubokuVodDetail> fetchDetail(String idOrUrl) async {
     final url = detailUrl(idOrUrl);
+    final sourceBase = url.contains('dbkk.cc') ? dbkkBaseUrl : baseUrl;
     final res = await _client
-        .get(Uri.parse(url), headers: defaultHeaders)
+        .get(Uri.parse(url), headers: _headersForUrl(url))
         .timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) {
       throw Exception('Duboku detail HTTP ${res.statusCode}');
     }
-    return parseDetailHtml(res.body, extractVodId(idOrUrl));
+    return parseDetailHtml(
+      res.body,
+      extractVodId(idOrUrl),
+      sourceBaseUrl: sourceBase,
+    );
   }
 
   Future<String?> fetchPlayStreamUrl(String playPathOrUrl) async {
     final url = playUrl(playPathOrUrl);
     final res = await _client
-        .get(Uri.parse(url), headers: defaultHeaders)
+        .get(Uri.parse(url), headers: _headersForUrl(url))
         .timeout(const Duration(seconds: 12));
     if (res.statusCode != 200) {
       throw Exception('Duboku play HTTP ${res.statusCode}');
     }
-    return parsePlayStreamUrl(res.body);
+    final direct = parsePlayStreamUrl(res.body);
+    if (direct != null && direct.isNotEmpty) return direct;
+
+    // dbkk.cc /play/{id}-{ep} wrapper fetches /dbkp/{id}/{ep} dynamically via jQuery $.get
+    final dbkpPath = extractDbkpPath(res.body);
+    if (dbkpPath != null) {
+      final dbkpUrl = '$dbkkBaseUrl$dbkpPath';
+      final dbkpRes = await _client
+          .get(Uri.parse(dbkpUrl), headers: _headersForUrl(dbkpUrl))
+          .timeout(const Duration(seconds: 12));
+      if (dbkpRes.statusCode == 200) {
+        return parsePlayStreamUrl(dbkpRes.body);
+      }
+    }
+    return null;
   }
 
-  /// Extracts numeric VOD ID from `/voddetail/151696.html`, `/vodplay/151696-1-1.html`, `dbku_151696`, or `151696`.
+  /// Extracts numeric VOD ID (or `cc_<id>` for dbkk.cc) from URLs, IDs, or `dbku_` keys.
   static String extractVodId(String input) {
-    final dbkuPrefix = RegExp(r'^dbku_(\d+)$').firstMatch(input.trim());
+    final trimmed = input.trim();
+    final dbkuCcPrefix = RegExp(r'^dbku_(cc_\d+)$').firstMatch(trimmed);
+    if (dbkuCcPrefix != null) return dbkuCcPrefix.group(1)!;
+    final rawCc = RegExp(r'^(cc_\d+)$').firstMatch(trimmed);
+    if (rawCc != null) return rawCc.group(1)!;
+    final dbkuPrefix = RegExp(r'^dbku_(\d+)$').firstMatch(trimmed);
     if (dbkuPrefix != null) return dbkuPrefix.group(1)!;
-    final detailMatch = RegExp(r'/voddetail/(\d+)\.html').firstMatch(input);
+    final detailMatch = RegExp(r'/voddetail/(\d+)\.html').firstMatch(trimmed);
     if (detailMatch != null) return detailMatch.group(1)!;
-    final playMatch = RegExp(r'/vodplay/(\d+)-\d+-\d+\.html').firstMatch(input);
+    final dbkkDetailMatch = RegExp(r'/detail/(\d+)').firstMatch(trimmed);
+    if (dbkkDetailMatch != null) return 'cc_${dbkkDetailMatch.group(1)!}';
+    final playMatch = RegExp(r'/vodplay/(\d+)-\d+-\d+\.html').firstMatch(trimmed);
     if (playMatch != null) return playMatch.group(1)!;
-    final digits = RegExp(r'^\d+$').firstMatch(input.trim());
+    final dbkkPlayMatch = RegExp(r'/(?:play|dbkp)/(\d+)[/-]').firstMatch(trimmed);
+    if (dbkkPlayMatch != null) return 'cc_${dbkkPlayMatch.group(1)!}';
+    final digits = RegExp(r'^\d+$').firstMatch(trimmed);
     if (digits != null) return digits.group(0)!;
-    return input.trim();
+    return trimmed;
   }
 
-  static String resolveAbsoluteUrl(String raw) {
+  static String resolveAbsoluteUrl(String raw, {String sourceBaseUrl = baseUrl}) {
     final trimmed = raw.trim();
     if (trimmed.isEmpty) return '';
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
@@ -163,9 +390,9 @@ class DubokuService {
       return 'https:$trimmed';
     }
     if (trimmed.startsWith('/')) {
-      return '$baseUrl$trimmed';
+      return '$sourceBaseUrl$trimmed';
     }
-    return '$baseUrl/$trimmed';
+    return '$sourceBaseUrl/$trimmed';
   }
 
   /// Parses homepage panels (`热剧推荐`, `陆剧`, `日韩剧`, `台泰剧`, `短剧`, `电影`, `综艺`, `动漫`).
@@ -260,10 +487,17 @@ class DubokuService {
     return sections;
   }
 
-  /// Parses `ul.myui-vodlist li` cards and `ul.myui-screen__list` filters from `/vodshow/...html`.
-  static DubokuPageResult parseCategoryHtml(String html, {int currentPage = 1}) {
+  /// Parses `ul.myui-vodlist li` cards and `ul.myui-screen__list` filters from `/vodshow/...html` or `/vtype/...`.
+  static DubokuPageResult parseCategoryHtml(
+    String html, {
+    int currentPage = 1,
+    String sourceBaseUrl = baseUrl,
+  }) {
     final document = html_parser.parse(html);
-    final items = _parseVodListNodes(document.querySelectorAll('ul.myui-vodlist li'));
+    final items = _parseVodListNodes(
+      document.querySelectorAll('ul.myui-vodlist li'),
+      sourceBaseUrl: sourceBaseUrl,
+    );
     final filterGroups = _parseFilterGroups(document);
     final pagination = _parsePagination(document, currentPage: currentPage);
     return DubokuPageResult(
@@ -274,7 +508,10 @@ class DubokuService {
     );
   }
 
-  static List<DubokuVodItem> _parseVodListNodes(List<dynamic> nodes) {
+  static List<DubokuVodItem> _parseVodListNodes(
+    List<dynamic> nodes, {
+    String sourceBaseUrl = baseUrl,
+  }) {
     final items = <DubokuVodItem>[];
     final seenIds = <String>{};
 
@@ -286,7 +523,7 @@ class DubokuService {
       final href = (titleAnchor.attributes['href'] as String?)?.trim() ??
           (thumb?.attributes['href'] as String?)?.trim() ??
           '';
-      if (href.isEmpty || !href.contains('/voddetail/')) continue;
+      if (href.isEmpty || !_isDetailHref(href)) continue;
 
       final id = extractVodId(href);
       if (!seenIds.add(id)) continue;
@@ -295,7 +532,7 @@ class DubokuService {
       final rawTitle = titleAttr.isNotEmpty ? titleAttr : (titleAnchor.text as String).trim();
       if (rawTitle.isEmpty) continue;
 
-      final poster = _extractPoster(thumb);
+      final poster = _extractPoster(thumb, sourceBaseUrl: sourceBaseUrl);
       final score = (li.querySelector('span.pic-tag span.tag')?.text as String?)?.trim() ?? '';
       final status = (li.querySelector('span.pic-text')?.text as String?)?.trim() ?? '';
       final actors = (li.querySelector('p.text')?.text as String?)?.trim() ?? '';
@@ -304,7 +541,7 @@ class DubokuService {
         DubokuVodItem(
           id: id,
           title: rawTitle,
-          detailUrl: resolveAbsoluteUrl(href),
+          detailUrl: resolveAbsoluteUrl(href, sourceBaseUrl: sourceBaseUrl),
           posterUrl: poster,
           score: score,
           status: status,
@@ -365,6 +602,19 @@ class DubokuService {
   }
 
   static String? _extractFilterValueFromHref(String href, String key) {
+    if (href.contains('/vtype/')) {
+      final uri = Uri.tryParse(href.replaceAll('&amp;', '&'));
+      if (uri == null) return null;
+      return switch (key) {
+        'area' => uri.queryParameters['country'] == 'tw'
+            ? '台湾'
+            : (uri.queryParameters['country'] == 'hk' ? '香港' : uri.queryParameters['country']),
+        'class' => uri.queryParameters['cat'] ?? '',
+        'year' => uri.queryParameters['year'] ?? '',
+        _ => null,
+      };
+    }
+
     final match = RegExp(r'/vodshow/([^/]+)\.html').firstMatch(href);
     if (match == null) return null;
     final parts = match.group(1)!.split('-');
@@ -390,8 +640,12 @@ class DubokuService {
     }
   }
 
-  /// Parses `ul.myui-vodlist__media li` results from `/vodsearch/...html`.
-  static DubokuPageResult parseSearchHtml(String html, {int currentPage = 1}) {
+  /// Parses `ul.myui-vodlist__media li` results from `/vodsearch/...html` or `/vodsearch?wd=...`.
+  static DubokuPageResult parseSearchHtml(
+    String html, {
+    int currentPage = 1,
+    String sourceBaseUrl = baseUrl,
+  }) {
     final document = html_parser.parse(html);
     final nodes = document.querySelectorAll('ul.myui-vodlist__media li');
     final items = <DubokuVodItem>[];
@@ -405,7 +659,7 @@ class DubokuService {
       final href = titleAnchor.attributes['href']?.trim() ??
           thumb?.attributes['href']?.trim() ??
           '';
-      if (href.isEmpty || !href.contains('/voddetail/')) continue;
+      if (href.isEmpty || !_isDetailHref(href)) continue;
 
       final id = extractVodId(href);
       if (!seenIds.add(id)) continue;
@@ -415,7 +669,7 @@ class DubokuService {
           : (thumb?.attributes['title']?.trim() ?? '');
       if (rawTitle.isEmpty) continue;
 
-      final poster = _extractPoster(thumb);
+      final poster = _extractPoster(thumb, sourceBaseUrl: sourceBaseUrl);
       final score = li.querySelector('span.tag')?.text.trim() ?? '';
       final status = li.querySelector('span.pic-text')?.text.trim() ?? '';
 
@@ -451,7 +705,7 @@ class DubokuService {
         DubokuVodItem(
           id: id,
           title: rawTitle,
-          detailUrl: resolveAbsoluteUrl(href),
+          detailUrl: resolveAbsoluteUrl(href, sourceBaseUrl: sourceBaseUrl),
           posterUrl: poster,
           score: score,
           status: status,
@@ -473,8 +727,12 @@ class DubokuService {
     );
   }
 
-  /// Parses metadata + episode playlists from `/voddetail/{id}.html`.
-  static DubokuVodDetail parseDetailHtml(String html, String fallbackId) {
+  /// Parses metadata + episode playlists from `/voddetail/{id}.html` or `/detail/{id}`.
+  static DubokuVodDetail parseDetailHtml(
+    String html,
+    String fallbackId, {
+    String sourceBaseUrl = baseUrl,
+  }) {
     final document = html_parser.parse(html);
     final detailRoot = document.querySelector('div.myui-content__detail');
     final thumbRoot = document.querySelector('div.myui-content__thumb');
@@ -485,9 +743,9 @@ class DubokuService {
 
     final thumbImg = thumbRoot?.querySelector('img');
     final thumbAnchor = thumbRoot?.querySelector('a.myui-vodlist__thumb');
-    final posterUrl = _extractPoster(thumbImg).isNotEmpty
-        ? _extractPoster(thumbImg)
-        : _extractPoster(thumbAnchor);
+    final posterUrl = _extractPoster(thumbImg, sourceBaseUrl: sourceBaseUrl).isNotEmpty
+        ? _extractPoster(thumbImg, sourceBaseUrl: sourceBaseUrl)
+        : _extractPoster(thumbAnchor, sourceBaseUrl: sourceBaseUrl);
 
     final score = detailRoot?.querySelector('span.branch')?.text.trim() ?? '';
 
@@ -563,7 +821,11 @@ class DubokuService {
       }
     }
 
-    final (relatedTitle, relatedItems) = _parseDetailRelatedPanel(document, fallbackId);
+    final (relatedTitle, relatedItems) = _parseDetailRelatedPanel(
+      document,
+      fallbackId,
+      sourceBaseUrl: sourceBaseUrl,
+    );
 
     return DubokuVodDetail(
       id: fallbackId,
@@ -583,7 +845,11 @@ class DubokuService {
     );
   }
 
-  static (String, List<DubokuVodItem>) _parseDetailRelatedPanel(dynamic document, String currentId) {
+  static (String, List<DubokuVodItem>) _parseDetailRelatedPanel(
+    dynamic document,
+    String currentId, {
+    String sourceBaseUrl = baseUrl,
+  }) {
     for (final box in document.querySelectorAll('.myui-panel-box, .myui-panel')) {
       final heading = (box.querySelector('.myui-panel__head h3.title')?.text as String?)?.trim() ?? '';
       if (heading.isEmpty || heading == '剧情简介' || heading.contains('视频列表') || heading.contains('网站通知')) {
@@ -594,7 +860,10 @@ class DubokuService {
       final seen = <String>{currentId};
 
       // Poster cards if present
-      for (final card in _parseVodListNodes(box.querySelectorAll('ul.myui-vodlist li'))) {
+      for (final card in _parseVodListNodes(
+        box.querySelectorAll('ul.myui-vodlist li'),
+        sourceBaseUrl: sourceBaseUrl,
+      )) {
         if (seen.add(card.id)) items.add(card);
       }
 
@@ -603,7 +872,7 @@ class DubokuService {
         final thumb = li.querySelector('a.myui-vodlist__thumb');
         final titleAnchor = li.querySelector('h4.title a') ?? thumb;
         final href = (titleAnchor?.attributes['href'] as String?)?.trim() ?? '';
-        if (href.isEmpty || !href.contains('/voddetail/')) continue;
+        if (href.isEmpty || !_isDetailHref(href)) continue;
         final id = extractVodId(href);
         if (!seen.add(id)) continue;
         final title = ((thumb?.attributes['title'] as String?)?.trim().isNotEmpty == true)
@@ -614,8 +883,8 @@ class DubokuService {
           DubokuVodItem(
             id: id,
             title: title,
-            detailUrl: resolveAbsoluteUrl(href),
-            posterUrl: _extractPoster(thumb),
+            detailUrl: resolveAbsoluteUrl(href, sourceBaseUrl: sourceBaseUrl),
+            posterUrl: _extractPoster(thumb, sourceBaseUrl: sourceBaseUrl),
           ),
         );
       }
@@ -623,7 +892,7 @@ class DubokuService {
       // Ranked text links (ul.myui-vodlist__text li a)
       for (final a in box.querySelectorAll('ul.myui-vodlist__text li a')) {
         final href = (a.attributes['href'] as String?)?.trim() ?? '';
-        if (href.isEmpty || !href.contains('/voddetail/')) continue;
+        if (href.isEmpty || !_isDetailHref(href)) continue;
         final id = extractVodId(href);
         if (!seen.add(id)) continue;
         final attrTitle = (a.attributes['title'] as String?)?.trim() ?? '';
@@ -639,7 +908,7 @@ class DubokuService {
           DubokuVodItem(
             id: id,
             title: cleanTitle,
-            detailUrl: resolveAbsoluteUrl(href),
+            detailUrl: resolveAbsoluteUrl(href, sourceBaseUrl: sourceBaseUrl),
           ),
         );
       }
@@ -654,21 +923,53 @@ class DubokuService {
   static List<DubokuEpisodeLink> _parseEpisodeList(List<dynamic> anchors) {
     final episodes = <DubokuEpisodeLink>[];
     final seen = <String>{};
+    bool hasDbkkDescOrder = false;
     for (final a in anchors) {
       final href = (a.attributes['href'] as String?)?.trim() ?? '';
       final label = (a.text as String).trim();
-      if (href.isEmpty || label.isEmpty || !href.contains('/vodplay/')) continue;
-      if (!seen.add(href)) continue;
+      if (href.isEmpty || label.isEmpty) continue;
 
-      final match = RegExp(r'/vodplay/\d+-(\d+)-(\d+)\.html').firstMatch(href);
-      episodes.add(
-        DubokuEpisodeLink(
-          label: label,
-          playPath: href,
-          sid: match?.group(1) ?? '1',
-          nid: match?.group(2) ?? '1',
-        ),
-      );
+      final dbkuMatch = RegExp(r'/vodplay/\d+-(\d+)-(\d+)\.html').firstMatch(href);
+      if (dbkuMatch != null && href.contains('/vodplay/')) {
+        if (!seen.add(href)) continue;
+        episodes.add(
+          DubokuEpisodeLink(
+            label: label,
+            playPath: href,
+            sid: dbkuMatch.group(1) ?? '1',
+            nid: dbkuMatch.group(2) ?? '1',
+          ),
+        );
+        continue;
+      }
+
+      final dbkkMatch = RegExp(r'/play/(\d+)-([a-zA-Z0-9_]+)').firstMatch(href);
+      if (dbkkMatch != null) {
+        final dbkpPath = '/dbkp/${dbkkMatch.group(1)}/${dbkkMatch.group(2)}';
+        if (!seen.add(dbkpPath)) continue;
+        hasDbkkDescOrder = true;
+        episodes.add(
+          DubokuEpisodeLink(
+            label: label,
+            playPath: dbkpPath,
+            sid: '1',
+            nid: dbkkMatch.group(2) ?? '1',
+          ),
+        );
+      }
+    }
+
+    // dbkk.cc lists episodes newest-first (e.g. 第25集 .. 第1集); normalize ascending so index 0 is 第1集.
+    if (hasDbkkDescOrder && episodes.length > 1) {
+      int? extractEpNum(String label) {
+        final m = RegExp(r'(\d+)').firstMatch(label);
+        return m != null ? int.tryParse(m.group(1)!) : null;
+      }
+      final firstNum = extractEpNum(episodes.first.label);
+      final lastNum = extractEpNum(episodes.last.label);
+      if (firstNum != null && lastNum != null && firstNum > lastNum) {
+        return episodes.reversed.toList();
+      }
     }
     return episodes;
   }
@@ -700,12 +1001,59 @@ class DubokuService {
     }
   }
 
-  /// Parses and decodes the direct playable stream URL (`.m3u8` / `.mp4`) from `/vodplay/...html`.
+  /// Extracts `/dbkp/{id}/{ep}` path from dbkk.cc `/play/{id}-{ep}` wrapper HTML.
+  static String? extractDbkpPath(String html) {
+    final m = RegExp(
+      r"""/dbkp/\{0\}/\{1\}['"]\.replace\(['"]\{0\}['"],\s*['"]([^'"]+)['"]\)\.replace\(['"]\{1\}['"],\s*['"]([^'"]+)['"]\)""",
+    ).firstMatch(html);
+    if (m != null) {
+      return '/dbkp/${m.group(1)}/${m.group(2)}';
+    }
+    final direct = RegExp(r"""['"](/dbkp/\d+/[a-zA-Z0-9_]+)['"]""").firstMatch(html);
+    return direct?.group(1);
+  }
+
+  /// Parses all `(label, streamUrl)` lines from a dbkk.cc `/dbkp/{id}/{ep}` response.
+  static List<(String label, String url)> parseDbkpStreams(String html) {
+    final document = html_parser.parse(html);
+    final results = <(String, String)>[];
+    final seenUrls = <String>{};
+    for (final a in document.querySelectorAll('a.xpbtn, a[url]')) {
+      final rawUrl = (a.attributes['url'] ?? '').trim();
+      if (rawUrl.isEmpty ||
+          (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://'))) {
+        continue;
+      }
+      if (!seenUrls.add(rawUrl)) continue;
+      final label = a.text.replaceAll(RegExp(r'\s+'), ' ').trim();
+      results.add((label, rawUrl));
+    }
+    return results;
+  }
+
+  /// Parses and decodes the direct playable stream URL (`.m3u8` / `.mp4`) from `/vodplay/...html` or dbkk.cc `/dbkp/...`.
   static String? parsePlayStreamUrl(String html) {
     final data = parsePlayerData(html);
-    if (data == null || data.url.isEmpty) return null;
-    final decoded = decodePlayerUrl(data.url, encrypt: data.encrypt);
-    return decoded.isNotEmpty ? decoded : null;
+    if (data != null && data.url.isNotEmpty) {
+      final decoded = decodePlayerUrl(data.url, encrypt: data.encrypt);
+      if (decoded.isNotEmpty) return decoded;
+    }
+
+    final dbkpStreams = parseDbkpStreams(html);
+    if (dbkpStreams.isNotEmpty) {
+      // Prefer Cantonese (粤语/粵語) m3u8 lines first for HK dramas, then any playable stream.
+      for (final item in dbkpStreams) {
+        if ((item.$1.contains('粤') || item.$1.contains('粵')) &&
+            item.$2.toLowerCase().contains('.m3u8')) {
+          return item.$2;
+        }
+      }
+      for (final item in dbkpStreams) {
+        if (item.$2.toLowerCase().contains('.m3u8')) return item.$2;
+      }
+      return dbkpStreams.first.$2;
+    }
+    return null;
   }
 
   /// Mirrors MacCMS `MacPlayer.Init` decryption:
@@ -793,15 +1141,15 @@ class DubokuService {
     }
   }
 
-  static String _extractPoster(dynamic element) {
+  static String _extractPoster(dynamic element, {String sourceBaseUrl = baseUrl}) {
     if (element == null) return '';
     final dataOrig = (element.attributes['data-original'] as String?)?.trim() ?? '';
     if (dataOrig.isNotEmpty && !dataOrig.contains('loading')) {
-      return resolveAbsoluteUrl(dataOrig);
+      return resolveAbsoluteUrl(dataOrig, sourceBaseUrl: sourceBaseUrl);
     }
     final src = (element.attributes['src'] as String?)?.trim() ?? '';
     if (src.isNotEmpty && !src.contains('loading')) {
-      return resolveAbsoluteUrl(src);
+      return resolveAbsoluteUrl(src, sourceBaseUrl: sourceBaseUrl);
     }
     return '';
   }
@@ -821,6 +1169,11 @@ class DubokuService {
         final m = RegExp(r'-(\d+)---[^/]*\.html').firstMatch(href);
         if (m != null) {
           final p = int.tryParse(m.group(1)!) ?? 1;
+          if (p > totalPages) totalPages = p;
+        }
+        final qm = RegExp(r'[?&]page=(\d+)').firstMatch(href);
+        if (qm != null) {
+          final p = int.tryParse(qm.group(1)!) ?? 1;
           if (p > totalPages) totalPages = p;
         }
       }

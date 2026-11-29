@@ -366,6 +366,125 @@ media_1.ts
       final encInfo = DubokuService.parseHlsPlaylist(encrypted, Uri.parse('https://vid.dbokutv.com/chunklist.m3u8'));
       expect(encInfo.hasUnsupportedEncryption, isTrue);
     });
+
+    test('dbkk.cc HK drama catalog, search (玫瑰战争), detail & /dbkp/ Cantonese stream parsing', () async {
+      const dbkkHkHtml = '''
+<!DOCTYPE html><html><body>
+<ul class="myui-screen__list">
+  <li><a class="text-muted btn">年份</a></li>
+  <li><a class="btn" href="/vtype/tv.html?country=hk">全部</a></li>
+  <li><a class="btn" href="/vtype/tv.html?year=2026&amp;country=hk">2026</a></li>
+</ul>
+<ul class="myui-vodlist">
+  <li>
+    <div class="myui-vodlist__box">
+      <a class="myui-vodlist__thumb" href="/detail/202673828" title="玫瑰战争" data-original="/lp/s/202673828.jpg">
+        <span class="pic-text text-right">第25集</span>
+      </a>
+      <div class="myui-vodlist__detail">
+        <h4 class="title"><a href="/detail/202673828" title="玫瑰战争">玫瑰战争</a></h4>
+      </div>
+    </div>
+  </li>
+</ul>
+<ul class="myui-page">
+  <li><a href="/vtype/tv.html?country=hk&amp;page=2">2</a></li>
+  <li><a href="/vtype/tv.html?country=hk&amp;page=4">4</a></li>
+</ul>
+</body></html>
+''';
+      const dbkkSearchHtml = '''
+<!DOCTYPE html><html><body>
+<ul class="myui-vodlist__media" id="searchList">
+  <li>
+    <div class="thumb">
+      <a class="myui-vodlist__thumb" href="/detail/202673828" title="玫瑰战争" data-original="/lp/s/202673828.jpg">
+        <span class="pic-tag pic-tag-top"><span class="tag">7.0分</span></span>
+        <span class="pic-text text-right">第25集</span>
+      </a>
+    </div>
+    <div class="detail">
+      <h4 class="title"><a href="/detail/202673828">玫瑰战争</a></h4>
+      <p><span class="text-muted">导演：</span>钟澍佳</p>
+      <p><span class="text-muted">主演：</span>杨茜尧, 陈豪, 林夏薇</p>
+      <p><span class="text-muted">分类：</span>港台剧 地区：香港 年份：2026</p>
+    </div>
+  </li>
+</ul>
+</body></html>
+''';
+      const dbkkDetailHtml = '''
+<!DOCTYPE html><html><body>
+<div class="myui-content__thumb"><a class="myui-vodlist__thumb"><img data-original="/lp/s/202673828.jpg"/></a></div>
+<div class="myui-content__detail">
+  <h1 class="title">玫瑰战争</h1>
+  <p class="data"><span class="text-muted">分类：</span><a>港台剧</a><span class="text-muted">地区：</span><a>香港</a><span class="text-muted">年份：</span><a>2026</a></p>
+  <p class="data"><span class="text-muted">主演：</span><a>杨茜尧, 陈豪</a></p>
+</div>
+<ul class="nav nav-tabs"><li><a href="#playlist1">列表</a></li></ul>
+<div class="tab-content">
+  <div id="playlist1" class="tab-pane active">
+    <ul class="myui-content__list">
+      <li><a href="/play/202673828-ep25">第25集</a></li>
+      <li><a href="/play/202673828-ep1">第1集</a></li>
+    </ul>
+  </div>
+</div>
+</body></html>
+''';
+      const dbkpHtml = '''
+<ul class="myui-content__list" id="plays-panel">
+  <li><a class="xpbtn" url="https://v.lzcdn27.com/mandarin/index.m3u8">线路LZ 国语</a></li>
+  <li><a class="xpbtn" url="https://v.lzcdn27.com/cantonese/index.m3u8">线路LZ 粤语</a></li>
+</ul>
+''';
+
+      final client = MockClient((req) async {
+        final url = req.url.toString();
+        if (url.startsWith('https://www.dbkk.cc/vtype/tv.html')) {
+          return http.Response(dbkkHkHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        if (url.startsWith('https://www.dbkk.cc/vodsearch')) {
+          return http.Response(dbkkSearchHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        if (url == 'https://www.dbkk.cc/detail/202673828') {
+          return http.Response(dbkkDetailHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        if (url == 'https://www.dbkk.cc/dbkp/202673828/ep1') {
+          return http.Response(dbkpHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        if (url.contains('/vodshow/20-')) {
+          return http.Response(_sampleCategoryHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
+        }
+        if (url.contains('/vodsearch/')) {
+          return http.Response('<html><body></body></html>', 200);
+        }
+        return http.Response('not found', 404);
+      });
+
+      final service = DubokuService(client: client);
+      final hkResult = await service.fetchCategory(20, page: 1);
+      expect(hkResult.totalPages, 4);
+      expect(hkResult.items.any((e) => e.title == '玫瑰战争' && e.id == 'cc_202673828'), isTrue);
+      expect(hkResult.items.first.posterUrl, 'https://www.dbkk.cc/lp/s/202673828.jpg');
+      expect(hkResult.items.any((e) => e.title == '奔跑吧大湾区篇'), isTrue);
+
+      final searchRes = await service.search('玫瑰战争');
+      expect(searchRes.items.length, 1);
+      expect(searchRes.items.first.title, '玫瑰战争');
+      expect(searchRes.items.first.detailUrl, 'https://www.dbkk.cc/detail/202673828');
+
+      expect(DubokuService.extractVodId('dbku_cc_202673828'), 'cc_202673828');
+      expect(DubokuService.detailUrl('cc_202673828'), 'https://www.dbkk.cc/detail/202673828');
+
+      final detail = await service.fetchDetail(searchRes.items.first.detailUrl);
+      expect(detail.title, '玫瑰战争');
+      expect(detail.sourceGroups.first.episodes.first.label, '第1集');
+      expect(detail.sourceGroups.first.episodes.first.playPath, '/dbkp/202673828/ep1');
+
+      final streamUrl = await service.fetchPlayStreamUrl(detail.sourceGroups.first.episodes.first.playPath);
+      expect(streamUrl, 'https://v.lzcdn27.com/cantonese/index.m3u8');
+    });
   });
 
   group('DownloadManager HLS .ts Download & Unified Library', () {
