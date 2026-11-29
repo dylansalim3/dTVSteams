@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/dylansalim3/dTVSteams/compare/v1.9.0...v1.10.0) (2026-11-29)
+
+
+### Features
+
+* **downloads,ui:** unify stop/delete with selection sheet, isolate series deletion, and unify 4-source library ([071574d](https://github.com/dylansalim3/dTVSteams/commit/071574d5a24d0dbc9d7f1ea5dcb20f711958763a))
+
 ## [1.9.0](https://github.com/dylansalim3/dTVSteams/compare/v1.8.0...v1.9.0) (2026-11-29)
 
 
