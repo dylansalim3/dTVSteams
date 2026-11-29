@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
+import '../duboku/duboku_service.dart';
 import 'settings_manager.dart';
 
 enum DownloadStatus { idle, downloading, paused, completed, failed }
@@ -358,20 +359,22 @@ class DownloadManager extends ChangeNotifier {
     try {
       final entities = downloadDir.listSync();
       for (final entity in entities) {
-        if (entity is File && entity.path.endsWith('.mp4')) {
+        if (entity is File && (entity.path.endsWith('.mp4') || entity.path.endsWith('.ts'))) {
+          final isTs = entity.path.endsWith('.ts');
+          final ext = isTs ? '.ts' : '.mp4';
           final fileName = entity.uri.pathSegments.last;
           final fileSize = entity.lengthSync();
           if (fileSize <= 0) continue;
 
-          // Parse pattern: ({showId}_)?{date}_{sanitizedTitle}_{partLabel}.mp4
-          final matchWithShow = RegExp(r'^([a-z_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.mp4$', caseSensitive: false)
+          // Parse pattern: ({showId}_)?{date}_{sanitizedTitle}_{partLabel}.mp4/.ts
+          final matchWithShow = RegExp(r'^([a-z_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.(?:mp4|ts)$', caseSensitive: false)
               .firstMatch(fileName);
-          final matchWithoutShow = RegExp(r'^([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.mp4$', caseSensitive: false)
+          final matchWithoutShow = RegExp(r'^([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.(?:mp4|ts)$', caseSensitive: false)
               .firstMatch(fileName);
 
           String showId = '';
           String date = '';
-          String title = fileName.replaceAll('.mp4', '');
+          String title = fileName.replaceAll(ext, '');
           String partLabel = 'Part 1';
 
           if (matchWithShow != null) {
@@ -384,6 +387,15 @@ class DownloadManager extends ChangeNotifier {
             title = (matchWithoutShow.group(2) ?? '').replaceAll('_', ' ');
             partLabel = (matchWithoutShow.group(3) ?? 'Part 1').replaceAll('_', ' ');
             showId = CatalogParser.detectShowId(title);
+          } else if (isTs && fileName.startsWith('dbku_')) {
+            showId = 'dbku';
+            final stem = fileName.substring(0, fileName.length - 3);
+            final parts = stem.split('_');
+            if (parts.length >= 3) {
+              date = parts[1];
+              partLabel = parts.last;
+              title = parts.sublist(2, parts.length - 1).join(' ');
+            }
           }
 
           final showName = CatalogParser.detectShowName('$title $showId');
@@ -509,12 +521,12 @@ class DownloadManager extends ChangeNotifier {
       }
     }
 
-    // 2. Scan old directory for any unindexed .mp4 files on disk and move them
+    // 2. Scan old directory for any unindexed .mp4/.ts files on disk and move them
     if (await oldDir.exists()) {
       try {
         final entities = oldDir.listSync();
         for (final entity in entities) {
-          if (entity is File && entity.path.endsWith('.mp4')) {
+          if (entity is File && (entity.path.endsWith('.mp4') || entity.path.endsWith('.ts'))) {
             final fileName = entity.uri.pathSegments.last;
             final newFilePath = '$targetPath/$fileName';
             final newFile = File(newFilePath);
@@ -736,10 +748,15 @@ class DownloadManager extends ChangeNotifier {
       final sanitizedTitle = episode.title
           .replaceAll(RegExp(r'[\\/:*?"<>| ]'), '_')
           .replaceAll(RegExp(r'_+'), '_');
+      final sanitizedPart = part.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
       final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
-      final filename = '$showPrefix${episode.date}_${sanitizedTitle}_${part.label}.mp4';
-      final targetPath = '$_downloadDirectoryPath/$filename';
-      final targetFile = File(targetPath);
+      final isHlsHint = showId == 'dbku' ||
+          part.url.contains('dbku.tv') ||
+          part.streamUrl.toLowerCase().contains('.m3u8');
+      final initialExt = isHlsHint ? '.ts' : '.mp4';
+      final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
+      var targetPath = '$_downloadDirectoryPath/$filename';
+      var targetFile = File(targetPath);
 
       // Check if already downloaded or existing file on disk is complete
       final existingItem = _findItem(
@@ -843,6 +860,37 @@ class DownloadManager extends ChangeNotifier {
             throw Exception('無法取得下載串流位址');
           }
 
+          final isDubokuStream = showId == 'dbku' ||
+              part.url.contains('dbku.tv') ||
+              streamUrl.contains('dbokutv.com') ||
+              streamUrl.contains('dbku.tv');
+          final streamHeaders = {
+            'Referer': isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/',
+            'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
+          };
+
+          if (streamUrl.toLowerCase().contains('.m3u8')) {
+            if (targetPath.endsWith('.mp4')) {
+              targetPath = targetPath.replaceFirst(RegExp(r'\.mp4$'), '.ts');
+              targetFile = File(targetPath);
+              currentItem.localFilePath = targetPath;
+            }
+            final hlsOk = await _downloadHlsStream(
+              client: activeClient,
+              key: key,
+              playlistUrl: streamUrl,
+              headers: streamHeaders,
+              targetFile: targetFile,
+              currentItem: currentItem,
+              maxBytes: maxBytes,
+            );
+            _activeClients.remove(key);
+            if (client == null) {
+              activeClient.close();
+            }
+            return hlsOk;
+          }
+
           // Re-check partial file validity before sending Range request
           if (targetFile.existsSync() && !_isValidPartialFile(targetFile)) {
             _deleteFileQuietly(targetFile);
@@ -853,10 +901,7 @@ class DownloadManager extends ChangeNotifier {
           }
 
           final request = http.Request('GET', Uri.parse(streamUrl));
-          request.headers.addAll({
-            'Referer': 'https://srgoideas.com/',
-            'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
-          });
+          request.headers.addAll(streamHeaders);
           if (existingBytes > 0) {
             request.headers['Range'] = 'bytes=$existingBytes-';
           }
@@ -988,6 +1033,218 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  int _deleteDirQuietly(Directory dir) {
+    if (!dir.existsSync()) return 0;
+    int freed = 0;
+    try {
+      for (final entity in dir.listSync(recursive: true)) {
+        if (entity is File) {
+          freed += _deleteFileQuietly(entity);
+        }
+      }
+      dir.deleteSync(recursive: true);
+    } catch (_) {}
+    return freed;
+  }
+
+  /// Pure-Dart HLS (.m3u8 -> .ts) downloader with 3-worker segment concurrency
+  /// and segment-level resume in `${targetFile.path}.hls_parts`.
+  Future<bool> _downloadHlsStream({
+    required http.Client client,
+    required String key,
+    required String playlistUrl,
+    required Map<String, String> headers,
+    required File targetFile,
+    required DownloadItem currentItem,
+    int? maxBytes,
+    int segmentConcurrency = 3,
+  }) async {
+    var mediaUri = Uri.parse(playlistUrl);
+    final res = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+    if (res.statusCode != 200) {
+      throw _DownloadHttpException(res.statusCode);
+    }
+
+    var playlist = DubokuService.parseHlsPlaylist(res.body, mediaUri);
+    if (playlist.isMaster && playlist.variants.isNotEmpty) {
+      mediaUri = Uri.parse(playlist.variants.first.url);
+      final variantRes = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+      if (variantRes.statusCode != 200) {
+        throw _DownloadHttpException(variantRes.statusCode);
+      }
+      playlist = DubokuService.parseHlsPlaylist(variantRes.body, mediaUri);
+    }
+
+    if (playlist.hasUnsupportedEncryption) {
+      throw Exception('目前不支援加密 HLS 串流下載');
+    }
+    final segments = playlist.segmentUrls;
+    if (segments.isEmpty) {
+      throw Exception('找不到可下載的 HLS 影片分段');
+    }
+
+    final partsDir = Directory('${targetFile.path}.hls_parts');
+    if (!partsDir.existsSync()) {
+      partsDir.createSync(recursive: true);
+    }
+
+    final totalSegments = segments.length;
+    final segmentFiles = List<File>.generate(
+      totalSegments,
+      (i) => File('${partsDir.path}/seg_${i.toString().padLeft(5, '0')}.ts'),
+    );
+
+    // Resume support: count already-valid segments on disk
+    int completedSegments = 0;
+    int totalReceivedBytes = 0;
+    final pendingIndices = <int>[];
+    for (int i = 0; i < totalSegments; i++) {
+      final f = segmentFiles[i];
+      if (f.existsSync() && f.lengthSync() > 0 && _isValidSegmentBytes(f)) {
+        completedSegments++;
+        totalReceivedBytes += f.lengthSync();
+      } else {
+        pendingIndices.add(i);
+      }
+    }
+
+    currentItem.downloadedBytes = totalReceivedBytes;
+    if (completedSegments > 0) {
+      currentItem.totalBytes = ((totalReceivedBytes / completedSegments) * totalSegments).round();
+    }
+    notifyListeners();
+
+    int queueCursor = 0;
+    Object? workerError;
+    var lastNotifyTime = DateTime.now();
+    int lastNotifyBytes = totalReceivedBytes;
+    bool hitMaxBytes = false;
+
+    Future<void> runWorker() async {
+      while (true) {
+        if (currentItem.status == DownloadStatus.paused ||
+            !_activeClients.containsKey(key) ||
+            workerError != null ||
+            hitMaxBytes) {
+          return;
+        }
+        if (queueCursor >= pendingIndices.length) return;
+        final segIdx = pendingIndices[queueCursor++];
+        final segUrl = segments[segIdx];
+        final segFile = segmentFiles[segIdx];
+
+        try {
+          final segRes = await client
+              .get(Uri.parse(segUrl), headers: headers)
+              .timeout(const Duration(seconds: 20));
+          if (segRes.statusCode != 200) {
+            throw _DownloadHttpException(segRes.statusCode);
+          }
+          if (currentItem.status == DownloadStatus.paused || !_activeClients.containsKey(key)) {
+            return;
+          }
+          final bytes = segRes.bodyBytes;
+          await segFile.writeAsBytes(bytes, flush: false);
+
+          completedSegments++;
+          totalReceivedBytes += bytes.length;
+          currentItem.downloadedBytes = totalReceivedBytes;
+          if (completedSegments > 0) {
+            currentItem.totalBytes = ((totalReceivedBytes / completedSegments) * totalSegments).round();
+          }
+
+          if (maxBytes != null && totalReceivedBytes >= maxBytes) {
+            hitMaxBytes = true;
+          }
+
+          final now = DateTime.now();
+          final ms = now.difference(lastNotifyTime).inMilliseconds;
+          if (ms >= 350 || completedSegments == totalSegments) {
+            if (ms > 0) {
+              currentItem.speedBytesPerSec = (totalReceivedBytes - lastNotifyBytes) / (ms / 1000.0);
+            }
+            lastNotifyTime = now;
+            lastNotifyBytes = totalReceivedBytes;
+            notifyListeners();
+          }
+        } catch (e) {
+          workerError ??= e;
+          return;
+        }
+      }
+    }
+
+    final workerCount = segmentConcurrency < 1
+        ? 1
+        : (pendingIndices.length < segmentConcurrency ? pendingIndices.length : segmentConcurrency);
+    if (workerCount > 0) {
+      await Future.wait(List.generate(workerCount, (_) => runWorker()));
+    }
+
+    if (currentItem.status == DownloadStatus.paused) {
+      await _saveManifest();
+      notifyListeners();
+      return false;
+    }
+
+    if (workerError != null) {
+      throw workerError!;
+    }
+
+    // Concatenate segments into temp file and move to final targetFile
+    final tmpFile = File('${targetFile.path}.tmp');
+    final sink = tmpFile.openWrite(mode: FileMode.write);
+    try {
+      for (int i = 0; i < totalSegments; i++) {
+        final f = segmentFiles[i];
+        if (!f.existsSync()) {
+          if (hitMaxBytes) break;
+          throw Exception('HLS 分段檔案遺失 ($i)');
+        }
+        await sink.addStream(f.openRead());
+      }
+      await sink.flush();
+    } finally {
+      await sink.close();
+    }
+
+    if (targetFile.existsSync()) {
+      _deleteFileQuietly(targetFile);
+    }
+    await tmpFile.rename(targetFile.path);
+    _deleteDirQuietly(partsDir);
+
+    final finalLen = targetFile.existsSync() ? targetFile.lengthSync() : totalReceivedBytes;
+    currentItem.downloadedBytes = finalLen;
+    currentItem.totalBytes = finalLen;
+    currentItem.speedBytesPerSec = 0.0;
+    currentItem.error = null;
+    currentItem.status = DownloadStatus.completed;
+    await _saveManifest();
+    notifyListeners();
+    return true;
+  }
+
+  bool _isValidSegmentBytes(File file) {
+    try {
+      final len = file.lengthSync();
+      if (len <= 0) return false;
+      final raf = file.openSync(mode: FileMode.read);
+      try {
+        final sample = raf.readSync(len < 32 ? len : 32);
+        final head = String.fromCharCodes(sample).trimLeft().toLowerCase();
+        if (head.startsWith('<html') || head.startsWith('<!doc') || head.startsWith('<?xml')) {
+          return false;
+        }
+      } finally {
+        raf.closeSync();
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<int> deleteDownload(String episodeId, String partLabel, {String? showId, String? title}) async {
     final item = _findItem(episodeId, partLabel, showId: showId, title: title);
     cancelDownload(episodeId, partLabel, showId: showId, title: title);
@@ -998,6 +1255,7 @@ class DownloadManager extends ChangeNotifier {
       if (filePath.isNotEmpty) {
         freedBytes += _deleteFileQuietly(File(filePath));
         freedBytes += _deleteFileQuietly(File('$filePath.tmp'));
+        freedBytes += _deleteDirQuietly(Directory('$filePath.hls_parts'));
       }
       _items.removeWhere((k, v) =>
           v == item || (filePath.isNotEmpty && v.localFilePath == filePath));
@@ -1051,14 +1309,37 @@ class DownloadManager extends ChangeNotifier {
     return freedBytes;
   }
 
-  /// One-click batch download all un-downloaded parts of an episode sequentially
-  Future<void> startBatchDownload(CatalogEpisode episode) async {
-    for (final part in episode.parts) {
-      if (!isDownloaded(episode.id, part.label, showId: episode.showId, title: episode.title) &&
-          !isDownloading(episode.id, part.label, showId: episode.showId, title: episode.title)) {
-        await startDownload(episode, part);
+  /// One-click batch download of selected [parts] using a bounded concurrency queue
+  /// (default 2 episodes in parallel).
+  Future<void> startBatchPartsDownload(
+    CatalogEpisode episode,
+    List<CatalogPart> parts, {
+    int concurrency = 2,
+    http.Client? client,
+  }) async {
+    final queue = parts
+        .where((part) =>
+            !isDownloaded(episode.id, part.label, showId: episode.showId, title: episode.title) &&
+            !isDownloading(episode.id, part.label, showId: episode.showId, title: episode.title))
+        .toList();
+    if (queue.isEmpty) return;
+
+    int cursor = 0;
+    final workers = concurrency < 1 ? 1 : (queue.length < concurrency ? queue.length : concurrency);
+    Future<void> runWorker() async {
+      while (cursor < queue.length) {
+        final part = queue[cursor++];
+        await startDownload(episode, part, client: client);
       }
     }
+
+    await Future.wait(List.generate(workers, (_) => runWorker()));
+  }
+
+  /// One-click batch download all un-downloaded parts of an episode
+  Future<void> startBatchDownload(CatalogEpisode episode) async {
+    final concurrency = episode.parts.length > 3 ? 2 : 1;
+    await startBatchPartsDownload(episode, episode.parts, concurrency: concurrency);
   }
 
   /// Purges all downloaded/partial/failed files and clears the manifest.
@@ -1077,6 +1358,7 @@ class DownloadManager extends ChangeNotifier {
     for (final path in filePaths) {
       freedBytes += _deleteFileQuietly(File(path));
       freedBytes += _deleteFileQuietly(File('$path.tmp'));
+      freedBytes += _deleteDirQuietly(Directory('$path.hls_parts'));
     }
 
     _items.clear();

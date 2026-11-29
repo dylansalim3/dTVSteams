@@ -1,4 +1,5 @@
 import 'package:html/parser.dart' as html_parser;
+import '../duboku/duboku_service.dart';
 
 class CatalogEpisode {
   final String id;
@@ -256,6 +257,7 @@ class CatalogParser {
     if (s.contains('全明星運動會') || lower.contains('all_stars') || lower.contains('all-stars')) return 'all_stars';
     if (s.contains('小明星大跟班') || lower.contains('super_ent') || lower.contains('super-ent')) return 'super_ent';
     if (s.contains('11點熱吵店') || lower.contains('hot_shop') || lower.contains('hot-shop')) return 'hot_shop';
+    if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return 'dbku';
     return '';
   }
 
@@ -271,6 +273,7 @@ class CatalogParser {
     if (s.contains('全明星運動會') || lower.contains('all_stars')) return '全明星運動會';
     if (s.contains('小明星大跟班') || lower.contains('super_ent')) return '小明星大跟班';
     if (s.contains('11點熱吵店') || lower.contains('hot_shop')) return '11點熱吵店';
+    if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return '獨播庫';
     return '';
   }
 
@@ -419,7 +422,10 @@ class CatalogParser {
     final regexMatch = RegExp(r"""<source[^>]+src=['"]([^'"]+)['"]""", caseSensitive: false)
         .firstMatch(html);
     final rawSrc = regexMatch?.group(1);
-    return rawSrc?.replaceAll('&amp;', '&');
+    if (rawSrc != null && rawSrc.isNotEmpty) {
+      return rawSrc.replaceAll('&amp;', '&');
+    }
+    return DubokuService.parsePlayStreamUrl(html);
   }
 
   static String _resolveUrl(String href, String base) {

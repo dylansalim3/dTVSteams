@@ -92,9 +92,31 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
 /// Reusable watch-history list body embedded in [HistoryScreen] and [DownloadsScreen].
 class HistoryBody extends StatefulWidget {
-  const HistoryBody({super.key});
+  final String? showIdFilter;
+  final void Function(PlaybackRecord record)? onOpenDetail;
 
-  static void confirmClearAll(BuildContext context, PlaybackHistoryManager manager) {
+  const HistoryBody({
+    super.key,
+    this.showIdFilter,
+    this.onOpenDetail,
+  });
+
+  static bool matchesShowFilter(PlaybackRecord r, String? showIdFilter) {
+    if (showIdFilter == null || showIdFilter.isEmpty) return true;
+    if (showIdFilter == 'dbku') {
+      return r.episodeId.startsWith('dbku_') ||
+          r.episode?.showId == 'dbku' ||
+          r.showName == '獨播庫';
+    }
+    return r.episode?.showId == showIdFilter;
+  }
+
+  static void confirmClearAll(
+    BuildContext context,
+    PlaybackHistoryManager manager, {
+    String? showIdFilter,
+  }) {
+    final isScoped = showIdFilter == 'dbku';
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -104,11 +126,16 @@ class HistoryBody extends StatefulWidget {
           children: [
             Icon(Icons.warning_amber_rounded, color: AppColors.accentForeground, size: 24),
             const SizedBox(width: AppSpacing.sm),
-            Text('清空所有歷史紀錄？', style: TextStyle(color: AppColors.textPrimary, fontSize: 18)),
+            Text(
+              isScoped ? '清空獨播庫觀看紀錄？' : '清空所有歷史紀錄？',
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 18),
+            ),
           ],
         ),
         content: Text(
-          '確定要清空所有的觀看紀錄嗎？此操作將清除所有集數的播放進度與暫存時間戳。',
+          isScoped
+              ? '確定要清空所有獨播庫的觀看紀錄嗎？不會影響其他電視節目觀看紀錄。'
+              : '確定要清空所有的觀看紀錄嗎？此操作將清除所有集數的播放進度與暫存時間戳。',
           style: TextStyle(color: AppColors.textSecondary, fontSize: 14),
         ),
         actions: [
@@ -125,14 +152,24 @@ class HistoryBody extends StatefulWidget {
               foregroundColor: AppColors.accentForeground,
               side: BorderSide(color: AppColors.accentForeground),
             ),
-            onPressed: () {
+            onPressed: () async {
               Navigator.of(ctx).pop();
-              manager.clearAllHistory();
+              if (showIdFilter != null && showIdFilter.isNotEmpty) {
+                final targets = manager.allRecordsSorted
+                    .where((r) => matchesShowFilter(r, showIdFilter))
+                    .toList();
+                for (final r in targets) {
+                  await manager.clearRecord(r.episodeId, r.partLabel);
+                }
+              } else {
+                await manager.clearAllHistory();
+              }
+              if (!context.mounted) return;
               HapticFeedback.lightImpact();
               ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('已清空所有觀看歷史紀錄'),
-                  duration: Duration(milliseconds: 1500),
+                SnackBar(
+                  content: Text(isScoped ? '已清空獨播庫觀看紀錄' : '已清空所有觀看歷史紀錄'),
+                  duration: const Duration(milliseconds: 1500),
                   behavior: SnackBarBehavior.floating,
                 ),
               );
@@ -249,11 +286,14 @@ class _HistoryBodyState extends State<HistoryBody> {
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final records = _historyManager.allRecordsSorted;
+    final records = _historyManager.allRecordsSorted
+        .where((r) => HistoryBody.matchesShowFilter(r, widget.showIdFilter))
+        .toList();
     return records.isEmpty ? _buildEmptyState() : _buildHistoryList(records);
   }
 
   Widget _buildEmptyState() {
+    final isScopedDuboku = widget.showIdFilter == 'dbku';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32.0),
@@ -275,10 +315,15 @@ class _HistoryBodyState extends State<HistoryBody> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            Text('尚無觀看歷史紀錄', style: AppType.title3Semibold),
+            Text(
+              isScopedDuboku ? '尚無獨播庫觀看紀錄' : '尚無觀看歷史紀錄',
+              style: AppType.title3Semibold,
+            ),
             const SizedBox(height: AppSpacing.sm),
             Text(
-              '您播放過的任何精彩節目與分段都會自動記錄在這裡，隨時隨地一鍵續播。',
+              isScopedDuboku
+                  ? '您播放過的任何獨播庫影片與集數都會自動記錄在這裡，隨時一鍵續播。'
+                  : '您播放過的任何精彩節目與分段都會自動記錄在這裡，隨時隨地一鍵續播。',
               textAlign: TextAlign.center,
               style: AppType.body2Medium.copyWith(
                 color: AppColors.textSecondary,
@@ -298,7 +343,10 @@ class _HistoryBodyState extends State<HistoryBody> {
                 ),
               ),
               icon: const Icon(Icons.explore_outlined, size: 18),
-              label: Text('開始探索節目', style: AppType.bodyMedium.copyWith(color: AppColors.onAccent)),
+              label: Text(
+                isScopedDuboku ? '返回瀏覽獨播庫' : '開始探索節目',
+                style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
+              ),
               onPressed: () => Navigator.of(context).pop(),
             ),
           ],
@@ -502,9 +550,8 @@ class _HistoryBodyState extends State<HistoryBody> {
                     children: [
                       // Show Name + Relative Time
                       Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Flexible(
+                          Expanded(
                             child: Text(
                               record.effectiveShowName,
                               maxLines: 1,
@@ -517,12 +564,17 @@ class _HistoryBodyState extends State<HistoryBody> {
                             ),
                           ),
                           const SizedBox(width: AppSpacing.xs),
-                          Text(
-                            _formatRelativeDate(record.updatedAt),
-                            style: TextStyle(
-                              color: AppColors.textTertiary,
-                              fontSize: 10,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                          Flexible(
+                            fit: FlexFit.loose,
+                            child: Text(
+                              _formatRelativeDate(record.updatedAt),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: AppColors.textTertiary,
+                                fontSize: 10,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
                             ),
                           ),
                         ],
@@ -553,24 +605,28 @@ class _HistoryBodyState extends State<HistoryBody> {
                       // Part badge + Time & progress
                       Row(
                         children: [
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfaceInteractive,
-                              borderRadius: BorderRadius.circular(AppRadius.badge),
-                              border: Border.all(color: AppColors.borderSubtle, width: 0.8),
-                            ),
-                            child: Text(
-                              record.partLabel,
-                              style: TextStyle(
-                                color: AppColors.textSecondary,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                fontFeatures: const [FontFeature.tabularFigures()],
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                              decoration: BoxDecoration(
+                                color: AppColors.surfaceInteractive,
+                                borderRadius: BorderRadius.circular(AppRadius.badge),
+                                border: Border.all(color: AppColors.borderSubtle, width: 0.8),
+                              ),
+                              child: Text(
+                                record.partLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textSecondary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.bold,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
                               ),
                             ),
                           ),
-                          const SizedBox(width: AppSpacing.sm),
+                          const SizedBox(width: AppSpacing.xs),
                           Expanded(
                             child: Text(
                               '${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',
@@ -589,32 +645,62 @@ class _HistoryBodyState extends State<HistoryBody> {
                   ),
                 ),
 
-                // Direct Delete Button (44x44 hit box, 36x36 visual slot)
-                IconButton(
-                  icon: Container(
-                    width: AppCardTokens.actionVisualSize,
-                    height: AppCardTokens.actionVisualSize,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: AppColors.actionCircleBg,
-                      shape: BoxShape.circle,
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onOpenDetail != null && HistoryBody.matchesShowFilter(record, 'dbku'))
+                      IconButton(
+                        icon: Container(
+                          width: AppCardTokens.actionVisualSize,
+                          height: AppCardTokens.actionVisualSize,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: AppColors.actionCircleBg,
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(Icons.info_outline_rounded, color: AppColors.accentForeground, size: AppCardTokens.actionIconSize),
+                        ),
+                        tooltip: '查看詳情與全集',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: AppCardTokens.actionHitSize,
+                          height: AppCardTokens.actionHitSize,
+                        ),
+                        style: IconButton.styleFrom(
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          shape: const CircleBorder(),
+                        ),
+                        onPressed: () => widget.onOpenDetail!(record),
+                      ),
+
+                    // Direct Delete Button (44x44 hit box, 36x36 visual slot)
+                    IconButton(
+                      icon: Container(
+                        width: AppCardTokens.actionVisualSize,
+                        height: AppCardTokens.actionVisualSize,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: AppColors.actionCircleBg,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(Icons.close, color: AppColors.textTertiary, size: AppCardTokens.actionIconSize),
+                      ),
+                      tooltip: '刪除紀錄',
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints.tightFor(
+                        width: AppCardTokens.actionHitSize,
+                        height: AppCardTokens.actionHitSize,
+                      ),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        shape: const CircleBorder(),
+                      ),
+                      onPressed: () {
+                        _historyManager.clearRecord(record.episodeId, record.partLabel);
+                        HapticFeedback.lightImpact();
+                      },
                     ),
-                    child: Icon(Icons.close, color: AppColors.textTertiary, size: AppCardTokens.actionIconSize),
-                  ),
-                  tooltip: '刪除紀錄',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints.tightFor(
-                    width: AppCardTokens.actionHitSize,
-                    height: AppCardTokens.actionHitSize,
-                  ),
-                  style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    shape: const CircleBorder(),
-                  ),
-                  onPressed: () {
-                    _historyManager.clearRecord(record.episodeId, record.partLabel);
-                    HapticFeedback.lightImpact();
-                  },
+                  ],
                 ),
               ],
             ),

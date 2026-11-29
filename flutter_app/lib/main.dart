@@ -12,6 +12,7 @@ import 'services/update_manager.dart';
 import 'ui/about_update_dialog.dart';
 import 'ui/app_tokens.dart';
 import 'ui/downloads_screen.dart';
+import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
 import 'ui/player_screen.dart';
 import 'ui/share_dialog.dart';
@@ -586,6 +587,14 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  void _openDuboku() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const DubokuScreen(),
+      ),
+    );
+  }
+
   bool _matchesYear(CatalogEpisode ep, String year) {
     if (year == '全部') return true;
     if (year == '經典懷舊') {
@@ -713,17 +722,14 @@ class _HomeScreenState extends State<HomeScreen> {
           slivers: [
             // Top App Bar (BoardUI dark secondary surface + hairline bottom separator)
             SliverToBoxAdapter(
-              child: Builder(
-                builder: (context) {
-                  final screenWidth = MediaQuery.of(context).size.width;
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final screenWidth = constraints.maxWidth;
                   final isCompact = screenWidth < 370;
                   final isMedium = screenWidth < 430;
-                  final btnPadding = isCompact
-                      ? const EdgeInsets.all(2)
-                      : (isMedium ? const EdgeInsets.all(4) : const EdgeInsets.all(6));
                   final btnConstraints = BoxConstraints(
-                    minWidth: isCompact ? 32 : (isMedium ? 36 : 40),
-                    minHeight: isCompact ? 32 : (isMedium ? 36 : 40),
+                    minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
+                    minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
                   );
 
                   return Container(
@@ -776,7 +782,7 @@ class _HomeScreenState extends State<HomeScreen> {
                               // Channel Switcher Selector (BoardUI rounded-2lg control)
                               Flexible(
                                 child: ConstrainedBox(
-                                  constraints: BoxConstraints(maxWidth: isCompact ? 96 : (isMedium ? 132 : 165)),
+                                  constraints: BoxConstraints(maxWidth: isCompact ? 96 : (isMedium ? 116 : 165)),
                                   child: TvFocusableButton(
                                     onPressed: _showChannelPicker,
                                     child: Container(
@@ -816,64 +822,146 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
 
-                        // Action Buttons: Downloads (Library), Refresh, Settings
+                        // Action Buttons: Duboku, Downloads (Library), Refresh, Settings
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             TvFocusableButton(
+                              onPressed: _openDuboku,
+                              child: screenWidth >= 480
+                                  ? InkWell(
+                                      key: const Key('duboku_entry_button'),
+                                      borderRadius: BorderRadius.circular(AppRadius.control),
+                                      onTap: _openDuboku,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                        margin: const EdgeInsets.only(right: 4),
+                                        decoration: BoxDecoration(
+                                          color: AppColors.accentSoft,
+                                          borderRadius: BorderRadius.circular(AppRadius.control),
+                                          border: Border.all(
+                                            color: AppColors.accent.withValues(alpha: 0.4),
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.live_tv_rounded,
+                                              size: 16,
+                                              color: AppColors.accentForeground,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Text(
+                                              '獨播庫',
+                                              style: AppType.caption1Semibold.copyWith(
+                                                color: AppColors.accentForeground,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    )
+                                  : SizedBox(
+                                      width: btnConstraints.minWidth,
+                                      height: btnConstraints.minHeight,
+                                      child: IconButton(
+                                        key: const Key('duboku_entry_button'),
+                                        style: IconButton.styleFrom(
+                                          padding: EdgeInsets.zero,
+                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          minimumSize: Size.zero,
+                                        ),
+                                        padding: EdgeInsets.zero,
+                                        constraints: btnConstraints,
+                                        icon: Icon(
+                                          Icons.live_tv_rounded,
+                                          size: 20,
+                                          color: AppColors.accentForeground,
+                                        ),
+                                        tooltip: '獨播庫',
+                                        onPressed: _openDuboku,
+                                      ),
+                                    ),
+                            ),
+                            TvFocusableButton(
                               onPressed: _openDownloads,
-                              child: IconButton(
-                                visualDensity: VisualDensity.compact,
-                                padding: btnPadding,
-                                constraints: btnConstraints,
-                                icon: Icon(
-                                  Icons.folder_special,
-                                  size: 20,
-                                  color: (activeCount > 0 || downloadedCount > 0)
-                                      ? AppColors.accentForeground
-                                      : AppColors.textSecondary,
+                              child: SizedBox(
+                                width: btnConstraints.minWidth,
+                                height: btnConstraints.minHeight,
+                                child: IconButton(
+                                  style: IconButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    minimumSize: Size.zero,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  constraints: btnConstraints,
+                                  icon: Icon(
+                                    Icons.folder_special,
+                                    size: 20,
+                                    color: (activeCount > 0 || downloadedCount > 0)
+                                        ? AppColors.accentForeground
+                                        : AppColors.textSecondary,
+                                  ),
+                                  tooltip: '下載庫',
+                                  onPressed: _openDownloads,
                                 ),
-                                tooltip: '下載庫',
-                                onPressed: _openDownloads,
                               ),
                             ),
                             TvFocusableButton(
                               onPressed: () => refreshCatalog(),
-                              child: IconButton(
-                                visualDensity: VisualDensity.compact,
-                                padding: btnPadding,
-                                constraints: btnConstraints,
-                                icon: isRefreshing
-                                    ? SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: AppColors.accent,
-                                        ),
-                                      )
-                                    : Icon(Icons.refresh, size: 20, color: AppColors.textSecondary),
-                                tooltip: '刷新',
-                                onPressed: () => refreshCatalog(),
+                              child: SizedBox(
+                                width: btnConstraints.minWidth,
+                                height: btnConstraints.minHeight,
+                                child: IconButton(
+                                  style: IconButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    minimumSize: Size.zero,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  constraints: btnConstraints,
+                                  icon: isRefreshing
+                                      ? SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                            color: AppColors.accent,
+                                          ),
+                                        )
+                                      : Icon(Icons.refresh, size: 20, color: AppColors.textSecondary),
+                                  tooltip: '刷新',
+                                  onPressed: () => refreshCatalog(),
+                                ),
                               ),
                             ),
                             TvFocusableButton(
                               onPressed: () => AboutUpdateDialog.show(context, _updateManager),
-                              child: IconButton(
-                                visualDensity: VisualDensity.compact,
-                                padding: btnPadding,
-                                constraints: btnConstraints,
-                                icon: Icon(
-                                  _updateManager.updateAvailable
-                                      ? Icons.system_update_alt
-                                      : Icons.settings_outlined,
-                                  size: 20,
-                                  color: _updateManager.updateAvailable
-                                      ? AppColors.accentForeground
-                                      : AppColors.textSecondary,
+                              child: SizedBox(
+                                width: btnConstraints.minWidth,
+                                height: btnConstraints.minHeight,
+                                child: IconButton(
+                                  style: IconButton.styleFrom(
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                    minimumSize: Size.zero,
+                                  ),
+                                  padding: EdgeInsets.zero,
+                                  constraints: btnConstraints,
+                                  icon: Icon(
+                                    _updateManager.updateAvailable
+                                        ? Icons.system_update_alt
+                                        : Icons.settings_outlined,
+                                    size: 20,
+                                    color: _updateManager.updateAvailable
+                                        ? AppColors.accentForeground
+                                        : AppColors.textSecondary,
+                                  ),
+                                  tooltip: '設定與關於',
+                                  onPressed: () => AboutUpdateDialog.show(context, _updateManager),
                                 ),
-                                tooltip: '設定與關於',
-                                onPressed: () => AboutUpdateDialog.show(context, _updateManager),
                               ),
                             ),
                           ],

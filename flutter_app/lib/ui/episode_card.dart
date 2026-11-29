@@ -982,6 +982,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
   final Function(int) onPartTapped;
   final VoidCallback? onDeleteTapped;
   final VoidCallback? onShareTapped;
+  final VoidCallback? onDetailTapped;
   final bool isDownloadView;
 
   const YouTubeEpisodeCard({
@@ -991,6 +992,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
     required this.onPartTapped,
     this.onDeleteTapped,
     this.onShareTapped,
+    this.onDetailTapped,
     this.isDownloadView = false,
   });
 
@@ -1048,16 +1050,9 @@ class YouTubeEpisodeCard extends StatelessWidget {
       ),
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            // Top Row: Play Indicator + Title & Clean Metadata + Uniform 44x44 Action Cluster (36x36 visual circles)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Quick Play Icon (44x44 touch target with 36x36 visual circle matching trailing actions)
-                Padding(
+        child: LayoutBuilder(
+          builder: (context, cardConstraints) {
+            final playButton = Padding(
                   padding: const EdgeInsets.only(right: AppSpacing.sm),
                   child: TvFocusableButton(
                     onPressed: onPlayTapped,
@@ -1100,11 +1095,9 @@ class YouTubeEpisodeCard extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
+                );
 
-                // Title and Clean Subtitle
-                Expanded(
-                  child: TvFocusableButton(
+            final titleSection = TvFocusableButton(
                     onPressed: onPlayTapped,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1271,73 +1264,101 @@ class YouTubeEpisodeCard extends StatelessWidget {
                         ),
                       ],
                     ),
-                  ),
-                ),
+                );
 
-                const SizedBox(width: AppSpacing.xs),
-
-                // Uniformly aligned trailing action cluster (44x44 touch boxes, 36x36 visual circles)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Favorite Button (Save to Favorites / Watch Later)
-                    ListenableBuilder(
-                      listenable: FavoritesManager(),
-                      builder: (context, _) {
-                        final favManager = FavoritesManager();
-                        final isFav = favManager.isFavorite(episode.id);
-                        return _buildCardActionButton(
-                          icon: isFav ? Icons.favorite : Icons.favorite_border,
-                          color: isFav ? AppColors.accent : AppColors.textSecondary,
-                          tooltip: isFav ? '已收藏 (點擊取消)' : '加入收藏',
-                          animateIconSwap: true,
-                          onPressed: () async {
-                            final added = await favManager.toggleFavorite(episode);
-                            HapticFeedback.lightImpact();
-                            if (context.mounted) {
-                              ScaffoldMessenger.of(context).removeCurrentSnackBar();
-                              ScaffoldMessenger.of(context).showSnackBar(
-                                SnackBar(
-                                  content: Text(added ? '已加入收藏清單' : '已從收藏清單移除'),
-                                  duration: const Duration(milliseconds: 1200),
-                                  behavior: SnackBarBehavior.floating,
-                                ),
-                              );
-                            }
-                          },
+            final actionWidgets = <Widget>[
+              ListenableBuilder(
+                listenable: FavoritesManager(),
+                builder: (context, _) {
+                  final favManager = FavoritesManager();
+                  final isFav = favManager.isFavorite(episode.id);
+                  return _buildCardActionButton(
+                    icon: isFav ? Icons.favorite : Icons.favorite_border,
+                    color: isFav ? AppColors.accent : AppColors.textSecondary,
+                    tooltip: isFav ? '已收藏 (點擊取消)' : '加入收藏',
+                    animateIconSwap: true,
+                    onPressed: () async {
+                      final added = await favManager.toggleFavorite(episode);
+                      HapticFeedback.lightImpact();
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(added ? '已加入收藏清單' : '已從收藏清單移除'),
+                            duration: const Duration(milliseconds: 1200),
+                            behavior: SnackBarBehavior.floating,
+                          ),
                         );
-                      },
-                    ),
-
-                    // Share Button (Available in both Home Feed and Downloads View)
-                    if (onShareTapped != null)
-                      _buildCardActionButton(
-                        icon: Icons.share_outlined,
-                        color: AppColors.textSecondary,
-                        tooltip: '分享此集影片',
-                        onPressed: onShareTapped!,
-                      ),
-
-                    // Delete Button for Downloads View
-                    if (isDownloadView && onDeleteTapped != null)
-                      _buildCardActionButton(
-                        icon: Icons.delete_outline,
-                        color: AppColors.textTertiary,
-                        tooltip: '刪除此集離線檔案',
-                        onPressed: onDeleteTapped!,
-                      ),
-
-                    // Triple-Ring Concentric Circular Progress Download Button (Part 1, Part 2, Part 3)
-                    TripleCircleDownloadButton(
-                      episode: episode,
-                      downloadManager: downloadManager,
-                      onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
-                    ),
-                  ],
+                      }
+                    },
+                  );
+                },
+              ),
+              if (onDetailTapped != null)
+                _buildCardActionButton(
+                  icon: Icons.info_outline_rounded,
+                  color: AppColors.accentForeground,
+                  tooltip: '查看詳情與全集',
+                  onPressed: onDetailTapped!,
                 ),
-              ],
-            ),
+              if (onShareTapped != null)
+                _buildCardActionButton(
+                  icon: Icons.share_outlined,
+                  color: AppColors.textSecondary,
+                  tooltip: '分享此集影片',
+                  onPressed: onShareTapped!,
+                ),
+              if (isDownloadView && onDeleteTapped != null)
+                _buildCardActionButton(
+                  icon: Icons.delete_outline,
+                  color: AppColors.textTertiary,
+                  tooltip: '刪除此集離線檔案',
+                  onPressed: onDeleteTapped!,
+                ),
+              TripleCircleDownloadButton(
+                episode: episode,
+                downloadManager: downloadManager,
+                onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
+              ),
+            ];
+
+            final useStackedActions = cardConstraints.maxWidth < 330 && actionWidgets.length >= 4;
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (useStackedActions) ...[
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      playButton,
+                      Expanded(child: titleSection),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Wrap(
+                      spacing: 2,
+                      runSpacing: 2,
+                      children: actionWidgets,
+                    ),
+                  ),
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      playButton,
+                      Expanded(child: titleSection),
+                      const SizedBox(width: AppSpacing.xs),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: actionWidgets,
+                      ),
+                    ],
+                  ),
 
             // Bottom: Chapter / Part Quick Selectors (Part 1, Part 2, Part 3)
             if (episode.parts.isNotEmpty) ...[
@@ -1462,6 +1483,8 @@ class YouTubeEpisodeCard extends StatelessWidget {
               ),
             ],
           ],
+        );
+          },
         ),
       ),
     );

@@ -91,6 +91,14 @@ class FavoritesManager extends ChangeNotifier {
     await _persistToDisk();
   }
 
+  @visibleForTesting
+  void clearForTesting({bool keepInitializedInMemory = true}) {
+    _favorites.clear();
+    _storageFilePath = null;
+    _isInitialized = keepInitializedInMemory;
+    notifyListeners();
+  }
+
   Future<void> _loadFromDisk() async {
     if (_storageFilePath == null) return;
     final file = File(_storageFilePath!);

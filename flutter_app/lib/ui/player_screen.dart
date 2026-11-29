@@ -704,10 +704,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     // 3. Initialize ExoPlayer with streaming headers
     try {
       final uri = Uri.parse(targetStreamUrl);
+      final isDuboku = targetStreamUrl.contains('dbokutv.com') ||
+          targetStreamUrl.contains('dbku.tv') ||
+          (part?.url.contains('dbku.tv') ?? false);
       final controller = VideoPlayerController.networkUrl(
         uri,
-        httpHeaders: const {
-          'Referer': 'https://srgoideas.com/',
+        httpHeaders: {
+          'Referer': isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
       );

@@ -3,10 +3,13 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
+import '../duboku/duboku_models.dart';
+import '../duboku/duboku_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
+import 'duboku_screen.dart';
 import 'episode_card.dart';
 import 'favorites_screen.dart';
 import 'history_screen.dart';
@@ -16,7 +19,15 @@ import 'storage_location_sheet.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final int initialTabIndex;
-  const DownloadsScreen({super.key, this.initialTabIndex = 0});
+  final bool dubokuOnly;
+  final DubokuService? dubokuService;
+
+  const DownloadsScreen({
+    super.key,
+    this.initialTabIndex = 0,
+    this.dubokuOnly = false,
+    this.dubokuService,
+  });
 
   @override
   State<DownloadsScreen> createState() => _DownloadsScreenState();
@@ -139,9 +150,53 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
   }
 
+  void _openDubokuDetailFromEpisode(CatalogEpisode ep) {
+    final vodId = DubokuService.extractVodId(ep.id);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DubokuDetailScreen(
+          service: widget.dubokuService,
+          item: DubokuVodItem(
+            id: vodId,
+            title: ep.title,
+            posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            detailUrl: DubokuService.detailUrl(vodId),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openDubokuDetailFromRecord(PlaybackRecord rec) {
+    if (rec.episode != null) {
+      _openDubokuDetailFromEpisode(rec.episode!);
+      return;
+    }
+    final vodId = DubokuService.extractVodId(rec.episodeId);
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => DubokuDetailScreen(
+          service: widget.dubokuService,
+          item: DubokuVodItem(
+            id: vodId,
+            title: rec.effectiveTitle,
+            posterUrl: rec.effectiveThumbnail,
+            detailUrl: DubokuService.detailUrl(vodId),
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _isDubokuDownload(DownloadItem item) =>
+      item.showId == 'dbku' || item.episodeId.startsWith('dbku_');
+
+  bool _matchesScope(DownloadItem item) => !widget.dubokuOnly || _isDubokuDownload(item);
+
   List<CatalogEpisode> get downloadedEpisodes {
     final Map<String, List<DownloadItem>> grouped = {};
     for (final item in [..._manager.completedDownloads, ..._manager.activeDownloads, ..._manager.failedDownloads]) {
+      if (!_matchesScope(item)) continue;
       grouped.putIfAbsent(item.episodeId, () => []).add(item);
     }
 
@@ -156,14 +211,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         partsMap[it.partLabel] = CatalogPart(label: it.partLabel, url: it.partUrl);
       }
 
+      final hasCustomLabels = partsMap.keys.any(
+        (label) => !RegExp(r'^Part\s+\d+$', caseSensitive: false).hasMatch(label.trim()),
+      );
+
       final parts = <CatalogPart>[];
-      final maxParts = math.max(3, partsMap.length);
-      for (int i = 1; i <= maxParts; i++) {
-        final label = 'Part $i';
-        if (partsMap.containsKey(label)) {
-          parts.add(partsMap[label]!);
-        } else {
-          parts.add(CatalogPart(label: label, url: first.partUrl));
+      if (hasCustomLabels || first.showId == 'dbku') {
+        parts.addAll(partsMap.values);
+      } else {
+        final maxParts = math.max(3, partsMap.length);
+        for (int i = 1; i <= maxParts; i++) {
+          final label = 'Part $i';
+          if (partsMap.containsKey(label)) {
+            parts.add(partsMap[label]!);
+          } else {
+            parts.add(CatalogPart(label: label, url: first.partUrl));
+          }
         }
       }
 
@@ -194,21 +257,35 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final completedList = _manager.completedDownloads;
-    final activeList = _manager.activeDownloads;
-    final failedList = _manager.failedDownloads;
+    final completedList = _manager.completedDownloads.where(_matchesScope).toList();
+    final activeList = _manager.activeDownloads.where(_matchesScope).toList();
+    final failedList = _manager.failedDownloads.where(_matchesScope).toList();
     final totalItemCount = completedList.length + activeList.length + failedList.length;
-    final totalSize = _manager.formatBytes(_manager.totalDownloadedBytes);
+    final int scopedBytes = widget.dubokuOnly
+        ? [...completedList, ...activeList, ...failedList].fold<int>(0, (sum, item) => sum + item.downloadedBytes)
+        : _manager.totalDownloadedBytes;
+    final totalSize = _manager.formatBytes(scopedBytes);
     final folderPath = _manager.downloadDirectoryPath;
     final episodes = downloadedEpisodes;
-    final favoritesCount = _favoritesManager.count;
-    final historyRecords = _historyManager.allRecordsSorted;
+    final String? showScope = widget.dubokuOnly ? 'dbku' : null;
+    final favoritesCount = _favoritesManager.favoriteEpisodes
+        .where((ep) => FavoritesBody.matchesShowFilter(ep, showScope))
+        .length;
+    final historyRecords = _historyManager.allRecordsSorted
+        .where((r) => HistoryBody.matchesShowFilter(r, showScope))
+        .toList();
 
-    final String appBarTitle = switch (_currentTabIndex) {
-      1 => '我的收藏 (Favorites)',
-      2 => '觀看紀錄',
-      _ => '下載資料夾 (Downloads)',
-    };
+    final String appBarTitle = widget.dubokuOnly
+        ? switch (_currentTabIndex) {
+            1 => '獨播庫 · 我的收藏',
+            2 => '獨播庫 · 觀看紀錄',
+            _ => '獨播庫 · 下載資料夾',
+          }
+        : switch (_currentTabIndex) {
+            1 => '我的收藏 (Favorites)',
+            2 => '觀看紀錄',
+            _ => '下載資料夾 (Downloads)',
+          };
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppSystemUi.normalOverlayStyle,
@@ -310,15 +387,24 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           ),
                           onPressed: () async {
                             Navigator.of(ctx).pop();
-                            final freed = await _manager.deleteAllDownloads();
+                            int freed = 0;
+                            if (widget.dubokuOnly) {
+                              for (final ep in episodes) {
+                                freed += await _manager.deleteEpisodeDownloads(ep);
+                              }
+                            } else {
+                              freed = await _manager.deleteAllDownloads();
+                            }
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).removeCurrentSnackBar();
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
                                 content: Text(
                                   freed > 0
-                                      ? '已清空所有下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間'
-                                      : '已清空所有下載紀錄',
+                                      ? (widget.dubokuOnly
+                                          ? '已清空獨播庫下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間'
+                                          : '已清空所有下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間')
+                                      : (widget.dubokuOnly ? '已清空獨播庫下載紀錄' : '已清空所有下載紀錄'),
                                 ),
                               ),
                             );
@@ -333,14 +419,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ] else if (_currentTabIndex == 1 && favoritesCount > 0) ...[
             IconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
-              tooltip: '清空所有收藏',
-              onPressed: () => FavoritesBody.confirmClearAll(context, _favoritesManager),
+              tooltip: widget.dubokuOnly ? '清空獨播庫收藏' : '清空所有收藏',
+              onPressed: () => FavoritesBody.confirmClearAll(
+                context,
+                _favoritesManager,
+                showIdFilter: showScope,
+              ),
             ),
           ] else if (_currentTabIndex == 2 && historyRecords.isNotEmpty) ...[
             IconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
-              tooltip: '清空歷史紀錄',
-              onPressed: () => HistoryBody.confirmClearAll(context, _historyManager),
+              tooltip: widget.dubokuOnly ? '清空獨播庫觀看紀錄' : '清空歷史紀錄',
+              onPressed: () => HistoryBody.confirmClearAll(
+                context,
+                _historyManager,
+                showIdFilter: showScope,
+              ),
             ),
           ],
         ],
@@ -522,10 +616,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         child: Icon(Icons.download_for_offline_outlined, size: 28, color: AppColors.textSecondary),
                       ),
                       const SizedBox(height: AppSpacing.lg),
-                      Text('尚無已下載的離線影片', style: AppType.title3Semibold),
+                      Text(
+                        widget.dubokuOnly ? '尚無獨播庫離線影片' : '尚無已下載的離線影片',
+                        style: AppType.title3Semibold,
+                      ),
                       const SizedBox(height: AppSpacing.sm),
                       Text(
-                        '在首頁或播放器中點擊「下載」按鈕，即可將節目儲存至本機資料夾隨時離線觀看。',
+                        widget.dubokuOnly
+                            ? '在獨播庫影片詳情頁點擊「下載」或長按集數，即可儲存 HLS 影片隨時離線觀看。'
+                            : '在首頁或播放器中點擊「下載」按鈕，即可將節目儲存至本機資料夾隨時離線觀看。',
                         textAlign: TextAlign.center,
                         style: AppType.body2Medium.copyWith(
                           color: AppColors.textSecondary,
@@ -543,7 +642,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                         ),
                         icon: const Icon(Icons.explore_outlined, size: 18),
-                        label: Text('瀏覽節目清單', style: AppType.bodyMedium.copyWith(color: AppColors.onAccent)),
+                        label: Text(
+                          widget.dubokuOnly ? '返回瀏覽獨播庫' : '瀏覽節目清單',
+                          style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
+                        ),
                         onPressed: () => Navigator.of(context).pop(),
                       ),
                     ],
@@ -557,11 +659,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               delegate: SliverChildBuilderDelegate(
                 (context, index) {
                   final ep = episodes[index];
+                  final isDuboku = ep.showId == 'dbku' || ep.id.startsWith('dbku_');
                   return YouTubeEpisodeCard(
                     episode: ep,
                     isDownloadView: true,
                     onPlayTapped: () => _playEpisode(ep, 0),
                     onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
+                    onDetailTapped: isDuboku ? () => _openDubokuDetailFromEpisode(ep) : null,
                     onDeleteTapped: () => _confirmDeleteEpisode(ep),
                     onShareTapped: () => _shareEpisode(ep),
                   );
@@ -573,8 +677,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
       ),
-          const FavoritesBody(),
-          const HistoryBody(),
+          FavoritesBody(
+            showIdFilter: showScope,
+            onOpenDetail: _openDubokuDetailFromEpisode,
+          ),
+          HistoryBody(
+            showIdFilter: showScope,
+            onOpenDetail: _openDubokuDetailFromRecord,
+          ),
         ],
       ),
       ),
