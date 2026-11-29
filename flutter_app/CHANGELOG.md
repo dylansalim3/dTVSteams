@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/dylansalim3/dTVSteams/compare/v1.8.0...v1.9.0) (2026-11-29)
+
+
+### Features
+
+* **mobile,web,tauri:** add XiaobaoTV portal to Flutter app and port Duboku/Kubb portals to Web & Tauri ([4b41e6f](https://github.com/dylansalim3/dTVSteams/commit/4b41e6f38401d0fa203b04bdfc8cd064f83e772d))
+
 ## [1.8.0](https://github.com/dylansalim3/dTVSteams/compare/v1.7.3...v1.8.0) (2026-11-29)
 
 
