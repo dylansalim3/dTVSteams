@@ -1417,12 +1417,12 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
     final lower = categoryName.toLowerCase().trim();
     if (lower.isEmpty) return null;
     if (lower.contains('港')) return 'hk_drama';
-    if (lower.contains('電視劇') || lower.contains('连续剧') || lower.contains('剧')) return '0,1,4';
-    if (lower.contains('電影') || lower.contains('电影') || lower.contains('片')) return '0,1,3';
-    if (lower.contains('綜藝') || lower.contains('综艺')) return '0,1,6';
-    if (lower.contains('動漫') || lower.contains('动漫')) return '0,1,5';
-    if (lower.contains('短劇') || lower.contains('短剧')) return '0,1,163';
-    if (lower.contains('紀錄') || lower.contains('纪录')) return '0,1,164';
+    if (lower.contains('短劇') || lower.contains('短剧')) return 'short';
+    if (lower.contains('綜藝') || lower.contains('综艺')) return 'variety';
+    if (lower.contains('動漫') || lower.contains('动漫')) return 'anime';
+    if (lower.contains('紀錄') || lower.contains('纪录')) return 'documentary';
+    if (lower.contains('電視劇') || lower.contains('连续剧') || lower.contains('剧')) return 'drama';
+    if (lower.contains('電影') || lower.contains('电影') || lower.contains('片')) return 'movie';
     return null;
   }
 
