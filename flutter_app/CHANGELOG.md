@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/dylansalim3/dTVSteams/compare/v1.7.3...v1.8.0) (2026-11-29)
+
+
+### Features
+
+* **ui,settings,player:** unify channel navbar, add default homepage setting, 5s intro skip, per-part delete and remove share buttons ([4904c20](https://github.com/dylansalim3/dTVSteams/commit/4904c20103cdf6d286ff3abbfdf19fb78dd79f74))
+
 ## [1.7.3](https://github.com/dylansalim3/dTVSteams/compare/v1.7.2...v1.7.3) (2026-11-29)
 
 
