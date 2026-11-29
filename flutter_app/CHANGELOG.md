@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/dylansalim3/dTVSteams/compare/v1.6.2...v1.7.0) (2026-11-29)
+
+
+### Features
+
+* **kubb:** add Kubb TV (m.kubb.tv) pages, signed API, HK dramas, HLS playback and offline downloads ([669c10c](https://github.com/dylansalim3/dTVSteams/commit/669c10c04a71856fde4325fbcbb9d8888dcfb319))
+
 ## [1.6.2](https://github.com/dylansalim3/dTVSteams/compare/v1.6.1...v1.6.2) (2026-11-29)
 
 
