@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/dylansalim3/dTVSteams/compare/v1.10.0...v1.11.0) (2026-11-29)
+
+
+### Features
+
+* **library,ui:** navigate download, bookmark, and history item clicks to source detail page ([0803945](https://github.com/dylansalim3/dTVSteams/commit/0803945ce0d5a81ec1871c8844fb73fb637de258))
+
 ## [1.10.0](https://github.com/dylansalim3/dTVSteams/compare/v1.9.0...v1.10.0) (2026-11-29)
 
 
