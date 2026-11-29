@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/services/download_manager.dart';
+import 'package:dtvsteams/services/favorites_manager.dart';
+import 'package:dtvsteams/services/playback_history_manager.dart';
 import 'package:dtvsteams/ui/downloads_screen.dart';
 import 'package:dtvsteams/ui/episode_card.dart';
+import 'package:dtvsteams/ui/media_library_row.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -81,26 +85,30 @@ void main() {
       expect(find.text('本機離線空間'), findsOneWidget);
       expect(find.textContaining('2 部節目'), findsOneWidget);
 
-      // 2. Verify YouTubeEpisodeCard is used for each episode
-      final cards = find.byType(YouTubeEpisodeCard);
-      expect(cards, findsNWidgets(2));
+      // 2. Verify Netflix-style MediaLibraryRow is used for each show in descending order
+      final rows = find.byType(MediaLibraryRow);
+      expect(rows, findsNWidgets(2));
 
-      // 3. Verify chronological descending order: newer date (2026-11-21) appears first
-      final card0 = tester.widget<YouTubeEpisodeCard>(cards.at(0));
-      final card1 = tester.widget<YouTubeEpisodeCard>(cards.at(1));
-      expect(card0.episode.date, '2026-11-21');
-      expect(card1.episode.date, '2026-11-08');
+      // Newer date (2026-11-21) appears first under the TV collapsible source section
+      expect(find.byType(MediaSourceSection), findsOneWidget);
+      expect(find.text('電視節目'), findsOneWidget);
+      final row0 = tester.widget<MediaLibraryRow>(rows.at(0));
+      final row1 = tester.widget<MediaLibraryRow>(rows.at(1));
+      expect(row0.sourceLabel, isNull);
+      expect(row0.title, contains('2026-11-21'));
+      expect(row1.title, contains('2026-11-08'));
+      expect(row1.subtitle, contains('2 集 | 110.0 MB'));
 
-      // 4. Verify Part 1 & Part 2 chips exist for the grouped older episode
-      expect(find.text('Part 1 (已下載)'), findsNWidgets(2));
-      expect(find.text('Part 2 (已下載)'), findsOneWidget);
+      // 3. Tap the newer show row -> opens DownloadShowEpisodesScreen (secondary detail page)
+      await tester.tap(rows.first);
+      await tester.pumpAndSettle();
 
-      // 5. Verify Delete Button is present on each download card
-      final deleteButtons = find.byTooltip('刪除此集離線檔案');
-      expect(deleteButtons, findsNWidgets(2));
+      expect(find.byType(DownloadShowEpisodesScreen), findsOneWidget);
+      expect(find.text('Part 1'), findsOneWidget);
+      expect(find.byKey(const Key('download_view_more_episodes_btn')), findsOneWidget);
 
-      // 6. Tap delete button on first card to open delete selection bottom sheet
-      await tester.tap(deleteButtons.first);
+      // 4. Tap top-right Edit/Delete button -> opens delete selection bottom sheet
+      await tester.tap(find.byKey(const Key('show_downloads_edit_btn')));
       await tester.pumpAndSettle();
 
       expect(find.text('選擇要刪除的集數'), findsOneWidget);
@@ -110,9 +118,12 @@ void main() {
       await tester.tap(find.byKey(const Key('delete_sheet_confirm_btn')));
       await tester.pumpAndSettle();
 
-      // After deleting 2026-11-21, only 1 episode card remains
-      expect(find.byType(YouTubeEpisodeCard), findsOneWidget);
       expect(f3.existsSync(), isFalse);
+      Navigator.of(tester.element(find.byType(DownloadShowEpisodesScreen))).pop();
+      await tester.pumpAndSettle();
+
+      // After deleting 2026-11-21, only 1 show row remains
+      expect(find.byType(MediaLibraryRow), findsOneWidget);
     });
 
     testWidgets('Cross-show download isolation: shows sharing same broadcast date do NOT cross-contaminate downloads',
@@ -168,8 +179,10 @@ void main() {
       ));
       await tester.pumpAndSettle();
 
-      // Show badge with emoji should be visible
-      expect(find.textContaining('🔥 綜藝玩很大'), findsWidgets);
+      // Collapsible source section groups under 電視節目; row keeps show title without separate source tag
+      expect(find.text('電視節目'), findsOneWidget);
+      expect(find.textContaining('綜藝玩很大'), findsWidgets);
+      expect(tester.widget<MediaLibraryRow>(find.byType(MediaLibraryRow)).sourceLabel, isNull);
     });
 
     testWidgets('DownloadsScreen bottom navigation switches between Downloads, Favorites, and History',
@@ -576,17 +589,24 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      expect(find.textContaining('第3集 (排隊中)'), findsOneWidget);
+      expect(find.textContaining('1 下載中 · 1 排隊中'), findsWidgets);
 
-      // Tap episode card delete icon -> opens selection bottom sheet
-      await tester.tap(find.byTooltip('刪除此集離線檔案'));
+      // Tap show row -> opens secondary DownloadShowEpisodesScreen listing 第1集, 第2集, 第3集
+      await tester.tap(find.byKey(ValueKey('dl_show_${ep.id}')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(DownloadShowEpisodesScreen), findsOneWidget);
+      expect(find.text('第1集'), findsOneWidget);
+      expect(find.text('第2集'), findsOneWidget);
+      expect(find.text('第3集'), findsOneWidget);
+
+      // Tap top-right edit button -> opens selection bottom sheet
+      await tester.tap(find.byKey(const Key('show_downloads_edit_btn')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(find.text('選擇要刪除的集數'), findsOneWidget);
-      expect(find.text('第1集'), findsOneWidget);
-      expect(find.text('第2集'), findsOneWidget);
-      expect(find.text('第3集'), findsOneWidget);
       expect(find.text('停止並刪除所選 (3 集)'), findsOneWidget);
 
       // Quick-select only active + queued episodes (第2集 & 第3集), keeping completed 第1集
@@ -607,7 +627,10 @@ void main() {
       expect(manager.isDownloaded(ep.id, '第1集', showId: 'xiaobao'), isTrue);
       expect(fDone.existsSync(), isTrue);
 
-      // AppBar delete sweep button also opens selection bottom sheet for remaining item
+      // Return to DownloadsScreen and tap AppBar delete sweep button
+      Navigator.of(tester.element(find.byType(DownloadShowEpisodesScreen))).pop();
+      await tester.pumpAndSettle();
+
       await tester.tap(find.byTooltip('選擇刪除下載項目'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 500));
@@ -620,6 +643,59 @@ void main() {
 
       expect(manager.isDownloaded(ep.id, '第1集', showId: 'xiaobao'), isFalse);
       expect(fDone.existsSync(), isFalse);
+    });
+
+    testWidgets('DownloadManager syncs Android background download service and checks battery exemption',
+        (WidgetTester tester) async {
+      final calls = <MethodCall>[];
+      const bgChannel = MethodChannel('com.dtvsteams.dtvsteams/background_download');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(bgChannel, (call) async {
+        calls.add(call);
+        if (call.method == 'isIgnoringBatteryOptimizations') {
+          return false;
+        }
+        return true;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(bgChannel, null),
+      );
+
+      manager.setDirectoryForTesting(tempDir.path);
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'xbtv_bg_test',
+        episodeTitle: '背景下載測試',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第1集',
+        partUrl: 'https://www.xiaobaotv.tv/movie/play/1-1-1.html',
+        localFilePath: '${tempDir.path}/xbtv_bg.ts',
+        date: '2026',
+        downloadedBytes: 256,
+        totalBytes: 1024,
+        status: DownloadStatus.downloading,
+      ));
+      await tester.pump();
+
+      expect(
+        calls.any((c) =>
+            c.method == 'startOrUpdateDownloadService' &&
+            (c.arguments as Map)['title'].toString().contains('背景下載測試')),
+        isTrue,
+      );
+
+      await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.text('開啟電池豁免以確保背景與鎖屏持續下載'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('downloads_battery_exempt_btn')));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(calls.any((c) => c.method == 'requestIgnoreBatteryOptimizations'), isTrue);
+
+      // Stopping/deleting remaining active download stops foreground service cleanly
+      await manager.deleteAllDownloads();
+      await tester.pump();
+      expect(calls.any((c) => c.method == 'stopDownloadService'), isTrue);
     });
 
     test('Deleting one portal movie series does not affect another series released in the same year',
@@ -681,6 +757,179 @@ void main() {
       expect(fileB.existsSync(), isTrue);
       expect(manager.isDownloaded(seriesB.id, '第1集', showId: 'xiaobao'), isTrue);
       expect(manager.getItemsForEpisode(seriesB).length, equals(1));
+    });
+
+    testWidgets(
+        '4-source collapsible sections isolate duplicate titles across sources and sort time descending across Downloads, Favorites, and History',
+        (WidgetTester tester) async {
+      final favorites = FavoritesManager()..clearForTesting();
+      final history = PlaybackHistoryManager()..clearForTesting();
+      addTearDown(() {
+        favorites.clearForTesting();
+        history.clearForTesting();
+      });
+
+      final fTv = File('${tempDir.path}/tv_dup.mp4')..writeAsBytesSync([1]);
+      final fDb = File('${tempDir.path}/db_dup.ts')..writeAsBytesSync([1]);
+      final fKbOlder = File('${tempDir.path}/kb_old.ts')..writeAsBytesSync([1]);
+      final fKbNewer = File('${tempDir.path}/kb_new.ts')..writeAsBytesSync([1]);
+      final fXb = File('${tempDir.path}/xb_dup.ts')..writeAsBytesSync([1]);
+
+      // Add duplicate title "玫瑰戰爭" across 4 sources + two Kubb items ordered by updatedAtMs
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'https://srgoideas.com/rose',
+        episodeTitle: '綜藝玩很大 玫瑰戰爭',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: 'https://srgoideas.com/rose/1',
+        localFilePath: fTv.path,
+        date: '2026-11-20',
+        updatedAtMs: 1000,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'dbku_999',
+        episodeTitle: '獨播庫 玫瑰戰爭',
+        showId: 'dbku',
+        showName: '獨播庫',
+        partLabel: '第1集',
+        partUrl: 'https://www.dbku.tv/vodplay/999-1-1.html',
+        localFilePath: fDb.path,
+        date: '2026',
+        updatedAtMs: 2000,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'kubb_101',
+        episodeTitle: '酷播 較早電影',
+        showId: 'kubb',
+        showName: '酷播',
+        partLabel: 'HD',
+        partUrl: 'https://kubb.tv/v-101/',
+        localFilePath: fKbOlder.path,
+        date: '2026',
+        updatedAtMs: 1500,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'kubb_102',
+        episodeTitle: '酷播 玫瑰戰爭',
+        showId: 'kubb',
+        showName: '酷播',
+        partLabel: 'HD',
+        partUrl: 'https://kubb.tv/v-102/',
+        localFilePath: fKbNewer.path,
+        date: '2026',
+        updatedAtMs: 3000,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'xbtv_505',
+        episodeTitle: '小寶影院 玫瑰戰爭',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        partLabel: '第1集',
+        partUrl: 'https://www.xiaobaotv.tv/movie/play/505-1-1.html',
+        localFilePath: fXb.path,
+        date: '2026',
+        updatedAtMs: 4000,
+        status: DownloadStatus.completed,
+      ));
+
+      await favorites.addFavorite(CatalogEpisode(
+        id: 'dbku_999',
+        title: '獨播庫 玫瑰戰爭',
+        date: '2026',
+        url: 'https://www.dbku.tv/voddetail/999.html',
+        showId: 'dbku',
+        showName: '獨播庫',
+        parts: [],
+      ));
+      await favorites.addFavorite(CatalogEpisode(
+        id: 'xbtv_505',
+        title: '小寶影院 玫瑰戰爭',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/505.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [],
+      ));
+
+      final now = DateTime.now();
+      history.addRecordForTesting(PlaybackRecord(
+        episodeId: 'kubb_101',
+        partLabel: 'HD',
+        positionMs: 1000,
+        durationMs: 10000,
+        updatedAt: now.subtract(const Duration(hours: 2)),
+        episodeTitle: '酷播 較早紀錄',
+        showName: '酷播',
+      ));
+      history.addRecordForTesting(PlaybackRecord(
+        episodeId: 'kubb_102',
+        partLabel: 'HD',
+        positionMs: 2000,
+        durationMs: 10000,
+        updatedAt: now,
+        episodeTitle: '酷播 最新紀錄',
+        showName: '酷播',
+      ));
+
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await tester.pumpAndSettle();
+
+      // Downloads tab renders 4 separate collapsible sections with no redundant row sourceLabel
+      expect(find.byType(MediaSourceSection), findsNWidgets(4));
+      expect(find.text('電視節目'), findsOneWidget);
+      expect(find.text('獨播庫'), findsOneWidget);
+      expect(find.text('酷播'), findsOneWidget);
+      expect(find.text('小寶影院'), findsOneWidget);
+
+      final dlRows = tester.widgetList<MediaLibraryRow>(find.byType(MediaLibraryRow)).toList();
+      expect(dlRows.length, 5);
+      expect(dlRows.every((r) => r.sourceLabel == null), isTrue);
+      // Within 酷播 section, newer download (updatedAtMs 3000) precedes older (1500)
+      final kubbTitles = dlRows
+          .where((r) => r.title == '玫瑰戰爭' || r.title == '較早電影')
+          .map((r) => r.title)
+          .toList();
+      expect(kubbTitles.indexOf('玫瑰戰爭'), lessThan(kubbTitles.indexOf('較早電影')));
+
+      // Collapsing 酷播 hides its 2 rows without affecting other sources
+      await tester.tap(find.byKey(const Key('source_section_kubb')));
+      await tester.pumpAndSettle();
+      expect(find.text('較早電影'), findsNothing);
+      expect(find.byType(MediaLibraryRow), findsNWidgets(3));
+
+      // Switch to Favorites tab -> collapsible source headers & no row sourceLabel
+      await tester.tap(find.textContaining('收藏'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaSourceSection), findsNWidgets(2));
+      expect(find.text('獨播庫'), findsOneWidget);
+      expect(find.text('小寶影院'), findsOneWidget);
+      expect(
+        tester.widgetList<MediaLibraryRow>(find.byType(MediaLibraryRow)).every((r) => r.sourceLabel == null),
+        isTrue,
+      );
+
+      // Switch to History tab -> collapsible 酷播 header & newest record first
+      await tester.tap(find.text('觀看紀錄').last);
+      await tester.pumpAndSettle();
+      expect(find.byType(MediaSourceSection), findsOneWidget);
+      expect(find.text('酷播'), findsOneWidget);
+      final histRows = tester.widgetList<MediaLibraryRow>(find.byType(MediaLibraryRow)).toList();
+      expect(histRows.length, 2);
+      expect(histRows.every((r) => r.sourceLabel == null), isTrue);
+      expect(histRows.first.title, '最新紀錄');
+      expect(histRows.last.title, '較早紀錄');
     });
   });
 }

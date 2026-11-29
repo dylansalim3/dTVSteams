@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
@@ -25,12 +26,14 @@ class DownloadItem {
   final String partLabel;
   final String partUrl;
   String localFilePath;
+  String poster;
   final String date;
   int totalBytes;
   int downloadedBytes;
   DownloadStatus status;
   String? error;
   double speedBytesPerSec;
+  int updatedAtMs;
 
   DownloadItem({
     required this.episodeId,
@@ -40,12 +43,14 @@ class DownloadItem {
     required this.partLabel,
     required this.partUrl,
     required this.localFilePath,
+    this.poster = '',
     required this.date,
     this.totalBytes = 0,
     this.downloadedBytes = 0,
     this.status = DownloadStatus.idle,
     this.error,
     this.speedBytesPerSec = 0.0,
+    this.updatedAtMs = 0,
   });
 
   double get progress => totalBytes > 0 ? (downloadedBytes / totalBytes).clamp(0.0, 1.0) : 0.0;
@@ -76,10 +81,12 @@ class DownloadItem {
         'partLabel': partLabel,
         'partUrl': partUrl,
         'localFilePath': localFilePath,
+        if (poster.isNotEmpty) 'poster': poster,
         'date': date,
         'totalBytes': totalBytes,
         'downloadedBytes': downloadedBytes,
         'status': status.name,
+        if (updatedAtMs > 0) 'updatedAtMs': updatedAtMs,
         if (error != null && error!.isNotEmpty) 'error': error,
       };
 
@@ -104,6 +111,7 @@ class DownloadItem {
       partLabel: json['partLabel'] as String? ?? 'Part 1',
       partUrl: json['partUrl'] as String? ?? '',
       localFilePath: path,
+      poster: json['poster'] as String? ?? '',
       date: json['date'] as String? ?? '',
       totalBytes: (json['totalBytes'] as num?)?.toInt() ?? 0,
       downloadedBytes: (json['downloadedBytes'] as num?)?.toInt() ?? 0,
@@ -112,6 +120,7 @@ class DownloadItem {
         orElse: () => DownloadStatus.idle,
       ),
       error: json['error'] as String?,
+      updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -128,6 +137,99 @@ class DownloadManager extends ChangeNotifier {
   final Set<String> _inFlightStarts = {};
   String? _downloadDirectoryPath;
   bool _isInitialized = false;
+
+  static const MethodChannel _bgDownloadChannel =
+      MethodChannel('com.dtvsteams.dtvsteams/background_download');
+  bool _bgServiceActive = false;
+  DateTime _lastBgSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool _requestedNotifThisSession = false;
+
+  @override
+  void notifyListeners() {
+    super.notifyListeners();
+    _syncBackgroundDownloadService();
+  }
+
+  /// Checks whether Android ignores battery optimization (Doze/App Standby) for background downloads.
+  /// Returns `true` on non-Android platforms or when battery exemption is granted.
+  Future<bool> isBatteryOptimizationIgnored() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final ignored = await _bgDownloadChannel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      return ignored ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Prompts the user to allow unrestricted background battery usage so downloads finish cleanly
+  /// when switching apps or turning off the screen.
+  Future<bool> requestIgnoreBatteryOptimization() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      await _bgDownloadChannel.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+      return await isBatteryOptimizationIgnored();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> requestNotificationPermission() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return true;
+    try {
+      final granted = await _bgDownloadChannel.invokeMethod<bool>('requestNotificationPermission');
+      return granted ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  void _ensureNotificationRequestedForDownloads() {
+    if (_requestedNotifThisSession) return;
+    _requestedNotifThisSession = true;
+    unawaited(requestNotificationPermission());
+  }
+
+  void _syncBackgroundDownloadService() {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    final active = activeDownloads;
+    final queued = queuedDownloads;
+    final shouldRun = active.isNotEmpty || queued.isNotEmpty;
+
+    if (!shouldRun) {
+      if (_bgServiceActive) {
+        _bgServiceActive = false;
+        unawaited(_bgDownloadChannel.invokeMethod<void>('stopDownloadService').catchError((_) {}));
+      }
+      return;
+    }
+
+    final now = DateTime.now();
+    if (_bgServiceActive && now.difference(_lastBgSyncAt).inMilliseconds < 650) {
+      return;
+    }
+    _bgServiceActive = true;
+    _lastBgSyncAt = now;
+
+    final primary = active.isNotEmpty ? active.first : queued.first;
+    final progressPct = (primary.progress * 100).round().clamp(0, 100);
+    final totalPending = active.length + queued.length;
+    final title = active.isNotEmpty
+        ? '背景下載中 ($totalPending): ${primary.episodeTitle}'
+        : '背景下載佇列 ($totalPending): ${primary.episodeTitle}';
+    final speedStr = primary.speedBytesPerSec > 0 ? ' • ${formatSpeed(primary.speedBytesPerSec)}' : '';
+    final subtitle = active.isNotEmpty
+        ? '${primary.partLabel} • $progressPct%$speedStr${queued.isNotEmpty ? " (另有 ${queued.length} 集排隊)" : ""}'
+        : '${primary.partLabel} • 排隊準備下載';
+
+    unawaited(
+      _bgDownloadChannel.invokeMethod<void>('startOrUpdateDownloadService', {
+        'title': title,
+        'subtitle': subtitle,
+        'progress': progressPct,
+      }).catchError((_) {}),
+    );
+  }
 
   Map<String, DownloadItem> get items => Map.unmodifiable(_items);
   String get downloadDirectoryPath => _downloadDirectoryPath ?? '';
@@ -331,6 +433,8 @@ class DownloadManager extends ChangeNotifier {
     _items.clear();
     _activeClients.clear();
     _inFlightStarts.clear();
+    _bgServiceActive = false;
+    _requestedNotifThisSession = false;
     notifyListeners();
   }
 
@@ -933,6 +1037,7 @@ class DownloadManager extends ChangeNotifier {
       int existingBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
 
       var downloadItem = existingItem ?? _items[key];
+      final epPoster = episode.poster.isNotEmpty ? episode.poster : episode.backdrop;
       if (downloadItem == null) {
         downloadItem = DownloadItem(
           episodeId: episode.id,
@@ -942,20 +1047,25 @@ class DownloadManager extends ChangeNotifier {
           partLabel: part.label,
           partUrl: part.url,
           localFilePath: targetPath,
+          poster: epPoster,
           date: episode.date,
           downloadedBytes: existingBytes,
           status: DownloadStatus.downloading,
+          updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
         _items[key] = downloadItem;
       } else {
+        if (epPoster.isNotEmpty) downloadItem.poster = epPoster;
         downloadItem.status = DownloadStatus.downloading;
         downloadItem.downloadedBytes = existingBytes;
         downloadItem.error = null;
+        downloadItem.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
         _items[key] = downloadItem;
       }
       final DownloadItem currentItem = downloadItem;
       _queuedKeys.remove(key);
       _activeCancelTokens[key] = cancelToken;
+      _ensureNotificationRequestedForDownloads();
       notifyListeners();
 
       const int maxAttempts = 3;
@@ -1572,16 +1682,22 @@ class DownloadManager extends ChangeNotifier {
             partLabel: part.label,
             partUrl: part.url,
             localFilePath: targetPath,
+            poster: episode.poster.isNotEmpty ? episode.poster : episode.backdrop,
             date: episode.date,
           );
+      if (item.poster.isEmpty) {
+        item.poster = episode.poster.isNotEmpty ? episode.poster : episode.backdrop;
+      }
       item.status = DownloadStatus.queued;
       item.downloadedBytes = existingBytes;
       item.speedBytesPerSec = 0.0;
       item.error = null;
+      item.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
       _items[key] = item;
       _queuedKeys.add(key);
     }
 
+    _ensureNotificationRequestedForDownloads();
     await _saveManifest();
     notifyListeners();
 

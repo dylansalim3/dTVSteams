@@ -14,6 +14,7 @@ import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.DocumentsContract
 import android.provider.Settings
 import android.util.Rational
@@ -33,6 +34,7 @@ class MainActivity : FlutterActivity() {
     private val PLAYBACK_CHANNEL = "com.dtvsteams.dtvsteams/playback"
     private val STORAGE_CHANNEL = "com.dtvsteams.dtvsteams/storage"
     private val SHARE_CHANNEL = "com.dtvsteams.dtvsteams/share"
+    private val DOWNLOAD_CHANNEL = "com.dtvsteams.dtvsteams/background_download"
     private val REQUEST_CODE_PICK_DIR = 3001
     private val ACTION_PIP_CONTROL = "com.dtvsteams.dtvsteams.ACTION_PIP_CONTROL"
     private val EXTRA_CONTROL_TYPE = "control_type"
@@ -44,6 +46,7 @@ class MainActivity : FlutterActivity() {
     private var playbackChannel: MethodChannel? = null
     private var storageChannel: MethodChannel? = null
     private var shareChannel: MethodChannel? = null
+    private var downloadChannel: MethodChannel? = null
     private var pendingDirResult: MethodChannel.Result? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = false
@@ -477,6 +480,96 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (e: Exception) {
                         result.error("SHARE_ERROR", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        downloadChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DOWNLOAD_CHANNEL)
+        downloadChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "startOrUpdateDownloadService" -> {
+                    val title = call.argument<String>("title") ?: "dTV 離線下載"
+                    val subtitle = call.argument<String>("subtitle") ?: "正在背景下載..."
+                    val progress = call.argument<Int>("progress") ?: 0
+                    try {
+                        BackgroundDownloadService.pendingStop = false
+                        BackgroundDownloadService.pendingStarts.incrementAndGet()
+                        val serviceIntent = Intent(this, BackgroundDownloadService::class.java).apply {
+                            action = BackgroundDownloadService.ACTION_START_OR_UPDATE
+                            putExtra(BackgroundDownloadService.EXTRA_TITLE, title)
+                            putExtra(BackgroundDownloadService.EXTRA_SUBTITLE, subtitle)
+                            putExtra(BackgroundDownloadService.EXTRA_PROGRESS, progress)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(serviceIntent)
+                        } else {
+                            startService(serviceIntent)
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        BackgroundDownloadService.pendingStarts.updateAndGet { cur -> if (cur > 0) cur - 1 else 0 }
+                        result.error("SERVICE_ERROR", e.message, null)
+                    }
+                }
+                "stopDownloadService" -> {
+                    try {
+                        BackgroundDownloadService.pendingStop = true
+                        if (BackgroundDownloadService.isRunning && BackgroundDownloadService.pendingStarts.get() <= 0) {
+                            BackgroundDownloadService.pendingStop = false
+                            stopService(Intent(this, BackgroundDownloadService::class.java))
+                        }
+                        result.success(true)
+                    } catch (e: Exception) {
+                        result.error("SERVICE_ERROR", e.message, null)
+                    }
+                }
+                "isIgnoringBatteryOptimizations" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                        result.success(pm.isIgnoringBatteryOptimizations(packageName))
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "requestIgnoreBatteryOptimizations" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        try {
+                            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                            if (!pm.isIgnoringBatteryOptimizations(packageName)) {
+                                val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                                    data = Uri.parse("package:$packageName")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(intent)
+                            }
+                            result.success(true)
+                        } catch (e: Exception) {
+                            try {
+                                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                startActivity(fallback)
+                                result.success(true)
+                            } catch (ex: Exception) {
+                                result.error("BATTERY_ERROR", ex.message, null)
+                            }
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        val granted = checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                            PackageManager.PERMISSION_GRANTED
+                        if (!granted) {
+                            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 2002)
+                        }
+                        result.success(granted)
+                    } else {
+                        result.success(true)
                     }
                 }
                 else -> result.notImplemented()

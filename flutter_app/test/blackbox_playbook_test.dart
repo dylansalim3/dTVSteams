@@ -224,6 +224,7 @@ void main() {
       // =========================================================================
       final manager = DownloadManager();
       manager.clearForTesting();
+      addTearDown(manager.clearForTesting);
 
       // Test byte formatting
       expect(manager.formatBytes(0), '0 B');
@@ -288,6 +289,7 @@ void main() {
       // =========================================================================
       final manager = DownloadManager();
       manager.clearForTesting();
+      addTearDown(manager.clearForTesting);
 
       final tempDir = Directory.systemTemp.createTempSync('dtv_test_');
       final tempFile = File('${tempDir.path}/2026-11-08_Part1.mp4')..writeAsStringSync('mock_mp4_bytes');
@@ -311,16 +313,22 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 8.1 Verify useful information stands out clearly on the unified episode card
-      expect(find.byType(YouTubeEpisodeCard), findsOneWidget);
-      expect(find.text('2026-11-08 台北 搗蛋鬼到你家'), findsOneWidget);
-      expect(find.text('🔥 綜藝玩很大'), findsOneWidget);
-      expect(find.text('2026-11-08'), findsOneWidget);
-      expect(find.byIcon(Icons.location_on_outlined), findsOneWidget);
-      expect(find.text('台北'), findsOneWidget);
+      // 8.1 Verify Netflix-style collapsible source section -> row -> show episodes page
+      expect(find.text('電視節目'), findsOneWidget);
+      expect(find.text('綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家'), findsOneWidget);
+      expect(find.text('1 集 | 25.0 MB'), findsOneWidget);
       expect(find.textContaining('1080p'), findsNothing);
-      expect(find.textContaining('已儲存 25.0 MB'), findsOneWidget);
-      expect(find.text('Part 1 (已下載)'), findsOneWidget);
+
+      // Tap row to enter DownloadShowEpisodesScreen and inspect Part 1
+      await tester.tap(find.text('綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家'));
+      await tester.pumpAndSettle();
+      expect(find.text('Part 1'), findsOneWidget);
+      expect(find.text('已下載 | 25.0 MB'), findsOneWidget);
+      expect(find.byKey(const Key('download_view_more_episodes_btn')), findsOneWidget);
+
+      // Pop secondary page back to DownloadsScreen before mounting feed YouTubeEpisodeCard
+      Navigator.of(tester.element(find.byKey(const Key('download_view_more_episodes_btn')))).pop();
+      await tester.pumpAndSettle();
 
       // 8.2 Verify feed card reflects downloaded item clearly
       final testEp = CatalogEpisode(

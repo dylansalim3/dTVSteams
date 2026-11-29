@@ -19,6 +19,7 @@ import 'duboku_screen.dart';
 import 'favorites_screen.dart';
 import 'history_screen.dart';
 import 'kubb_screen.dart';
+import 'media_library_row.dart';
 import 'player_screen.dart';
 import 'storage_location_sheet.dart';
 import 'xiaobao_screen.dart';
@@ -210,7 +211,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   final DownloadManager _manager = DownloadManager();
   final FavoritesManager _favoritesManager = FavoritesManager();
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
+  final Map<MediaSourceKind, bool> _expandedSources = {
+    for (final source in MediaSourceKind.values) source: true,
+  };
   late int _currentTabIndex;
+  bool _batteryOptIgnored = true;
 
   @override
   void initState() {
@@ -222,6 +227,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     _favoritesManager.init();
     _historyManager.addListener(_onManagerUpdate);
     _historyManager.init();
+    _refreshBatteryPermissionStatus();
+  }
+
+  Future<void> _refreshBatteryPermissionStatus() async {
+    final ignored = await _manager.isBatteryOptimizationIgnored();
+    if (mounted) {
+      setState(() => _batteryOptIgnored = ignored);
+    }
   }
 
   @override
@@ -234,24 +247,6 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   void _onManagerUpdate() {
     if (mounted) setState(() {});
-  }
-
-  void _playEpisode(CatalogEpisode ep, int partIndex) {
-    final part = ep.parts.isNotEmpty && partIndex < ep.parts.length
-        ? ep.parts[partIndex]
-        : (ep.parts.isNotEmpty ? ep.parts.first : CatalogPart(label: 'Part 1', url: ep.url));
-
-    final localFile = _manager.getLocalFile(ep.id, part.label, showId: ep.showId, title: ep.title);
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => NativePlayerScreen(
-          episode: ep,
-          initialPartIndex: partIndex,
-          localFile: localFile,
-        ),
-      ),
-    );
   }
 
   Future<void> _confirmDeleteEpisode(CatalogEpisode ep) async {
@@ -358,6 +353,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       final showName = first.showName.isNotEmpty
           ? first.showName
           : CatalogParser.detectShowName('${first.episodeTitle} ${first.episodeId} $showId');
+      var posterUrl = items.map((e) => e.poster).firstWhere((p) => p.isNotEmpty, orElse: () => '');
+      if (posterUrl.isEmpty) {
+        for (final fav in _favoritesManager.favoriteEpisodes) {
+          if (fav.id == entry.key) {
+            posterUrl = fav.poster.isNotEmpty ? fav.poster : fav.backdrop;
+            break;
+          }
+        }
+      }
+      if (posterUrl.isEmpty) {
+        for (final rec in _historyManager.allRecordsSorted) {
+          if (rec.episodeId == entry.key && rec.effectiveThumbnail.isNotEmpty) {
+            posterUrl = rec.effectiveThumbnail;
+            break;
+          }
+        }
+      }
 
       episodes.add(CatalogEpisode(
         id: entry.key,
@@ -367,13 +379,94 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         showId: showId,
         showName: showName,
         overview: '本機離線影片',
+        backdrop: posterUrl,
+        poster: posterUrl,
         parts: parts,
       ));
     }
 
-    // Sort descending by date!
-    episodes.sort(CatalogParser.compareDateDescending);
+    // Sort descending by newest download activity timestamp, then air/catalog date.
+    final latestUpdatedByEp = <String, int>{};
+    for (final ep in episodes) {
+      final items = grouped[ep.id] ?? const <DownloadItem>[];
+      var latest = 0;
+      for (final item in items) {
+        if (item.updatedAtMs > latest) latest = item.updatedAtMs;
+      }
+      latestUpdatedByEp[ep.id] = latest;
+    }
+    episodes.sort((a, b) {
+      final ta = latestUpdatedByEp[a.id] ?? 0;
+      final tb = latestUpdatedByEp[b.id] ?? 0;
+      if (ta != tb) return tb.compareTo(ta);
+      return CatalogParser.compareDateDescending(a, b);
+    });
     return episodes;
+  }
+
+  MediaSourceKind _detectEpisodeSource(CatalogEpisode ep) {
+    return detectMediaSource(
+      showId: ep.showId,
+      episodeId: ep.id,
+      showName: ep.showName,
+      url: ep.url,
+    );
+  }
+
+  Widget _buildDownloadedEpisodeRow(CatalogEpisode ep, MediaSourceKind source) {
+    final showName = ep.showName.isNotEmpty
+        ? ep.showName
+        : ShowChannels.getShowName(ep.showId);
+    final displayTitle = (source != MediaSourceKind.tv && showName.isNotEmpty)
+        ? CatalogParser.stripShowNameFromTitle(ep.title, showName: showName)
+        : ep.title;
+
+    final items = _manager.getItemsForEpisode(ep);
+    final itemBytes = items.fold<int>(0, (s, it) => s + it.downloadedBytes);
+    final activeCount =
+        items.where((it) => it.status == DownloadStatus.downloading).length;
+    final queuedCount =
+        items.where((it) => it.status == DownloadStatus.queued).length;
+    final episodeCount = items.isNotEmpty ? items.length : ep.parts.length;
+
+    final statusSegments = <String>[
+      if (activeCount > 0) '$activeCount 下載中',
+      if (queuedCount > 0) '$queuedCount 排隊中',
+    ];
+    final countLabel = statusSegments.isEmpty
+        ? '$episodeCount 集'
+        : '$episodeCount 集 (${statusSegments.join(" · ")})';
+    final subtitle = itemBytes > 0
+        ? '$countLabel | ${_manager.formatBytes(itemBytes)}'
+        : countLabel;
+    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+
+    return MediaLibraryRow(
+      key: ValueKey('dl_show_${ep.id}'),
+      title: displayTitle,
+      sourceLabel: null,
+      subtitle: subtitle,
+      thumbnailUrl: thumbUrl,
+      bottomThumbnailBadge: activeCount > 0
+          ? '下載中 $activeCount'
+          : (queuedCount > 0 ? '排隊中 $queuedCount' : null),
+      trailing: Icon(
+        Icons.chevron_right_rounded,
+        color: AppColors.textSecondary,
+        size: 22,
+      ),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => DownloadShowEpisodesScreen(
+            episode: ep,
+            dubokuService: widget.dubokuService,
+            kubbService: widget.kubbService,
+            xiaobaoService: widget.xiaobaoService,
+          ),
+        ),
+      ),
+      onLongPress: () => _confirmDeleteEpisode(ep),
+    );
   }
 
   @override
@@ -648,6 +741,43 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: AppSpacing.md),
+                  Divider(color: AppColors.borderSeparator, height: 1),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    children: [
+                      Icon(
+                        _batteryOptIgnored ? Icons.bolt_rounded : Icons.battery_alert_rounded,
+                        size: 16,
+                        color: _batteryOptIgnored ? AppColors.success : AppColors.warning,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          _batteryOptIgnored
+                              ? '背景下載已啟用（電池最佳化已豁免）'
+                              : '開啟電池豁免以確保背景與鎖屏持續下載',
+                          style: AppType.caption1Medium.copyWith(
+                            color: _batteryOptIgnored ? AppColors.success : AppColors.warning,
+                          ),
+                        ),
+                      ),
+                      if (!_batteryOptIgnored)
+                        TextButton(
+                          key: const Key('downloads_battery_exempt_btn'),
+                          onPressed: () async {
+                            await _manager.requestIgnoreBatteryOptimization();
+                            await _refreshBatteryPermissionStatus();
+                          },
+                          style: TextButton.styleFrom(
+                            foregroundColor: AppColors.accentForeground,
+                            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                            minimumSize: const Size(0, 36),
+                          ),
+                          child: Text('開啟權限', style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground)),
+                        ),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -738,24 +868,43 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 ),
               ),
             )
-          else
-            // Episode Cards (Identical layout to Home Screen)
-            SliverList(
-              delegate: SliverChildBuilderDelegate(
-                (context, index) {
-                  final ep = episodes[index];
-                  return YouTubeEpisodeCard(
-                    episode: ep,
-                    isDownloadView: true,
-                    onPlayTapped: () => _openCatalogDetailFromEpisode(ep),
-                    onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-                    onDetailTapped: () => _openCatalogDetailFromEpisode(ep),
-                    onDeleteTapped: () => _confirmDeleteEpisode(ep),
-                  );
-                },
-                childCount: episodes.length,
-              ),
+          else ...[
+            // Separate collapsible section for each non-empty source so duplicate titles never mix.
+            Builder(
+              builder: (context) {
+                final groupedBySource = <MediaSourceKind, List<CatalogEpisode>>{
+                  for (final source in MediaSourceKind.values) source: <CatalogEpisode>[],
+                };
+                for (final ep in episodes) {
+                  groupedBySource[_detectEpisodeSource(ep)]!.add(ep);
+                }
+                final activeSources = MediaSourceKind.values
+                    .where((source) => groupedBySource[source]!.isNotEmpty)
+                    .toList();
+
+                return SliverList(
+                  delegate: SliverChildBuilderDelegate(
+                    (context, sectionIndex) {
+                      final source = activeSources[sectionIndex];
+                      final bucket = groupedBySource[source]!;
+                      return MediaSourceSection(
+                        source: source,
+                        itemCount: bucket.length,
+                        expanded: _expandedSources[source] ?? true,
+                        onToggle: () => setState(() {
+                          _expandedSources[source] = !(_expandedSources[source] ?? true);
+                        }),
+                        children: [
+                          for (final ep in bucket) _buildDownloadedEpisodeRow(ep, source),
+                        ],
+                      );
+                    },
+                    childCount: activeSources.length,
+                  ),
+                );
+              },
             ),
+          ],
 
           const SliverToBoxAdapter(child: SizedBox(height: 24)),
         ],
@@ -804,6 +953,304 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
       ),
     ),
+    );
+  }
+}
+
+/// Netflix-style secondary Downloads detail page showing all downloaded/downloading/queued
+/// episodes belonging to a single series, with per-episode delete, multi-select edit/delete,
+/// and a bottom "View More Episodes" button to jump straight to the online source detail page.
+class DownloadShowEpisodesScreen extends StatefulWidget {
+  final CatalogEpisode episode;
+  final DubokuService? dubokuService;
+  final KubbService? kubbService;
+  final XiaobaoService? xiaobaoService;
+
+  const DownloadShowEpisodesScreen({
+    super.key,
+    required this.episode,
+    this.dubokuService,
+    this.kubbService,
+    this.xiaobaoService,
+  });
+
+  @override
+  State<DownloadShowEpisodesScreen> createState() => _DownloadShowEpisodesScreenState();
+}
+
+class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen> {
+  final DownloadManager _manager = DownloadManager();
+  final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
+
+  @override
+  void initState() {
+    super.initState();
+    _manager.addListener(_onUpdate);
+    _historyManager.addListener(_onUpdate);
+  }
+
+  @override
+  void dispose() {
+    _manager.removeListener(_onUpdate);
+    _historyManager.removeListener(_onUpdate);
+    super.dispose();
+  }
+
+  void _onUpdate() {
+    if (mounted) setState(() {});
+  }
+
+  void _playItem(CatalogEpisode fullEpisode, int partIndex, DownloadItem item) {
+    final localFile = _manager.getLocalFile(
+      fullEpisode.id,
+      item.partLabel,
+      showId: fullEpisode.showId,
+      title: fullEpisode.title,
+    );
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => NativePlayerScreen(
+          episode: fullEpisode,
+          initialPartIndex: partIndex,
+          localFile: localFile,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    AppColors.watch(context);
+    final ep = widget.episode;
+    final items = _manager.getItemsForEpisode(ep);
+    final showId = ep.showId.isNotEmpty
+        ? ep.showId
+        : CatalogParser.detectShowId('${ep.title} ${ep.id}');
+    final showName = ep.showName.isNotEmpty ? ep.showName : ShowChannels.getShowName(showId);
+    final displayTitle = showName.isNotEmpty
+        ? CatalogParser.stripShowNameFromTitle(ep.title, showName: showName)
+        : ep.title;
+
+    final fullParts = items
+        .map((it) => CatalogPart(label: it.partLabel, url: it.partUrl))
+        .toList();
+    final currentEpisode = ep.copyWith(
+      parts: fullParts.isNotEmpty ? fullParts : ep.parts,
+    );
+    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: AppSystemUi.normalOverlayStyle,
+      child: Scaffold(
+        backgroundColor: AppColors.canvas,
+        appBar: AppBar(
+          backgroundColor: AppColors.surfaceSecondary,
+          elevation: 0,
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(1),
+            child: Divider(color: AppColors.borderSeparator, height: 1),
+          ),
+          title: Text(
+            displayTitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppType.title3Semibold,
+          ),
+          actions: [
+            if (items.isNotEmpty)
+              IconButton(
+                key: const Key('show_downloads_edit_btn'),
+                icon: Icon(Icons.edit_outlined, color: AppColors.textSecondary),
+                tooltip: '選擇刪除集數',
+                onPressed: () => showDeleteDownloadsSheet(
+                  context: context,
+                  downloadManager: _manager,
+                  items: items,
+                  title: '選擇要刪除的集數',
+                  subtitle: displayTitle,
+                ),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          top: false,
+          child: items.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text('已清空此節目下載', style: AppType.title3Semibold),
+                        const SizedBox(height: AppSpacing.lg),
+                        ElevatedButton(
+                          key: const Key('download_view_more_episodes_btn'),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppColors.surfaceSecondary,
+                            foregroundColor: AppColors.textPrimary,
+                            side: BorderSide(color: AppColors.borderDefault),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xl,
+                              vertical: AppSpacing.md,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.control),
+                            ),
+                          ),
+                          onPressed: () => DownloadsScreen.openSourceDetailFromEpisode(
+                            context,
+                            currentEpisode,
+                            dubokuService: widget.dubokuService,
+                            kubbService: widget.kubbService,
+                            xiaobaoService: widget.xiaobaoService,
+                          ),
+                          child: const Text('查看詳情與更多集數'),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView(
+                  padding: const EdgeInsets.only(top: AppSpacing.sm, bottom: AppSpacing.xl),
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.lg,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Text(
+                        showName.isNotEmpty
+                            ? '$showName • ${items.length} 集'
+                            : '共 ${items.length} 集',
+                        style: AppType.headlineMedium,
+                      ),
+                    ),
+                    for (int i = 0; i < items.length; i++)
+                      Builder(
+                        builder: (context) {
+                          final it = items[i];
+                          final isDone = it.status == DownloadStatus.completed;
+                          final isDl = it.status == DownloadStatus.downloading;
+                          final isQueued = it.status == DownloadStatus.queued;
+                          final isFail =
+                              it.status == DownloadStatus.failed || it.status == DownloadStatus.paused;
+                          final rec = _historyManager.getRecord(currentEpisode.id, it.partLabel);
+                          final sizeStr = it.downloadedBytes > 0
+                              ? _manager.formatBytes(it.downloadedBytes)
+                              : '';
+
+                          final String subtitle;
+                          if (isDone) {
+                            subtitle = sizeStr.isNotEmpty ? '已下載 | $sizeStr' : '已下載至本機';
+                          } else if (isDl) {
+                            subtitle = sizeStr.isNotEmpty
+                                ? '下載中 ${(it.progress * 100).toInt()}% | $sizeStr'
+                                : '下載中 ${(it.progress * 100).toInt()}%';
+                          } else if (isQueued) {
+                            subtitle = '排隊等待中';
+                          } else {
+                            subtitle = '下載失敗 · 點擊重試';
+                          }
+
+                          final double? barProgress = isDone
+                              ? rec?.progress
+                              : (isDl ? it.progress : null);
+
+                          final Widget centerOverlay = isDl
+                              ? Container(
+                                  width: 30,
+                                  height: 30,
+                                  padding: const EdgeInsets.all(6),
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                  ),
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    value: it.progress > 0 ? it.progress : null,
+                                    color: AppColors.accentForeground,
+                                  ),
+                                )
+                              : Container(
+                                  width: 30,
+                                  height: 30,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.black.withValues(alpha: 0.65),
+                                  ),
+                                  child: Icon(
+                                    isQueued
+                                        ? Icons.schedule_rounded
+                                        : (isFail ? Icons.refresh_rounded : Icons.play_arrow_rounded),
+                                    color: Colors.white,
+                                    size: 18,
+                                  ),
+                                );
+
+                          return MediaLibraryRow(
+                            key: ValueKey('dl_part_${it.partLabel}'),
+                            title: it.partLabel,
+                            subtitle: subtitle,
+                            thumbnailUrl: thumbUrl,
+                            progress: barProgress,
+                            centerThumbnailOverlay: centerOverlay,
+                            trailing: IconButton(
+                              key: ValueKey('delete_episode_item_${it.partLabel}'),
+                              icon: Icon(
+                                Icons.delete_outline_rounded,
+                                color: AppColors.textTertiary,
+                                size: 20,
+                              ),
+                              tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除下載檔案',
+                              onPressed: () => _manager.deleteDownloadItems([it]),
+                            ),
+                            onTap: () {
+                              if (isFail) {
+                                final part = CatalogPart(label: it.partLabel, url: it.partUrl);
+                                _manager.startDownload(currentEpisode, part);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(content: Text('已重新開始下載 ${it.partLabel}')),
+                                );
+                                return;
+                              }
+                              _playItem(currentEpisode, i, it);
+                            },
+                          );
+                        },
+                      ),
+                    const SizedBox(height: AppSpacing.xl),
+                    Center(
+                      child: OutlinedButton(
+                        key: const Key('download_view_more_episodes_btn'),
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: AppColors.surfaceSecondary,
+                          foregroundColor: AppColors.textPrimary,
+                          side: BorderSide(color: AppColors.borderDefault),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xl,
+                            vertical: AppSpacing.md,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                          ),
+                        ),
+                        onPressed: () => DownloadsScreen.openSourceDetailFromEpisode(
+                          context,
+                          currentEpisode,
+                          dubokuService: widget.dubokuService,
+                          kubbService: widget.kubbService,
+                          xiaobaoService: widget.xiaobaoService,
+                        ),
+                        child: Text(
+                          '查看詳情與更多集數',
+                          style: AppType.bodyMedium.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+      ),
     );
   }
 }

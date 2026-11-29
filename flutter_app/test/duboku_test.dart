@@ -637,8 +637,11 @@ media_1.ts
       await tester.pumpAndSettle();
 
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
-      expect(find.text('第1集 (已下載)'), findsOneWidget);
-      expect(find.text('第2集 (已下載)'), findsOneWidget);
+      await tester.tap(find.text('奔跑吧大湾区篇'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('第1集'), findsOneWidget);
+      expect(find.text('第2集'), findsOneWidget);
       expect(find.text('Part 1'), findsNothing);
     });
   });
@@ -1025,11 +1028,16 @@ media_1.ts
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
       expect(find.text('Normal TV Show Episode'), findsOneWidget);
 
-      // Tapping Download item navigates to source DetailScreen, not directly to player
+      // Tapping Download show item opens DownloadShowEpisodesScreen; "查看詳情與更多集數" opens DetailScreen
       await tester.tap(find.text('奔跑吧大湾区篇').first);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('download_view_more_episodes_btn')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('download_view_more_episodes_btn')));
       await tester.pumpAndSettle();
       expect(find.text('劇情簡介'), findsOneWidget);
       Navigator.of(tester.element(find.text('劇情簡介'))).pop();
+      await tester.pumpAndSettle();
+      Navigator.of(tester.element(find.byKey(const Key('download_view_more_episodes_btn')))).pop();
       await tester.pumpAndSettle();
 
       // 2. Switch to Bookmarks (收藏) via bottom bar

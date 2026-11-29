@@ -867,6 +867,49 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.sm),
+            Divider(color: AppColors.borderSeparator, height: 1),
+            const SizedBox(height: AppSpacing.sm),
+            FutureBuilder<bool>(
+              future: _downloadManager.isBatteryOptimizationIgnored(),
+              builder: (context, snapshot) {
+                final ignored = snapshot.data ?? true;
+                return Row(
+                  children: [
+                    Icon(
+                      ignored ? Icons.bolt_rounded : Icons.battery_alert_rounded,
+                      size: 16,
+                      color: ignored ? AppColors.success : AppColors.warning,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        ignored
+                            ? '背景下載已啟用（電池最佳化已豁免）'
+                            : '需豁免電池最佳化以允許背景持續下載',
+                        style: TextStyle(
+                          color: ignored ? AppColors.success : AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      key: const Key('settings_battery_exempt_btn'),
+                      style: TextButton.styleFrom(
+                        foregroundColor: AppColors.accentForeground,
+                        minimumSize: const Size(0, 36),
+                        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                      ),
+                      onPressed: () async {
+                        await _downloadManager.requestIgnoreBatteryOptimization();
+                        if (mounted) setState(() {});
+                      },
+                      child: Text(ignored ? '檢查設定' : '開啟豁免', style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                    ),
+                  ],
+                );
+              },
+            ),
           ],
         ),
       ),

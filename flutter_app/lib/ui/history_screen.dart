@@ -4,7 +4,7 @@ import '../catalog/parser.dart';
 import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
-import 'player_screen.dart';
+import 'media_library_row.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -204,6 +204,9 @@ class HistoryBody extends StatefulWidget {
 
 class _HistoryBodyState extends State<HistoryBody> {
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
+  final Map<MediaSourceKind, bool> _expandedSources = {
+    for (final source in MediaSourceKind.values) source: true,
+  };
 
   @override
   void initState() {
@@ -220,39 +223,6 @@ class _HistoryBodyState extends State<HistoryBody> {
 
   void _onHistoryUpdate() {
     if (mounted) setState(() {});
-  }
-
-  void _playHistoryRecord(PlaybackRecord record) {
-    CatalogEpisode episode;
-    if (record.episode != null) {
-      episode = record.episode!;
-    } else {
-      // Fallback CatalogEpisode
-      episode = CatalogEpisode(
-        id: record.episodeId,
-        title: record.effectiveTitle,
-        date: '',
-        url: '',
-        showName: record.effectiveShowName,
-        backdrop: record.effectiveThumbnail,
-        poster: record.effectiveThumbnail,
-        parts: [
-          CatalogPart(
-            label: record.partLabel,
-            url: '',
-          ),
-        ],
-      );
-    }
-
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => NativePlayerScreen(
-          episode: episode,
-          initialPartIndex: record.partIndex,
-        ),
-      ),
-    );
   }
 
   String _formatRelativeDate(DateTime date) {
@@ -272,32 +242,6 @@ class _HistoryBodyState extends State<HistoryBody> {
     } else {
       return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
     }
-  }
-
-  Map<String, List<PlaybackRecord>> _groupRecordsByDate(List<PlaybackRecord> records) {
-    final Map<String, List<PlaybackRecord>> groups = {};
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-
-    for (final rec in records) {
-      final recDate = DateTime(rec.updatedAt.year, rec.updatedAt.month, rec.updatedAt.day);
-      final diff = today.difference(recDate).inDays;
-
-      String groupKey;
-      if (diff == 0) {
-        groupKey = '今天';
-      } else if (diff == 1) {
-        groupKey = '昨天';
-      } else if (diff <= 7) {
-        groupKey = '本週';
-      } else {
-        groupKey = '更早';
-      }
-
-      groups.putIfAbsent(groupKey, () => []).add(rec);
-    }
-
-    return groups;
   }
 
   @override
@@ -376,58 +320,63 @@ class _HistoryBodyState extends State<HistoryBody> {
   }
 
   Widget _buildHistoryList(List<PlaybackRecord> records) {
-    final groups = _groupRecordsByDate(records);
-    final groupOrder = ['今天', '昨天', '本週', '更早'];
+    final groupedBySource = <MediaSourceKind, List<PlaybackRecord>>{
+      for (final source in MediaSourceKind.values) source: <PlaybackRecord>[],
+    };
+    for (final rec in records) {
+      final source = detectMediaSource(
+        showId: rec.episode?.showId ?? '',
+        episodeId: rec.episodeId,
+        showName: rec.effectiveShowName,
+        url: rec.episode?.url ?? '',
+      );
+      groupedBySource[source]!.add(rec);
+    }
+    for (final source in MediaSourceKind.values) {
+      groupedBySource[source]!.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    }
 
-    return ListView(
-      padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-      children: [
-        for (final groupName in groupOrder)
-          if (groups.containsKey(groupName) && groups[groupName]!.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(left: AppSpacing.xs, top: AppSpacing.md, bottom: AppSpacing.sm),
-              child: Row(
-                children: [
-                  Container(
-                    width: 3,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: AppColors.accent,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Text(
-                    groupName,
-                    style: TextStyle(
-                      color: AppColors.textPrimary,
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text(
-                    '(${groups[groupName]!.length})',
-                    style: TextStyle(
-                      color: AppColors.textTertiary,
-                      fontSize: 12,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            for (final record in groups[groupName]!)
-              _buildHistoryCard(record),
+    final activeSources = MediaSourceKind.values
+        .where((source) => groupedBySource[source]!.isNotEmpty)
+        .toList();
+
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      itemCount: activeSources.length,
+      itemBuilder: (context, sectionIndex) {
+        final source = activeSources[sectionIndex];
+        final bucket = groupedBySource[source]!;
+        return MediaSourceSection(
+          source: source,
+          itemCount: bucket.length,
+          expanded: _expandedSources[source] ?? true,
+          onToggle: () => setState(() {
+            _expandedSources[source] = !(_expandedSources[source] ?? true);
+          }),
+          children: [
+            for (final record in bucket) _buildHistoryCard(record, source),
           ],
-      ],
+        );
+      },
     );
   }
 
-  Widget _buildHistoryCard(PlaybackRecord record) {
-    final hasThumbnail = record.effectiveThumbnail.isNotEmpty;
+  Widget _buildHistoryCard(PlaybackRecord record, MediaSourceKind source) {
     final progressPct = (record.progress * 100).toInt();
+    final displayTitle = (source != MediaSourceKind.tv && record.effectiveShowName.isNotEmpty)
+        ? CatalogParser.stripShowNameFromTitle(
+            record.effectiveTitle,
+            showName: record.effectiveShowName,
+          )
+        : record.effectiveTitle;
+
+    void openDetail() {
+      if (widget.onOpenDetail != null) {
+        widget.onOpenDetail!(record);
+      } else {
+        DownloadsScreen.openSourceDetailFromRecord(context, record);
+      }
+    }
 
     return Dismissible(
       key: Key('${record.episodeId}_${record.partLabel}'),
@@ -436,10 +385,7 @@ class _HistoryBodyState extends State<HistoryBody> {
         margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
         alignment: Alignment.centerRight,
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-        decoration: BoxDecoration(
-          color: AppColors.accent,
-          borderRadius: BorderRadius.circular(AppRadius.card),
-        ),
+        color: AppColors.accent,
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -463,286 +409,30 @@ class _HistoryBodyState extends State<HistoryBody> {
           ),
         );
       },
-      child: Card(
-        margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-        color: AppColors.surfaceSecondary,
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.card),
-          side: BorderSide(color: AppColors.borderSeparator, width: 1),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: () {
-            if (widget.onOpenDetail != null) {
-              widget.onOpenDetail!(record);
-            } else {
-              DownloadsScreen.openSourceDetailFromRecord(context, record);
-            }
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // Thumbnail with progress indicator
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(AppRadius.chip),
-                  child: Container(
-                    width: 104,
-                    height: 62,
-                    color: AppColors.surfaceInteractive,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        if (hasThumbnail)
-                          Image.network(
-                            record.effectiveThumbnail,
-                            fit: BoxFit.cover,
-                            loadingBuilder: (ctx, child, progress) {
-                              if (progress == null) return child;
-                              return Container(color: AppColors.surfaceInteractive);
-                            },
-                            errorBuilder: (ctx, err, stack) => Center(
-                              child: Icon(Icons.movie_creation_outlined, color: AppColors.textTertiary, size: 30),
-                            ),
-                          )
-                        else
-                          Center(
-                            child: Icon(Icons.movie_creation_outlined, color: AppColors.textTertiary, size: 30),
-                          ),
-
-                        // Completed status badge
-                        if (record.isCompleted)
-                          Positioned(
-                            top: AppSpacing.xs,
-                            left: AppSpacing.xs,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: AppColors.successSurface,
-                                borderRadius: BorderRadius.circular(AppRadius.badge),
-                                border: Border.all(color: AppColors.success.withValues(alpha: 0.7)),
-                              ),
-                              child: Text(
-                                '✓ 已看完',
-                                style: TextStyle(color: AppColors.success, fontSize: 9, fontWeight: FontWeight.bold),
-                              ),
-                            ),
-                          ),
-
-                        // Bottom progress bar
-                        Positioned(
-                          left: 0,
-                          right: 0,
-                          bottom: 0,
-                          child: Container(
-                            height: 3,
-                            color: Colors.black54,
-                            alignment: Alignment.centerLeft,
-                            child: FractionallySizedBox(
-                              widthFactor: record.progress,
-                              child: Container(color: AppColors.accent),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.md),
-
-                // Episode Metadata
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      // Show Name + Relative Time
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              record.effectiveShowName,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppColors.accentForeground,
-                                fontSize: 11,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Flexible(
-                            fit: FlexFit.loose,
-                            child: Text(
-                              _formatRelativeDate(record.updatedAt),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppColors.textTertiary,
-                                fontSize: 10,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-
-                      // Episode Title
-                      Tooltip(
-                        message: record.effectiveTitle,
-                        child: Text(
-                          record.effectiveShowName.isNotEmpty
-                              ? CatalogParser.stripShowNameFromTitle(
-                                  record.effectiveTitle,
-                                  showName: record.effectiveShowName,
-                                )
-                              : record.effectiveTitle,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: AppSpacing.sm),
-
-                      // Part badge + Time & progress
-                      Row(
-                        children: [
-                          Flexible(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: AppColors.surfaceInteractive,
-                                borderRadius: BorderRadius.circular(AppRadius.badge),
-                                border: Border.all(color: AppColors.borderSubtle, width: 0.8),
-                              ),
-                              child: Text(
-                                record.partLabel,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: AppColors.textSecondary,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                  fontFeatures: const [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Expanded(
-                            child: Text(
-                              '${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: AppColors.textMuted,
-                                fontSize: 11,
-                                fontFeatures: const [FontFeature.tabularFigures()],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-
-                Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    IconButton(
-                      icon: Container(
-                        width: AppCardTokens.actionVisualSize,
-                        height: AppCardTokens.actionVisualSize,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: AppColors.actionCircleBg,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.play_arrow_rounded, color: AppColors.accentForeground, size: AppCardTokens.actionIconSize),
-                      ),
-                      tooltip: '繼續播放',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: AppCardTokens.actionHitSize,
-                        height: AppCardTokens.actionHitSize,
-                      ),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: const CircleBorder(),
-                      ),
-                      onPressed: () => _playHistoryRecord(record),
-                    ),
-                    IconButton(
-                      icon: Container(
-                        width: AppCardTokens.actionVisualSize,
-                        height: AppCardTokens.actionVisualSize,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: AppColors.actionCircleBg,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.info_outline_rounded, color: AppColors.textSecondary, size: AppCardTokens.actionIconSize),
-                      ),
-                      tooltip: '查看詳情與全集',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: AppCardTokens.actionHitSize,
-                        height: AppCardTokens.actionHitSize,
-                      ),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: const CircleBorder(),
-                      ),
-                      onPressed: () {
-                        if (widget.onOpenDetail != null) {
-                          widget.onOpenDetail!(record);
-                        } else {
-                          DownloadsScreen.openSourceDetailFromRecord(context, record);
-                        }
-                      },
-                    ),
-
-                    // Direct Delete Button (44x44 hit box, 36x36 visual slot)
-                    IconButton(
-                      icon: Container(
-                        width: AppCardTokens.actionVisualSize,
-                        height: AppCardTokens.actionVisualSize,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: AppColors.actionCircleBg,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(Icons.close, color: AppColors.textTertiary, size: AppCardTokens.actionIconSize),
-                      ),
-                      tooltip: '刪除紀錄',
-                      padding: EdgeInsets.zero,
-                      constraints: const BoxConstraints.tightFor(
-                        width: AppCardTokens.actionHitSize,
-                        height: AppCardTokens.actionHitSize,
-                      ),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        shape: const CircleBorder(),
-                      ),
-                      onPressed: () {
-                        _historyManager.clearRecord(record.episodeId, record.partLabel);
-                        HapticFeedback.lightImpact();
-                      },
-                    ),
-                  ],
-                ),
-              ],
+      child: MediaLibraryRow(
+        title: displayTitle,
+        sourceLabel: null,
+        metaTrailing: _formatRelativeDate(record.updatedAt),
+        subtitle:
+            '${record.partLabel} | ${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',
+        thumbnailUrl: record.effectiveThumbnail,
+        progress: record.progress,
+        topLeftBadge: record.isCompleted ? '✓ 已看完' : null,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(Icons.close, color: AppColors.textTertiary, size: 18),
+              tooltip: '刪除紀錄',
+              onPressed: () {
+                _historyManager.clearRecord(record.episodeId, record.partLabel);
+                HapticFeedback.lightImpact();
+              },
             ),
-          ),
+            Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 22),
+          ],
         ),
+        onTap: openDetail,
       ),
     );
   }

@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
+import '../catalog/show_channel.dart';
 import '../services/favorites_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
-import 'episode_card.dart';
-import 'player_screen.dart';
+import 'media_library_row.dart';
 
 class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key});
@@ -201,6 +201,9 @@ class FavoritesBody extends StatefulWidget {
 
 class _FavoritesBodyState extends State<FavoritesBody> {
   final FavoritesManager _favoritesManager = FavoritesManager();
+  final Map<MediaSourceKind, bool> _expandedSources = {
+    for (final source in MediaSourceKind.values) source: true,
+  };
 
   @override
   void initState() {
@@ -217,18 +220,6 @@ class _FavoritesBodyState extends State<FavoritesBody> {
 
   void _onFavoritesUpdate() {
     if (mounted) setState(() {});
-  }
-
-  void _playEpisode(CatalogEpisode ep, int partIndex) {
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => NativePlayerScreen(
-          episode: ep,
-          initialPartIndex: partIndex,
-          playlist: _favoritesManager.favoriteEpisodes,
-        ),
-      ),
-    );
   }
 
   @override
@@ -301,26 +292,119 @@ class _FavoritesBodyState extends State<FavoritesBody> {
       );
     }
 
+    final groupedBySource = <MediaSourceKind, List<CatalogEpisode>>{
+      for (final source in MediaSourceKind.values) source: <CatalogEpisode>[],
+    };
+    for (final ep in favorites) {
+      final source = detectMediaSource(
+        showId: ep.showId,
+        episodeId: ep.id,
+        showName: ep.showName,
+        url: ep.url,
+      );
+      groupedBySource[source]!.add(ep);
+    }
+
+    final favRecords = _favoritesManager.favorites;
+    for (final source in MediaSourceKind.values) {
+      groupedBySource[source]!.sort((a, b) {
+        final addedA = favRecords[a.id]?.addedAt.millisecondsSinceEpoch ?? 0;
+        final addedB = favRecords[b.id]?.addedAt.millisecondsSinceEpoch ?? 0;
+        if (addedA != addedB) return addedB.compareTo(addedA);
+        return CatalogParser.compareDateDescending(a, b);
+      });
+    }
+
+    final activeSources = MediaSourceKind.values
+        .where((source) => groupedBySource[source]!.isNotEmpty)
+        .toList();
+
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: favorites.length,
-      itemBuilder: (context, index) {
-        final ep = favorites[index];
-        void openDetail() {
-          if (widget.onOpenDetail != null) {
-            widget.onOpenDetail!(ep);
-          } else {
-            DownloadsScreen.openSourceDetailFromEpisode(context, ep);
-          }
-        }
-        return YouTubeEpisodeCard(
-          key: ValueKey('fav_${ep.id}'),
-          episode: ep,
-          onPlayTapped: openDetail,
-          onPartTapped: (partIdx) => _playEpisode(ep, partIdx),
-          onDetailTapped: openDetail,
+      itemCount: activeSources.length,
+      itemBuilder: (context, sectionIndex) {
+        final source = activeSources[sectionIndex];
+        final bucket = groupedBySource[source]!;
+        return MediaSourceSection(
+          source: source,
+          itemCount: bucket.length,
+          expanded: _expandedSources[source] ?? true,
+          onToggle: () => setState(() {
+            _expandedSources[source] = !(_expandedSources[source] ?? true);
+          }),
+          children: [
+            for (final ep in bucket) _buildFavoriteRow(context, ep, source),
+          ],
         );
       },
+    );
+  }
+
+  Widget _buildFavoriteRow(
+    BuildContext context,
+    CatalogEpisode ep,
+    MediaSourceKind source,
+  ) {
+    final showId = ep.showId.isNotEmpty
+        ? ep.showId
+        : CatalogParser.detectShowId('${ep.title} ${ep.id}');
+    final showName = ep.showName.isNotEmpty ? ep.showName : ShowChannels.getShowName(showId);
+    final displayTitle = (source != MediaSourceKind.tv && showName.isNotEmpty)
+        ? CatalogParser.stripShowNameFromTitle(ep.title, showName: showName)
+        : ep.title;
+    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+    final partsCountLabel = ep.parts.isNotEmpty ? '${ep.parts.length} 集' : '';
+    final subtitleParts = <String>[
+      if (ep.date.isNotEmpty) ep.date,
+      if (partsCountLabel.isNotEmpty) partsCountLabel,
+    ];
+
+    void openDetail() {
+      if (widget.onOpenDetail != null) {
+        widget.onOpenDetail!(ep);
+      } else {
+        DownloadsScreen.openSourceDetailFromEpisode(context, ep);
+      }
+    }
+
+    return Dismissible(
+      key: ValueKey('fav_${ep.id}'),
+      direction: DismissDirection.endToStart,
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        color: AppColors.accent,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.favorite_border, color: AppColors.onAccent, size: 22),
+            const SizedBox(width: 6),
+            Text(
+              '取消收藏',
+              style: TextStyle(color: AppColors.onAccent, fontWeight: FontWeight.bold),
+            ),
+          ],
+        ),
+      ),
+      onDismissed: (_) => _favoritesManager.toggleFavorite(ep),
+      child: MediaLibraryRow(
+        title: displayTitle,
+        sourceLabel: null,
+        subtitle: subtitleParts.join(' | '),
+        thumbnailUrl: thumbUrl,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              icon: Icon(Icons.favorite, color: AppColors.accentForeground, size: 19),
+              tooltip: '移除收藏',
+              onPressed: () => _favoritesManager.toggleFavorite(ep),
+            ),
+            Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 22),
+          ],
+        ),
+        onTap: openDetail,
+      ),
     );
   }
 }

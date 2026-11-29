@@ -157,10 +157,10 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      expect(find.text('電視節目'), findsOneWidget);
       expect(find.text('2026-11-21 苗栗關卡激鬥'), findsOneWidget);
-      expect(find.text('綜藝玩很大'), findsOneWidget);
-      expect(find.text('Part 1'), findsOneWidget);
-      expect(find.textContaining('05:00 / 10:00 (50%)'), findsOneWidget);
+      expect(find.text('綜藝玩很大'), findsNothing);
+      expect(find.textContaining('Part 1 | 05:00 / 10:00 (50%)'), findsOneWidget);
 
       // Tap delete button on the card
       final deleteBtn = find.byTooltip('刪除紀錄');
@@ -217,17 +217,17 @@ void main() {
       expect(historyManager.records.isEmpty, isTrue);
     });
 
-    testWidgets('Strips redundant show name from history item title when show label is shown',
+    testWidgets('Strips redundant portal source prefix from history item title while keeping source section',
         (WidgetTester tester) async {
       historyManager.addRecordForTesting(PlaybackRecord(
-        episodeId: 'test_ep_strip',
-        partLabel: 'Part 1',
+        episodeId: 'dbku_151696',
+        partLabel: '第1集',
         partIndex: 0,
         positionMs: 60000,
         durationMs: 600000,
         updatedAt: DateTime.now(),
-        episodeTitle: '綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家',
-        showName: '綜藝玩很大',
+        episodeTitle: '獨播庫 繁花',
+        showName: '獨播庫',
       ));
 
       await tester.pumpWidget(
@@ -237,9 +237,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('綜藝玩很大'), findsOneWidget);
-      expect(find.text('2026-11-08 台北 搗蛋鬼到你家'), findsOneWidget);
-      expect(find.text('綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家'), findsNothing);
+      expect(find.text('獨播庫'), findsOneWidget); // collapsible section header
+      expect(find.text('繁花'), findsOneWidget);
+      expect(find.text('獨播庫 繁花'), findsNothing);
     });
   });
 }
