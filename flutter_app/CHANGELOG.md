@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.3](https://github.com/dylansalim3/dTVSteams/compare/v1.7.2...v1.7.3) (2026-11-29)
+
+
+### Bug Fixes
+
+* **kubb:** skip injected pre-roll ad bumpers when resolving play stream ([7f02f94](https://github.com/dylansalim3/dTVSteams/commit/7f02f94e11e7696dfa79370a2aaf730de7fa2abc))
+
 ## [1.7.2](https://github.com/dylansalim3/dTVSteams/compare/v1.7.1...v1.7.2) (2026-11-29)
 
 
