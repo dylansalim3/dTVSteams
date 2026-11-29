@@ -294,14 +294,19 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '外觀主題 (Theme)',
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
+                            Flexible(
+                              child: Text(
+                                '外觀主題 (Theme)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: AppSpacing.xs),
                             Text(
                               '${AppThemes.twentyFirstDevThemes.length} 款 21st.dev 主題',
                               style: TextStyle(
@@ -320,14 +325,19 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              '播放偏好設定 (Settings)',
-                              style: TextStyle(
-                                color: AppColors.textPrimary,
-                                fontSize: 14,
-                                fontWeight: FontWeight.bold,
+                            Flexible(
+                              child: Text(
+                                '播放偏好設定 (Settings)',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textPrimary,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: AppSpacing.xs),
                             Text(
                               '變更將自動儲存',
                               style: TextStyle(

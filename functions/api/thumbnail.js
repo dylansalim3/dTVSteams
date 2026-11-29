@@ -1,21 +1,56 @@
-function generateEpisodeThumbnailSvg({ title = "綜藝玩很大", date = "最新", id = "" } = {}) {
-  let cleanTheme = title.replace(/綜藝玩很大/g, "").replace(/\d{4}-\d{2}-\d{2}/g, "").trim();
-  if (!cleanTheme) cleanTheme = "精采對抗賽";
+const SHOW_META = {
+  mr_player: { name: "綜藝玩很大", english: "MR. PLAYER", subtitle: "黃隊 VS 黑隊 · 精采對抗" },
+  hunger_games: { name: "飢餓遊戲", english: "HUNGER GAMES", subtitle: "飢餓五主 · 美食淘汰戰" },
+  all_stars: { name: "全明星運動會", english: "ALL STARS", subtitle: "紅藍對決 · 運動實境" },
+  super_ent: { name: "小明星大跟班", english: "SUPER ENT.", subtitle: "憲哥與Sandy · 爆笑話題" },
+  hot_shop: { name: "11點熱吵店", english: "HOT SHOP", subtitle: "沈玉琳與Melody · 辛辣開講" }
+};
+
+function detectShowMeta(showParam, title) {
+  if (showParam && SHOW_META[showParam]) return SHOW_META[showParam];
+  if (title.includes("飢餓遊戲")) return SHOW_META.hunger_games;
+  if (title.includes("全明星運動會")) return SHOW_META.all_stars;
+  if (title.includes("小明星大跟班")) return SHOW_META.super_ent;
+  if (title.includes("11點熱吵店")) return SHOW_META.hot_shop;
+  return SHOW_META.mr_player;
+}
+
+function escapeXml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function generateEpisodeThumbnailSvg({ title = "綜藝玩很大", date = "最新", id = "", show = "" } = {}) {
+  const showMeta = detectShowMeta(show, title);
+  let cleanTheme = title
+    .replace(new RegExp(showMeta.name, "g"), "")
+    .replace(/\d{4}-\d{2}-\d{2}/g, "")
+    .trim();
+  if (!cleanTheme) cleanTheme = showMeta.subtitle;
 
   let hash = 0;
-  const str = date + cleanTheme;
+  const str = date + cleanTheme + id;
   for (let i = 0; i < str.length; i++) {
     hash = (hash << 5) - hash + str.charCodeAt(i);
     hash |= 0;
   }
   const colorSchemes = [
-    { primary: "#ff0000", secondary: "#ffbb00", bgGrad1: "#2b0a0a", bgGrad2: "#141414", team: "黃隊 VS 黑隊" },
-    { primary: "#ffbb00", secondary: "#ff4400", bgGrad1: "#261d05", bgGrad2: "#141414", team: "命運奪壘戰" },
-    { primary: "#e50914", secondary: "#ffd700", bgGrad1: "#1f0507", bgGrad2: "#121212", team: "玩很大特輯" },
-    { primary: "#ff5500", secondary: "#ffcc00", bgGrad1: "#261205", bgGrad2: "#141414", team: "極限對抗賽" },
-    { primary: "#d32f2f", secondary: "#fbc02d", bgGrad1: "#210808", bgGrad2: "#141414", team: "台北搗蛋鬼" }
+    { primary: "#ff0000", secondary: "#ffbb00", bgGrad1: "#2b0a0a", bgGrad2: "#141414" },
+    { primary: "#ffbb00", secondary: "#ff4400", bgGrad1: "#261d05", bgGrad2: "#141414" },
+    { primary: "#e50914", secondary: "#ffd700", bgGrad1: "#1f0507", bgGrad2: "#121212" },
+    { primary: "#ff5500", secondary: "#ffcc00", bgGrad1: "#261205", bgGrad2: "#141414" },
+    { primary: "#d32f2f", secondary: "#fbc02d", bgGrad1: "#210808", bgGrad2: "#141414" }
   ];
   const scheme = colorSchemes[Math.abs(hash) % colorSchemes.length];
+
+  const safeShowName = escapeXml(showMeta.name);
+  const safeEnglish = escapeXml(showMeta.english);
+  const safeSubtitle = escapeXml(showMeta.subtitle);
+  const safeDate = escapeXml(date || "最新");
+  const safeTheme = escapeXml(cleanTheme.slice(0, 26));
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360" width="640" height="360">
   <defs>
@@ -50,26 +85,26 @@ function generateEpisodeThumbnailSvg({ title = "綜藝玩很大", date = "最新
   <g transform="translate(28, 28)">
     <rect width="36" height="26" rx="6" fill="#ff0000" filter="url(#shadow)" />
     <polygon points="14,8 14,18 24,13" fill="#ffffff" />
-    <text x="46" y="19" font-family="'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-weight="900" font-size="16" fill="#ffffff" letter-spacing="1">綜藝玩很大</text>
-    <text x="142" y="19" font-family="sans-serif" font-weight="700" font-size="12" fill="${scheme.secondary}" letter-spacing="0.5">MR. PLAYER</text>
-    <rect x="490" y="2" width="94" height="22" rx="4" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
-    <text x="537" y="17" font-family="'Noto Sans TC', sans-serif" font-weight="700" font-size="11" fill="#ffdd66" text-anchor="middle">${scheme.team}</text>
+    <text x="46" y="19" font-family="'Noto Sans TC', 'Microsoft JhengHei', sans-serif" font-weight="900" font-size="16" fill="#ffffff" letter-spacing="1">${safeShowName}</text>
+    <text x="156" y="19" font-family="sans-serif" font-weight="700" font-size="12" fill="${scheme.secondary}" letter-spacing="0.5">${safeEnglish}</text>
+    <rect x="460" y="2" width="124" height="22" rx="4" fill="rgba(255,255,255,0.12)" stroke="rgba(255,255,255,0.2)" stroke-width="1" />
+    <text x="522" y="17" font-family="'Noto Sans TC', sans-serif" font-weight="700" font-size="11" fill="#ffdd66" text-anchor="middle">${safeSubtitle}</text>
   </g>
 
   <g transform="translate(320, 150)" text-anchor="middle">
-    <text x="0" y="40" font-family="sans-serif" font-weight="900" font-size="96" fill="#ffffff" opacity="0.04" letter-spacing="6">MR.PLAY</text>
+    <text x="0" y="40" font-family="sans-serif" font-weight="900" font-size="96" fill="#ffffff" opacity="0.04" letter-spacing="6">dTVSTEAMS</text>
   </g>
 
   <g transform="translate(28, 220)">
     <rect width="112" height="26" rx="6" fill="url(#badgeGrad)" filter="url(#shadow)" />
-    <text x="56" y="18" font-family="sans-serif" font-weight="800" font-size="13" fill="#000000" text-anchor="middle">${date}</text>
-    <text x="0" y="66" font-family="'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" font-weight="900" font-size="28" fill="url(#textGrad)" filter="url(#shadow)">${cleanTheme}</text>
-    <text x="0" y="96" font-family="'Noto Sans TC', sans-serif" font-weight="600" font-size="13" fill="#aaaaaa">全集 3 分段完整播出 · 1080P 超高畫質</text>
+    <text x="56" y="18" font-family="sans-serif" font-weight="800" font-size="13" fill="#000000" text-anchor="middle">${safeDate}</text>
+    <text x="0" y="66" font-family="'Noto Sans TC', 'PingFang TC', 'Microsoft JhengHei', sans-serif" font-weight="900" font-size="28" fill="url(#textGrad)" filter="url(#shadow)">${safeTheme}</text>
+    <text x="0" y="96" font-family="'Noto Sans TC', sans-serif" font-weight="600" font-size="13" fill="#aaaaaa">完整集數分段串流播放</text>
   </g>
 
   <g transform="translate(540, 305)">
     <rect width="68" height="24" rx="4" fill="#ff0000" />
-    <text x="34" y="16" font-family="sans-serif" font-weight="800" font-size="11" fill="#ffffff" text-anchor="middle">1080P HD</text>
+    <text x="34" y="16" font-family="sans-serif" font-weight="800" font-size="11" fill="#ffffff" text-anchor="middle">dTV</text>
   </g>
 </svg>`;
 }
@@ -79,8 +114,9 @@ export async function onRequestGet(context) {
   const title = url.searchParams.get("title") || "綜藝玩很大";
   const date = url.searchParams.get("date") || "";
   const id = url.searchParams.get("id") || "";
+  const show = url.searchParams.get("show") || "";
 
-  const svg = generateEpisodeThumbnailSvg({ title, date, id });
+  const svg = generateEpisodeThumbnailSvg({ title, date, id, show });
   return new Response(svg, {
     status: 200,
     headers: {

@@ -31,7 +31,9 @@ void main() {
       expect(find.text('dTV'), findsWidgets);
       expect(find.text('STEAMS'), findsOneWidget);
       expect(find.byTooltip('下載庫'), findsOneWidget);
-      expect(find.byTooltip('刷新'), findsOneWidget);
+      expect(find.byTooltip('設定與關於'), findsOneWidget);
+      expect(find.byTooltip('刷新'), findsNothing);
+      expect(find.textContaining('目錄已更新'), findsNothing);
 
       // 1.2 Search input is mounted and prominent
       expect(find.byType(TextField), findsOneWidget);
@@ -635,7 +637,6 @@ void main() {
       // Active channel is now 飢餓遊戲
       expect(find.text('⚡'), findsOneWidget);
       expect(find.text('飢餓遊戲'), findsWidgets);
-      expect(find.textContaining('已切換至「飢餓遊戲」'), findsOneWidget);
 
       // Verify channel feed has switched to Hunger Games episodes
       expect(find.textContaining('飢餓指數特別企劃'), findsOneWidget);
@@ -645,11 +646,16 @@ void main() {
 
     testWidgets('Playbook E2E Journey: Picture-in-Picture (PiP) & Background Audio (BB-10)', (WidgetTester tester) async {
       const channel = MethodChannel('com.dtvsteams.dtvsteams/pip');
+      final autoPipCalls = <bool>[];
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, (MethodCall call) async {
         if (call.method == 'isPipSupported') return true;
         if (call.method == 'enterPip') return true;
-        if (call.method == 'setAutoPip') return true;
+        if (call.method == 'setAutoPip') {
+          final args = call.arguments as Map?;
+          autoPipCalls.add(args?['enabled'] == true);
+          return true;
+        }
         return null;
       });
 
@@ -696,10 +702,14 @@ void main() {
 
       // Controls return
       expect(find.byIcon(Icons.picture_in_picture_alt), findsOneWidget);
+      expect(autoPipCalls, contains(true));
+
+      // Leaving player immediately disables auto-PiP
+      await tester.pumpWidget(const SizedBox());
+      expect(autoPipCalls.last, isFalse);
 
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
-      await tester.pumpWidget(const SizedBox());
     });
   });
 }

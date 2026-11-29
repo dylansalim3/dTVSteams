@@ -1,8 +1,77 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import "@videojs/react/video/skin.css";
 import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
+import {
+  RiAlarmLine,
+  RiArrowLeftLine,
+  RiAspectRatioLine,
+  RiCheckLine,
+  RiCloseLine,
+  RiDownloadLine,
+  RiEqualizerLine,
+  RiFullscreenLine,
+  RiHeadphoneLine,
+  RiHeartFill,
+  RiHeartLine,
+  RiLockLine,
+  RiLockUnlockLine,
+  RiMusic2Line,
+  RiPauseFill,
+  RiPictureInPicture2Line,
+  RiPlayFill,
+  RiRewindLine,
+  RiShareForwardLine,
+  RiSpeedLine,
+  RiSpeedUpLine,
+  RiTimerLine,
+  RiVolumeMuteLine,
+  RiVolumeUpLine,
+  RiWifiOffLine,
+} from "@remixicon/react";
+import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
+import { cx } from "@/utils/cx";
 import { isIosDevice } from "./download.js";
+import { desktopSetKeepScreenAwake, desktopToggleMiniMode, isTauri } from "./platform.js";
+
+const PLAYBACK_SPEEDS = [1.0, 1.25, 1.5, 2.0] as const;
+
+const ASPECT_MODES = [
+  { id: "fit", label: "適中 Fit", objectFit: "contain" as const },
+  { id: "fill", label: "填滿 Fill", objectFit: "cover" as const },
+  { id: "stretch", label: "延展 16:9", objectFit: "fill" as const },
+] as const;
+
+export type SleepTimerMode =
+  | "off"
+  | "min15"
+  | "min30"
+  | "min45"
+  | "min60"
+  | "endOfPart"
+  | "endOfEpisode";
+
+export const SLEEP_TIMER_OPTIONS: Array<{
+  mode: SleepTimerMode;
+  label: string;
+  seconds: number;
+}> = [
+  { mode: "off", label: "關閉", seconds: 0 },
+  { mode: "min15", label: "15 分鐘", seconds: 15 * 60 },
+  { mode: "min30", label: "30 分鐘", seconds: 30 * 60 },
+  { mode: "min45", label: "45 分鐘", seconds: 45 * 60 },
+  { mode: "min60", label: "60 分鐘", seconds: 60 * 60 },
+  { mode: "endOfPart", label: "播完當前分段停止", seconds: 0 },
+  { mode: "endOfEpisode", label: "播完整集所有分段停止", seconds: 0 },
+];
+
+export function formatPlayerClock(sec: number): string {
+  if (!sec || Number.isNaN(sec) || sec < 0) return "00:00";
+  const whole = Math.floor(sec);
+  const mins = Math.floor(whole / 60);
+  const rem = whole % 60;
+  return `${String(mins).padStart(2, "0")}:${String(rem).padStart(2, "0")}`;
+}
 
 export interface VideoJs10ResumeRecord {
   episodeId: string;
@@ -26,12 +95,32 @@ export interface VideoJs10PlayerProps {
   partLabel?: string;
   episodeId?: string;
   partIndex?: number;
+  isLastPart?: boolean;
+  nextPlayLabel?: string;
   autoPlay?: boolean;
+  autoPlayEnabled?: boolean;
+  keepScreenAwake?: boolean;
   controls?: boolean;
+  theaterMode?: boolean;
+  onExitTheater?: () => void;
+  isFavorite?: boolean;
+  onToggleFavorite?: () => void;
+  onOpenShare?: () => void;
+  onTriggerDownload?: () => void;
+  isCurrentPartDownloaded?: boolean;
+  isCurrentPartDownloading?: boolean;
+  currentPartDownloadPct?: number;
+  onOpenSettings?: () => void;
+  sleepTimerModeExternal?: SleepTimerMode;
+  sleepRemainingSecondsExternal?: number;
+  onSelectSleepTimerExternal?: (mode: SleepTimerMode) => void;
   className?: string;
   style?: React.CSSProperties;
   onEnded?: () => void;
+  onAutoPlayNext?: () => void;
+  onSwitchFallbackStream?: () => void;
   onTimeUpdate?: (currentTime: number, duration: number) => void;
+  onSaveHistoryEntry?: (record: VideoJs10ResumeRecord) => void;
   onPlay?: () => void;
   onPause?: () => void;
   onError?: (error: any) => void;
@@ -95,26 +184,106 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   partLabel,
   episodeId = "",
   partIndex = 0,
+  isLastPart = true,
+  nextPlayLabel,
   autoPlay = false,
+  autoPlayEnabled = true,
+  keepScreenAwake = true,
   controls = false,
+  theaterMode = false,
+  onExitTheater,
+  isFavorite = false,
+  onToggleFavorite,
+  onOpenShare,
+  onTriggerDownload,
+  isCurrentPartDownloaded = false,
+  isCurrentPartDownloading = false,
+  currentPartDownloadPct = 0,
+  onOpenSettings,
+  sleepTimerModeExternal,
+  sleepRemainingSecondsExternal,
+  onSelectSleepTimerExternal,
   className = "",
   style,
   onEnded,
+  onAutoPlayNext,
+  onSwitchFallbackStream,
   onTimeUpdate,
+  onSaveHistoryEntry,
   onPlay,
   onPause,
   onError,
   storageKey = DEFAULT_STORAGE_KEY,
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
   const prevSrcRef = useRef<string>(src);
   const [resumedNotice, setResumedNotice] = useState<string | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
+
+  // Flutter PlayerScreen parity states (Slice 2 + Slice 3)
+  const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
+  const [aspectModeIdx, setAspectModeIdx] = useState<number>(0);
+  const [isLongPress2x, setIsLongPress2x] = useState<boolean>(false);
+  const [seekFeedback, setSeekFeedback] = useState<{ forward: boolean; seconds: number } | null>(null);
+  const [showSkipIntro, setShowSkipIntro] = useState<boolean>(false);
+  const [skipIntroDismissed, setSkipIntroDismissed] = useState<boolean>(false);
+
+  const [isScreenLocked, setIsScreenLocked] = useState<boolean>(false);
+  const [isAudioOnlyMode, setIsAudioOnlyMode] = useState<boolean>(false);
+  const [isMiniPinned, setIsMiniPinned] = useState<boolean>(false);
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [mediaTime, setMediaTime] = useState<number>(0);
+  const [mediaDuration, setMediaDuration] = useState<number>(0);
+  const [isStallFallbackVisible, setIsStallFallbackVisible] = useState<boolean>(false);
+  const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
+  const [autoPlayCancelledForPart, setAutoPlayCancelledForPart] = useState<boolean>(false);
+
+  const [sleepTimerModeState, setSleepTimerModeState] = useState<SleepTimerMode>("off");
+  const [sleepRemainingSecondsState, setSleepRemainingSecondsState] = useState<number>(0);
+  const sleepTimerMode = sleepTimerModeExternal ?? sleepTimerModeState;
+  const sleepRemainingSeconds = sleepRemainingSecondsExternal ?? sleepRemainingSecondsState;
+  const [isSleepModalOpen, setIsSleepModalOpen] = useState<boolean>(false);
+  const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [volumeHud, setVolumeHud] = useState<{ volumePct: number; muted: boolean } | null>(null);
+
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const seekFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const statusToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const volumeHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const preFastForwardSpeedRef = useRef<number>(1.0);
+  const isPointerDownRef = useRef<boolean>(false);
+  const pointerDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+
   const isIos = isIosDevice();
   const resolvedTitle = episodeTitle || title;
   const resolvedPartLabel = partLabel || `Part ${partIndex + 1}`;
+  const currentAspectMode = ASPECT_MODES[aspectModeIdx] || ASPECT_MODES[0];
 
-  // Ensure legacy iOS WebKit inline attributes and reload on src changes
+  const showStatusToast = useCallback((msg: string) => {
+    setStatusToast(msg);
+    if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
+    statusToastTimerRef.current = setTimeout(() => setStatusToast(null), 3200);
+  }, []);
+
+  const clearStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current) {
+      clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+    setIsStallFallbackVisible(false);
+  }, []);
+
+  const startStallWatchdog = useCallback(() => {
+    if (stallTimerRef.current) return;
+    stallTimerRef.current = setTimeout(() => {
+      stallTimerRef.current = null;
+      setIsStallFallbackVisible(true);
+    }, 5000);
+  }, []);
+
+  // Ensure legacy iOS WebKit inline attributes, speed, stall listeners, and reload on src changes
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
@@ -123,13 +292,178 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       video.setAttribute("x-webkit-airplay", "allow");
       video.removeAttribute("crossorigin");
     }
+    video.playbackRate = playbackSpeed;
     if (prevSrcRef.current !== src) {
       prevSrcRef.current = src;
+      setSkipIntroDismissed(false);
+      setShowSkipIntro(false);
+      setAutoPlayCountdown(null);
+      setAutoPlayCancelledForPart(false);
+      clearStallWatchdog();
       if (typeof video.load === "function") {
         video.load();
       }
     }
-  }, [src, isIos]);
+
+    const onWaitingOrStalled = () => startStallWatchdog();
+    const onClearStall = () => clearStallWatchdog();
+    video.addEventListener("waiting", onWaitingOrStalled);
+    video.addEventListener("stalled", onWaitingOrStalled);
+    video.addEventListener("playing", onClearStall);
+    video.addEventListener("canplay", onClearStall);
+    video.addEventListener("seeked", onClearStall);
+    return () => {
+      video.removeEventListener("waiting", onWaitingOrStalled);
+      video.removeEventListener("stalled", onWaitingOrStalled);
+      video.removeEventListener("playing", onClearStall);
+      video.removeEventListener("canplay", onClearStall);
+      video.removeEventListener("seeked", onClearStall);
+    };
+  }, [src, isIos, playbackSpeed, clearStallWatchdog, startStallWatchdog]);
+
+  // Clear timers on unmount
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+      if (seekFeedbackTimerRef.current) clearTimeout(seekFeedbackTimerRef.current);
+      if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
+      if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
+      if (volumeHudTimerRef.current) clearTimeout(volumeHudTimerRef.current);
+    };
+  }, []);
+
+  // Keep screen awake during active playback (Rust OS wake-lock + Web WakeLock fallback)
+  useEffect(() => {
+    const shouldStayAwake = Boolean(isPlaying && keepScreenAwake);
+    let wakeLockSentinel: { release?: () => Promise<void> } | null = null;
+    let cancelled = false;
+
+    if (isTauri()) {
+      void desktopSetKeepScreenAwake(shouldStayAwake).catch(() => {});
+    }
+
+    if (
+      shouldStayAwake &&
+      typeof navigator !== "undefined" &&
+      "wakeLock" in navigator &&
+      typeof (navigator as Navigator & { wakeLock?: { request?: (type: string) => Promise<{ release?: () => Promise<void> }> } }).wakeLock?.request === "function"
+    ) {
+      void (navigator as Navigator & { wakeLock: { request: (type: string) => Promise<{ release?: () => Promise<void> }> } }).wakeLock
+        .request("screen")
+        .then((sentinel) => {
+          if (cancelled) {
+            void sentinel?.release?.().catch(() => {});
+          } else {
+            wakeLockSentinel = sentinel;
+          }
+        })
+        .catch(() => {});
+    }
+
+    return () => {
+      cancelled = true;
+      if (wakeLockSentinel?.release) {
+        void wakeLockSentinel.release().catch(() => {});
+      }
+      if (isTauri()) {
+        void desktopSetKeepScreenAwake(false).catch(() => {});
+      }
+    };
+  }, [isPlaying, keepScreenAwake]);
+
+  // OS MediaSession metadata & transport controls (macOS Now Playing / Windows SMTC / Linux MPRIS)
+  useEffect(() => {
+    if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
+    const ms = navigator.mediaSession;
+    try {
+      if (typeof MediaMetadata === "function") {
+        ms.metadata = new MediaMetadata({
+          title: resolvedTitle,
+          artist: showName || title,
+          album: resolvedPartLabel,
+          artwork: poster ? [{ src: poster }] : [],
+        });
+      }
+      ms.playbackState = isPlaying ? "playing" : "paused";
+      ms.setActionHandler("play", () => {
+        void videoRef.current?.play()?.catch(() => {});
+      });
+      ms.setActionHandler("pause", () => {
+        videoRef.current?.pause();
+      });
+      ms.setActionHandler("seekbackward", (details) => {
+        const video = videoRef.current;
+        if (!video) return;
+        const offset = details?.seekOffset ?? 10;
+        video.currentTime = Math.max(0, video.currentTime - offset);
+      });
+      ms.setActionHandler("seekforward", (details) => {
+        const video = videoRef.current;
+        if (!video) return;
+        const offset = details?.seekOffset ?? 10;
+        const cap = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime + offset;
+        video.currentTime = Math.min(cap, video.currentTime + offset);
+      });
+    } catch {}
+
+    return () => {
+      try {
+        ms.setActionHandler("play", null);
+        ms.setActionHandler("pause", null);
+        ms.setActionHandler("seekbackward", null);
+        ms.setActionHandler("seekforward", null);
+      } catch {}
+    };
+  }, [resolvedTitle, showName, title, resolvedPartLabel, poster, isPlaying]);
+
+  // Sleep Timer timed countdown (15/30/45/60 min when using uncontrolled internal state)
+  useEffect(() => {
+    if (sleepTimerModeExternal !== undefined) return;
+    const isTimed =
+      sleepTimerModeState === "min15" ||
+      sleepTimerModeState === "min30" ||
+      sleepTimerModeState === "min45" ||
+      sleepTimerModeState === "min60";
+    if (!isTimed || sleepRemainingSecondsState <= 0) return;
+
+    const timer = setInterval(() => {
+      setSleepRemainingSecondsState((prev) => {
+        if (prev <= 1) {
+          clearInterval(timer);
+          if (videoRef.current && !videoRef.current.paused) {
+            videoRef.current.pause();
+          }
+          setSleepTimerModeState("off");
+          setAutoPlayCountdown(null);
+          showStatusToast("睡眠定時時間到，已自動暫停播放");
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [
+    sleepTimerModeExternal,
+    sleepTimerModeState,
+    sleepRemainingSecondsState,
+    showStatusToast,
+  ]);
+
+  // Auto-Play 5-second countdown near end of video
+  useEffect(() => {
+    if (autoPlayCountdown === null) return;
+    if (autoPlayCountdown <= 0) {
+      setAutoPlayCountdown(null);
+      const proceed = onAutoPlayNext || onEnded;
+      if (proceed) proceed();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setAutoPlayCountdown((prev) => (prev === null ? null : prev - 1));
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [autoPlayCountdown, onAutoPlayNext, onEnded]);
 
   // Resume playback on media loaded / mount
   useEffect(() => {
@@ -172,6 +506,30 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
     const currentTime = video.currentTime;
     const duration = video.duration || 0;
+    setMediaTime(Number.isFinite(currentTime) ? currentTime : 0);
+    setMediaDuration(Number.isFinite(duration) ? duration : 0);
+    clearStallWatchdog();
+
+    if (!skipIntroDismissed && currentTime > 0 && currentTime < 60 && (duration === 0 || duration > 60)) {
+      setShowSkipIntro(true);
+    } else if (currentTime >= 60) {
+      setShowSkipIntro(false);
+    }
+
+    const willSleepStopHere =
+      sleepTimerMode === "endOfPart" || (sleepTimerMode === "endOfEpisode" && isLastPart);
+    if (
+      autoPlayEnabled &&
+      nextPlayLabel &&
+      !autoPlayCancelledForPart &&
+      !willSleepStopHere &&
+      duration > 15 &&
+      duration - currentTime <= 5 &&
+      duration - currentTime > 0 &&
+      autoPlayCountdown === null
+    ) {
+      setAutoPlayCountdown(5);
+    }
 
     if (onTimeUpdate) {
       onTimeUpdate(currentTime, duration);
@@ -183,46 +541,87 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     if (now - lastSaveTimeRef.current >= 2000) {
       lastSaveTimeRef.current = now;
       const completed = currentTime >= duration - 15;
-      saveStoredResume(
-        {
-          episodeId,
-          partIndex,
-          currentTime: Math.round(currentTime),
-          duration: Math.round(duration),
-          percentage: Math.min(100, Math.round((currentTime / duration) * 100)),
-          completed,
-          updatedAt: now,
-          title: resolvedTitle,
-          showName,
-          partLabel: resolvedPartLabel,
-        },
-        storageKey
-      );
+      const record: VideoJs10ResumeRecord = {
+        episodeId,
+        partIndex,
+        currentTime: Math.round(currentTime),
+        duration: Math.round(duration),
+        percentage: Math.min(100, Math.round((currentTime / duration) * 100)),
+        completed,
+        updatedAt: now,
+        title: resolvedTitle,
+        showName,
+        partLabel: resolvedPartLabel,
+      };
+      saveStoredResume(record, storageKey);
+      onSaveHistoryEntry?.(record);
     }
-  }, [episodeId, partIndex, onTimeUpdate, storageKey, resolvedTitle, showName, resolvedPartLabel]);
+  }, [
+    episodeId,
+    partIndex,
+    onTimeUpdate,
+    onSaveHistoryEntry,
+    storageKey,
+    resolvedTitle,
+    showName,
+    resolvedPartLabel,
+    skipIntroDismissed,
+    clearStallWatchdog,
+    sleepTimerMode,
+    isLastPart,
+    autoPlayEnabled,
+    nextPlayLabel,
+    autoPlayCancelledForPart,
+    autoPlayCountdown,
+  ]);
 
   const handleEnded = useCallback(() => {
     const video = videoRef.current;
+    setIsPlaying(false);
+    setAutoPlayCountdown(null);
     if (video && episodeId) {
       const dur = video.duration || 0;
-      saveStoredResume(
-        {
-          episodeId,
-          partIndex,
-          currentTime: Math.round(dur),
-          duration: Math.round(dur),
-          percentage: 100,
-          completed: true,
-          updatedAt: Date.now(),
-          title: resolvedTitle,
-          showName,
-          partLabel: resolvedPartLabel,
-        },
-        storageKey
-      );
+      const record: VideoJs10ResumeRecord = {
+        episodeId,
+        partIndex,
+        currentTime: Math.round(dur),
+        duration: Math.round(dur),
+        percentage: 100,
+        completed: true,
+        updatedAt: Date.now(),
+        title: resolvedTitle,
+        showName,
+        partLabel: resolvedPartLabel,
+      };
+      saveStoredResume(record, storageKey);
+      onSaveHistoryEntry?.(record);
     }
-    if (onEnded) onEnded();
-  }, [episodeId, partIndex, onEnded, storageKey, resolvedTitle, showName, resolvedPartLabel]);
+    const shouldSleepStop =
+      sleepTimerMode === "endOfPart" || (sleepTimerMode === "endOfEpisode" && isLastPart);
+    if (shouldSleepStop) {
+      if (onSelectSleepTimerExternal) {
+        onSelectSleepTimerExternal("off");
+      } else {
+        setSleepTimerModeState("off");
+        setSleepRemainingSecondsState(0);
+      }
+      showStatusToast("睡眠定時：已為您自動停止播放");
+      return;
+    }
+    if (!autoPlayCancelledForPart && onEnded) onEnded();
+  }, [
+    episodeId,
+    partIndex,
+    onEnded,
+    storageKey,
+    resolvedTitle,
+    showName,
+    resolvedPartLabel,
+    sleepTimerMode,
+    isLastPart,
+    autoPlayCancelledForPart,
+    showStatusToast,
+  ]);
 
   const handleRestart = useCallback(() => {
     const video = videoRef.current;
@@ -236,48 +635,893 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     setResumedNotice(null);
   }, [episodeId, storageKey]);
 
-  return (
-    <div
-      className={`vjs10-player-container relative w-full max-w-full aspect-video overflow-hidden rounded-lg bg-black ${className}`}
-      style={style}
-    >
-      <VideoPlayer title={title} poster={poster}>
-        <VideoSkin style={{ width: "100%", height: "100%", aspectRatio: "16 / 9" }}>
-          <Video
-            ref={videoRef}
-            src={src}
-            poster={poster}
-            preload="metadata"
-            playsInline
-            crossOrigin={isIos ? undefined : "anonymous"}
-            autoPlay={autoPlay}
-            controls={Boolean(controls)}
-            onTimeUpdate={handleTimeUpdate}
-            onEnded={handleEnded}
-            onPlay={onPlay}
-            onPause={onPause}
-            onError={onError}
-          >
-            <a href="https://videojs.org/help" target="_blank" rel="noopener noreferrer">
-              Video player not working?
-            </a>
-          </Video>
-        </VideoSkin>
-      </VideoPlayer>
+  const seekRelative = useCallback((deltaSeconds: number, withHud = true) => {
+    if (isScreenLocked) return;
+    const video = videoRef.current;
+    if (!video) return;
+    const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : Infinity;
+    const target = Math.max(0, Math.min(dur, (video.currentTime || 0) + deltaSeconds));
+    video.currentTime = target;
+    setMediaTime(target);
 
-      {/* Resume playback toast banner (BoardUI semantic tokens) */}
-      {resumedNotice && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="absolute bottom-14 start-4 z-30 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-3 rounded-xl border border-border-button-default bg-background-secondary-default/95 px-3.5 py-2 text-body-2-medium text-text-primary shadow-dropdown backdrop-blur-xs"
-        >
-          <span>{resumedNotice}</span>
-          <Button variant="primary" size="xs" onClick={handleRestart}>
-            從頭播放
-          </Button>
+    if (withHud) {
+      const forward = deltaSeconds >= 0;
+      setSeekFeedback((prev) => ({
+        forward,
+        seconds: prev && prev.forward === forward ? prev.seconds + Math.abs(deltaSeconds) : Math.abs(deltaSeconds),
+      }));
+      if (seekFeedbackTimerRef.current) clearTimeout(seekFeedbackTimerRef.current);
+      seekFeedbackTimerRef.current = setTimeout(() => {
+        setSeekFeedback(null);
+      }, 700);
+    }
+  }, [isScreenLocked]);
+
+  const handleCyclePlaybackSpeed = useCallback(() => {
+    setPlaybackSpeed((prev) => {
+      const curIdx = PLAYBACK_SPEEDS.indexOf(prev as (typeof PLAYBACK_SPEEDS)[number]);
+      const next = PLAYBACK_SPEEDS[(curIdx + 1) % PLAYBACK_SPEEDS.length];
+      if (videoRef.current) {
+        videoRef.current.playbackRate = next;
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCycleAspectRatio = useCallback(() => {
+    setAspectModeIdx((prev) => (prev + 1) % ASPECT_MODES.length);
+  }, []);
+
+  const handleSkipIntro = useCallback(() => {
+    seekRelative(30, false);
+    setSkipIntroDismissed(true);
+    setShowSkipIntro(false);
+  }, [seekRelative]);
+
+  const handleToggleFullscreen = useCallback(() => {
+    const el = viewportRef.current;
+    if (!el) return;
+    try {
+      if (document.fullscreenElement) {
+        void document.exitFullscreen();
+      } else if (typeof el.requestFullscreen === "function") {
+        void el.requestFullscreen();
+      }
+    } catch {}
+  }, []);
+
+  const showVolumeHudFor = useCallback((volumePct: number, muted: boolean) => {
+    setVolumeHud({ volumePct, muted });
+    if (volumeHudTimerRef.current) clearTimeout(volumeHudTimerRef.current);
+    volumeHudTimerRef.current = setTimeout(() => {
+      setVolumeHud(null);
+    }, 1000);
+  }, []);
+
+  // Global keyboard shortcuts matching Flutter PlayerScreen (ArrowLeft/Right, ArrowUp/Down volume, Space/Enter, F, M, Escape)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        if (isSleepModalOpen) {
+          setIsSleepModalOpen(false);
+          return;
+        }
+        if (isScreenLocked) {
+          setIsScreenLocked(false);
+          showStatusToast("已解除螢幕鎖定");
+          return;
+        }
+        if (theaterMode && onExitTheater) {
+          onExitTheater();
+          return;
+        }
+      }
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (isTyping || e.ctrlKey || e.metaKey || e.altKey || isScreenLocked) return;
+
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        seekRelative(-10, true);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        seekRelative(10, true);
+      } else if (e.key === "ArrowUp") {
+        const video = videoRef.current;
+        if (video) {
+          e.preventDefault();
+          const nextVol = Math.min(1, Number(((video.volume ?? 1) + 0.1).toFixed(2)));
+          video.muted = false;
+          video.volume = nextVol;
+          showVolumeHudFor(Math.round(nextVol * 100), false);
+        }
+      } else if (e.key === "ArrowDown") {
+        const video = videoRef.current;
+        if (video) {
+          e.preventDefault();
+          const nextVol = Math.max(0, Number(((video.volume ?? 1) - 0.1).toFixed(2)));
+          video.volume = nextVol;
+          if (nextVol === 0) video.muted = true;
+          showVolumeHudFor(Math.round(nextVol * 100), video.muted || nextVol === 0);
+        }
+      } else if (e.key === " " || (e.key === "Enter" && target?.tagName !== "BUTTON")) {
+        const video = videoRef.current;
+        if (video) {
+          e.preventDefault();
+          if (video.paused) {
+            video.play().catch(() => {});
+          } else {
+            video.pause();
+          }
+        }
+      } else if (e.key === "f" || e.key === "F") {
+        e.preventDefault();
+        handleToggleFullscreen();
+      } else if (e.key === "m" || e.key === "M") {
+        const video = videoRef.current;
+        if (video) {
+          e.preventDefault();
+          video.muted = !video.muted;
+          showVolumeHudFor(Math.round((video.volume ?? 1) * 100), video.muted);
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [
+    seekRelative,
+    handleToggleFullscreen,
+    isScreenLocked,
+    isSleepModalOpen,
+    theaterMode,
+    onExitTheater,
+    showStatusToast,
+    showVolumeHudFor,
+  ]);
+
+  const stopLongPress2x = useCallback(() => {
+    isPointerDownRef.current = false;
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    setIsLongPress2x((wasActive) => {
+      if (wasActive && videoRef.current) {
+        videoRef.current.playbackRate = preFastForwardSpeedRef.current;
+      }
+      return false;
+    });
+  }, []);
+
+  const handleViewportPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (isScreenLocked || isAudioOnlyMode) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest("button, a, input, [role='slider']")) return;
+    isPointerDownRef.current = true;
+    pointerDownPosRef.current = { x: e.clientX, y: e.clientY };
+    if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    longPressTimerRef.current = setTimeout(() => {
+      const video = videoRef.current;
+      if (isPointerDownRef.current && video) {
+        preFastForwardSpeedRef.current = playbackSpeed;
+        video.playbackRate = 2.0;
+        setIsLongPress2x(true);
+      }
+    }, 350);
+  };
+
+  const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const dx = e.clientX - pointerDownPosRef.current.x;
+    const dy = e.clientY - pointerDownPosRef.current.y;
+    if (Math.hypot(dx, dy) > 12 && longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleViewportDoubleClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isScreenLocked || isAudioOnlyMode) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest("button, a, input, [role='slider']")) return;
+    const rect = viewportRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return;
+    const relX = (e.clientX - rect.left) / rect.width;
+    if (relX < 0.45) {
+      seekRelative(-10, true);
+    } else if (relX > 0.55) {
+      seekRelative(10, true);
+    }
+  };
+
+  const handleSelectSleepTimer = (mode: SleepTimerMode) => {
+    const opt = SLEEP_TIMER_OPTIONS.find((item) => item.mode === mode);
+    if (onSelectSleepTimerExternal) {
+      onSelectSleepTimerExternal(mode);
+    } else {
+      setSleepTimerModeState(mode);
+      setSleepRemainingSecondsState(opt?.seconds || 0);
+    }
+    setIsSleepModalOpen(false);
+    if (opt && mode !== "off") {
+      showStatusToast(`已設定睡眠定時：${opt.label}`);
+    } else {
+      showStatusToast("已關閉睡眠定時器");
+    }
+  };
+
+  const sleepBadgeText =
+    sleepTimerMode === "off"
+      ? null
+      : sleepTimerMode === "endOfPart"
+        ? "分段"
+        : sleepTimerMode === "endOfEpisode"
+          ? "整集"
+          : formatPlayerClock(sleepRemainingSeconds);
+
+  return (
+    <div className={cx("vjs10-player-container flex w-full max-w-full flex-col overflow-hidden rounded-lg bg-black", className)} style={style}>
+      {/* Mobile-Mirrored Theater Top Action Bar */}
+      {theaterMode ? (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator-border bg-background-secondary-default px-3 py-2 text-text-primary">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            {onExitTheater ? (
+              <button
+                type="button"
+                aria-label="返回集數清單"
+                title="返回集數清單 (Esc)"
+                onClick={onExitTheater}
+                className="flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border border-separator-border bg-background-primary-default text-text-primary transition-colors hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              >
+                <RiArrowLeftLine className="size-4.5" aria-hidden="true" />
+              </button>
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-body-2-medium font-bold text-text-primary">
+                {resolvedTitle}
+              </div>
+              <div className="truncate text-caption-1-regular text-text-secondary">
+                {showName ? `${showName} · ` : ""}
+                {resolvedPartLabel}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {onTriggerDownload ? (
+              <button
+                type="button"
+                aria-label={
+                  isCurrentPartDownloaded
+                    ? "此分段已下載完成"
+                    : isCurrentPartDownloading
+                      ? "分段下載中"
+                      : "下載目前分段"
+                }
+                title={
+                  isCurrentPartDownloaded
+                    ? "已下載完成"
+                    : isCurrentPartDownloading
+                      ? `下載中 ${currentPartDownloadPct}%`
+                      : "下載此分段"
+                }
+                onClick={onTriggerDownload}
+                className={cx(
+                  "inline-flex h-9 cursor-pointer items-center gap-1 rounded-full border px-2.5 text-caption-1-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                  isCurrentPartDownloaded
+                    ? "border-accent-500/45 bg-accent-500/15 text-[var(--color-accent-foreground)]"
+                    : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+                )}
+              >
+                {isCurrentPartDownloaded ? (
+                  <RiCheckLine className="size-4" aria-hidden="true" />
+                ) : (
+                  <RiDownloadLine className="size-4" aria-hidden="true" />
+                )}
+                <span>
+                  {isCurrentPartDownloaded
+                    ? "已下載"
+                    : isCurrentPartDownloading
+                      ? `${currentPartDownloadPct}%`
+                      : "下載"}
+                </span>
+              </button>
+            ) : null}
+
+            {onToggleFavorite ? (
+              <button
+                type="button"
+                aria-label={isFavorite ? "取消收藏" : "加入收藏"}
+                title={isFavorite ? "已收藏" : "加入收藏"}
+                onClick={onToggleFavorite}
+                className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              >
+                {isFavorite ? (
+                  <RiHeartFill className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                ) : (
+                  <RiHeartLine className="size-4" aria-hidden="true" />
+                )}
+              </button>
+            ) : null}
+
+            {onOpenShare ? (
+              <button
+                type="button"
+                aria-label="分享此集影片"
+                title="分享 QR Code 與連結"
+                onClick={onOpenShare}
+                className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              >
+                <RiShareForwardLine className="size-4" aria-hidden="true" />
+              </button>
+            ) : null}
+
+            {onOpenSettings ? (
+              <button
+                type="button"
+                aria-label="播放設定與主題"
+                title="播放偏好與設定"
+                onClick={onOpenSettings}
+                className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+              >
+                <RiEqualizerLine className="size-4" aria-hidden="true" />
+              </button>
+            ) : null}
+          </div>
         </div>
-      )}
+      ) : null}
+
+      <div
+        ref={viewportRef}
+        onPointerDown={handleViewportPointerDown}
+        onPointerMove={handleViewportPointerMove}
+        onPointerUp={stopLongPress2x}
+        onPointerCancel={stopLongPress2x}
+        onPointerLeave={stopLongPress2x}
+        onDoubleClick={handleViewportDoubleClick}
+        className="relative aspect-video w-full overflow-hidden bg-black"
+      >
+        <VideoPlayer title={title} poster={poster}>
+          <VideoSkin style={{ width: "100%", height: "100%", aspectRatio: "16 / 9" }}>
+            <Video
+              ref={videoRef}
+              src={src}
+              poster={poster}
+              preload="metadata"
+              playsInline
+              crossOrigin={isIos ? undefined : "anonymous"}
+              autoPlay={autoPlay}
+              controls={Boolean(controls) && !isScreenLocked}
+              style={{ objectFit: currentAspectMode.objectFit }}
+              onTimeUpdate={handleTimeUpdate}
+              onEnded={handleEnded}
+              onWaiting={startStallWatchdog}
+              onPlaying={() => {
+                setIsPlaying(true);
+                clearStallWatchdog();
+              }}
+              onCanPlay={clearStallWatchdog}
+              onPlay={() => {
+                setIsPlaying(true);
+                clearStallWatchdog();
+                if (onPlay) onPlay();
+              }}
+              onPause={() => {
+                setIsPlaying(false);
+                clearStallWatchdog();
+                if (onPause) onPause();
+              }}
+              onError={(err) => {
+                clearStallWatchdog();
+                if (onError) onError(err);
+              }}
+            >
+              <a href="https://videojs.org/help" target="_blank" rel="noopener noreferrer">
+                Video player not working?
+              </a>
+            </Video>
+          </VideoSkin>
+        </VideoPlayer>
+
+        {/* Audio-Only Radio Mode Overlay (純音頻聽劇模式 · Vinyl + Waveform parity) */}
+        {isAudioOnlyMode && !isScreenLocked && (
+          <div
+            data-testid="audio-only-radio-overlay"
+            className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-background-secondary-default/95 p-4 text-center backdrop-blur-md"
+          >
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-accent-500/45 bg-accent-500/15 px-3 py-1 text-[11px] font-bold text-[var(--color-accent-foreground)]">
+              <RiHeadphoneLine className="size-3.5" aria-hidden="true" />
+              <span>聽劇模式（純音頻背景播放）· 70%+ 極致省電</span>
+            </span>
+
+            {/* Spinning Vinyl Sleeve */}
+            <div
+              className={cx(
+                "relative flex size-24 items-center justify-center rounded-full border-2 border-border-button-default bg-background-tertiary-default shadow-xl sm:size-28",
+                isPlaying ? "animate-[spin_12s_linear_infinite]" : "",
+              )}
+            >
+              {poster ? (
+                <img
+                  src={poster}
+                  alt={resolvedTitle}
+                  className="size-16 rounded-full border-2 border-separator-border object-cover sm:size-20"
+                />
+              ) : (
+                <RiMusic2Line className="size-9 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+              )}
+            </div>
+
+            {/* 11-Bar Animated Waveform */}
+            <div
+              aria-hidden="true"
+              className="flex h-6 items-end justify-center gap-1"
+            >
+              {[0.35, 0.7, 0.5, 0.95, 0.6, 1.0, 0.65, 0.9, 0.45, 0.75, 0.4].map(
+                (weight, idx) => (
+                  <span
+                    key={idx}
+                    className={cx(
+                      "w-1 rounded-full transition-all",
+                      isPlaying
+                        ? "animate-pulse bg-accent-500"
+                        : "bg-separator-border",
+                    )}
+                    style={{
+                      height: `${Math.round((isPlaying ? weight : 0.2) * 24)}px`,
+                      animationDelay: `${idx * 90}ms`,
+                    }}
+                  />
+                ),
+              )}
+            </div>
+
+            <div className="max-w-sm">
+              <p className="line-clamp-1 text-body-medium font-semibold text-text-primary">
+                {resolvedTitle} · {resolvedPartLabel}
+              </p>
+              <p className="mt-0.5 text-caption-1-medium tabular-nums text-text-secondary">
+                {formatPlayerClock(mediaTime)} / {formatPlayerClock(mediaDuration)}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" size="xs" onClick={() => seekRelative(-15, false)}>
+                -15s
+              </Button>
+              <Button
+                variant="primary"
+                size="small"
+                leadingIcon={isPlaying ? RiPauseFill : RiPlayFill}
+                onClick={() => {
+                  const video = videoRef.current;
+                  if (!video) return;
+                  if (video.paused) {
+                    video.play().catch(() => {});
+                  } else {
+                    video.pause();
+                  }
+                }}
+              >
+                {isPlaying ? "暫停" : "播放"}
+              </Button>
+              <Button variant="secondary" size="xs" onClick={() => seekRelative(15, false)}>
+                +15s
+              </Button>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsAudioOnlyMode(false)}
+              className="cursor-pointer rounded-lg px-2.5 py-1 text-caption-1-semibold text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+            >
+              返回視訊畫面
+            </button>
+          </div>
+        )}
+
+        {/* Buffering Stall / CDN Fallback HUD */}
+        {isStallFallbackVisible && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute top-3 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full border border-border-button-default bg-background-secondary-default/95 px-3 py-1.5 text-caption-1-medium text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            <RiWifiOffLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+            <span>網路卡頓緩衝中...</span>
+            {onSwitchFallbackStream ? (
+              <Button
+                variant="primary"
+                size="xs"
+                onClick={() => {
+                  setIsStallFallbackVisible(false);
+                  onSwitchFallbackStream();
+                }}
+              >
+                換線重試
+              </Button>
+            ) : null}
+          </div>
+        )}
+
+        {/* Top 2X Long-Press Fast Forward HUD */}
+        {isLongPress2x && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-4 left-1/2 z-30 flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-border-button-default bg-background-secondary-default/90 px-3 py-1 text-caption-1-semibold text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            <RiSpeedUpLine className="size-3.5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+            <span>2X 倍速快進中</span>
+          </div>
+        )}
+
+        {/* Double-Tap / Keyboard ±10s Seek HUD */}
+        {seekFeedback && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className={cx(
+              "pointer-events-none absolute inset-y-0 z-30 flex w-[40%] flex-col items-center justify-center gap-1.5",
+              seekFeedback.forward ? "end-0" : "start-0",
+            )}
+          >
+            <span className="flex size-11 items-center justify-center rounded-full bg-background-secondary-default/85 text-text-primary shadow-card backdrop-blur-xs">
+              {seekFeedback.forward ? (
+                <RiSpeedLine className="size-5" aria-hidden="true" />
+              ) : (
+                <RiRewindLine className="size-5" aria-hidden="true" />
+              )}
+            </span>
+            <span className="rounded-full border border-separator-border bg-background-secondary-default/90 px-2.5 py-0.5 text-caption-1-semibold tabular-nums text-text-primary">
+              {seekFeedback.forward ? "+" : "-"}
+              {seekFeedback.seconds} 秒
+            </span>
+          </div>
+        )}
+
+        {/* Auto-Play 5-Second Countdown HUD */}
+        {autoPlayCountdown !== null && nextPlayLabel && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute bottom-14 end-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-2.5 rounded-2xl border border-border-button-default bg-background-secondary-default/95 px-3 py-2 text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            <span className="flex size-8 shrink-0 items-center justify-center rounded-full border-2 border-accent-500 text-body-medium font-bold tabular-nums">
+              {autoPlayCountdown}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] font-bold text-[var(--color-accent-foreground)]">即將自動播放</div>
+              <div className="truncate text-caption-1-medium text-text-primary">{nextPlayLabel}</div>
+            </div>
+            <Button
+              variant="primary"
+              size="xs"
+              onClick={() => {
+                setAutoPlayCountdown(null);
+                const proceed = onAutoPlayNext || onEnded;
+                if (proceed) proceed();
+              }}
+            >
+              立即播放
+            </Button>
+            <button
+              type="button"
+              aria-label="取消自動播放"
+              onClick={() => {
+                setAutoPlayCountdown(null);
+                setAutoPlayCancelledForPart(true);
+              }}
+              className="cursor-pointer rounded-md p-1 text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
+            >
+              <RiCloseLine className="size-4" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {/* Floating Skip Intro Pill (first 60s) */}
+        {showSkipIntro && autoPlayCountdown === null && !isScreenLocked && (
+          <button
+            type="button"
+            onClick={handleSkipIntro}
+            className="absolute bottom-14 end-4 z-30 inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border-button-default bg-background-secondary-default/95 px-3 py-1.5 text-caption-1-semibold text-text-primary shadow-dropdown backdrop-blur-xs transition-colors hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+          >
+            <span>跳過片頭 (30s)</span>
+            <RiSpeedLine className="size-3.5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+          </button>
+        )}
+
+        {/* Status Toast / Sleep Timer Notice */}
+        {statusToast && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-border-button-default bg-background-secondary-default/95 px-3 py-1 text-caption-1-semibold text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            {statusToast}
+          </div>
+        )}
+
+        {/* Volume Up / Down / Mute Capsule HUD */}
+        {volumeHud && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute end-4 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default/90 px-3 py-3 text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            {volumeHud.muted ? (
+              <RiVolumeMuteLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+            ) : (
+              <RiVolumeUpLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+            )}
+            <div className="flex h-20 w-1.5 items-end overflow-hidden rounded-full bg-separator-border">
+              <div
+                className="w-full rounded-full bg-accent-500 transition-all"
+                style={{ height: `${volumeHud.muted ? 0 : volumeHud.volumePct}%` }}
+              />
+            </div>
+            <span className="text-[11px] font-bold tabular-nums">
+              {volumeHud.muted ? "靜音" : `${volumeHud.volumePct}%`}
+            </span>
+          </div>
+        )}
+
+        {/* Resume playback toast banner (BoardUI semantic tokens) */}
+        {resumedNotice && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute bottom-14 start-4 z-30 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-3 rounded-xl border border-border-button-default bg-background-secondary-default/95 px-3.5 py-2 text-body-2-medium text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            <span>{resumedNotice}</span>
+            <Button variant="primary" size="xs" onClick={handleRestart}>
+              從頭播放
+            </Button>
+          </div>
+        )}
+
+        {/* Screen Lock Anti-Accidental-Touch Overlay */}
+        {isScreenLocked && (
+          <div className="absolute inset-0 z-40 flex items-end justify-center bg-black/25 p-4">
+            <button
+              type="button"
+              aria-label="解除螢幕鎖定"
+              onClick={() => {
+                setIsScreenLocked(false);
+                showStatusToast("已解除螢幕鎖定");
+              }}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-border-button-default bg-background-secondary-default/95 px-3.5 py-1.5 text-caption-1-semibold text-text-primary shadow-dropdown backdrop-blur-xs hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+            >
+              <RiLockUnlockLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+              <span>螢幕已鎖定 · 點擊解鎖</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Compact BoardUI Player Utility Bar (Flutter OSD parity) */}
+      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-separator-border bg-background-secondary-default px-2.5 py-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            aria-label="倒退 10 秒"
+            disabled={isScreenLocked}
+            onClick={() => seekRelative(-10, true)}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-semibold tabular-nums text-text-primary transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-border-button-hover",
+            )}
+          >
+            <RiRewindLine className="size-3.5" aria-hidden="true" />
+            <span>-10s</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="快轉 10 秒"
+            disabled={isScreenLocked}
+            onClick={() => seekRelative(10, true)}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-semibold tabular-nums text-text-primary transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:border-border-button-hover",
+            )}
+          >
+            <span>+10s</span>
+            <RiSpeedLine className="size-3.5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            aria-label="調整播放倍速"
+            disabled={isScreenLocked}
+            title="切換播放倍速 (1x / 1.25x / 1.5x / 2x)"
+            onClick={handleCyclePlaybackSpeed}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              playbackSpeed !== 1.0
+                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+            )}
+          >
+            <span>{playbackSpeed}x</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="切換畫面比例"
+            disabled={isScreenLocked}
+            title={`畫面比例：${currentAspectMode.label}`}
+            onClick={handleCycleAspectRatio}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-medium text-text-secondary transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isScreenLocked
+                ? "cursor-not-allowed opacity-50"
+                : "cursor-pointer hover:border-border-button-hover hover:text-text-primary",
+            )}
+          >
+            <RiAspectRatioLine className="size-3.5" aria-hidden="true" />
+            <span>{currentAspectMode.label}</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label={isAudioOnlyMode ? "退出聽劇模式" : "開啟聽劇模式"}
+            aria-pressed={isAudioOnlyMode}
+            disabled={isScreenLocked}
+            onClick={() => setIsAudioOnlyMode((prev) => !prev)}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-medium transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isAudioOnlyMode
+                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+            )}
+          >
+            <RiHeadphoneLine className="size-3.5" aria-hidden="true" />
+            <span>聽劇</span>
+          </button>
+
+          <button
+            type="button"
+            aria-label="開啟睡眠定時器"
+            aria-pressed={sleepTimerMode !== "off"}
+            disabled={isScreenLocked}
+            onClick={() => setIsSleepModalOpen(true)}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-medium tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              sleepTimerMode !== "off"
+                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+            )}
+          >
+            {sleepTimerMode !== "off" ? (
+              <RiAlarmLine className="size-3.5" aria-hidden="true" />
+            ) : (
+              <RiTimerLine className="size-3.5" aria-hidden="true" />
+            )}
+            <span>{sleepBadgeText || "定時"}</span>
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            aria-label={isScreenLocked ? "解除螢幕鎖定" : "鎖定螢幕"}
+            aria-pressed={isScreenLocked}
+            onClick={() => {
+              setIsScreenLocked((prev) => {
+                const next = !prev;
+                showStatusToast(next ? "螢幕已鎖定" : "已解除螢幕鎖定");
+                return next;
+              });
+            }}
+            className={cx(
+              "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-medium transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isScreenLocked
+                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+            )}
+          >
+            {isScreenLocked ? (
+              <RiLockUnlockLine className="size-3.5" aria-hidden="true" />
+            ) : (
+              <RiLockLine className="size-3.5" aria-hidden="true" />
+            )}
+          </button>
+
+          {isTauri() ? (
+            <button
+              type="button"
+              aria-label={isMiniPinned ? "還原視窗大小" : "置頂小窗播放"}
+              aria-pressed={isMiniPinned}
+              disabled={isScreenLocked}
+              title="桌面置頂小窗 (PiP)"
+              onClick={() => {
+                const next = !isMiniPinned;
+                setIsMiniPinned(next);
+                void desktopToggleMiniMode(next);
+              }}
+              className={cx(
+                "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-medium transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                isMiniPinned
+                  ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                  : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+                isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+              )}
+            >
+              <RiPictureInPicture2Line className="size-3.5" aria-hidden="true" />
+              <span>小窗</span>
+            </button>
+          ) : null}
+
+          <button
+            type="button"
+            aria-label="切換全螢幕"
+            disabled={isScreenLocked}
+            title="全螢幕 (快捷鍵 F)"
+            onClick={handleToggleFullscreen}
+            className={cx(
+              "inline-flex items-center gap-1 rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-medium text-text-secondary transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+              isScreenLocked
+                ? "cursor-not-allowed opacity-50"
+                : "cursor-pointer hover:border-border-button-hover hover:text-text-primary",
+            )}
+          >
+            <RiFullscreenLine className="size-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Sleep Timer Sheet Modal */}
+      {isSleepModalOpen ? (
+        <dialog
+          open
+          aria-modal="true"
+          aria-label="睡眠定時器"
+          className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
+          onClick={() => setIsSleepModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-border-button-default bg-background-secondary-default p-5 text-text-primary shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <RiTimerLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                <h3 className="text-title-3-semibold text-text-primary">睡眠定時器</h3>
+              </div>
+              <CloseButton onClick={() => setIsSleepModalOpen(false)} aria-label="關閉睡眠定時器" />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              {SLEEP_TIMER_OPTIONS.map((opt) => {
+                const selected = sleepTimerMode === opt.mode;
+                return (
+                  <button
+                    key={opt.mode}
+                    type="button"
+                    onClick={() => handleSelectSleepTimer(opt.mode)}
+                    className={cx(
+                      "flex w-full cursor-pointer items-center justify-between rounded-xl border px-3 py-2.5 text-body-2-medium transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                      selected
+                        ? "border-accent-500 bg-accent-500/15 text-text-primary"
+                        : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+                    )}
+                  >
+                    <span>{opt.label}</span>
+                    {selected ? (
+                      <RiCheckLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </dialog>
+      ) : null}
     </div>
   );
 };

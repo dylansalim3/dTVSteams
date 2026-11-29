@@ -16,6 +16,7 @@ class DubokuCategory {
 
 abstract final class DubokuCategories {
   static const List<DubokuCategory> all = [
+    DubokuCategory(id: 20, name: '港劇', englishName: 'HK Drama', icon: Icons.live_tv_rounded),
     DubokuCategory(id: 3, name: '綜藝', englishName: 'Variety', icon: Icons.mic_external_on_rounded),
     DubokuCategory(id: 2, name: '連續劇', englishName: 'Series', icon: Icons.tv_rounded),
     DubokuCategory(id: 13, name: '陸劇', englishName: 'C-Drama', icon: Icons.theaters_rounded),

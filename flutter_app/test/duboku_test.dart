@@ -525,7 +525,7 @@ media_1.ts
   });
 
   group('Duboku UI Navigation & Screens', () {
-    testWidgets('HomeScreen displays Duboku entry button without altering existing layout', (WidgetTester tester) async {
+    testWidgets('HomeScreen lists Duboku in channel switcher and navigates to DubokuScreen without altering layout', (WidgetTester tester) async {
       await tester.binding.setSurfaceSize(const Size(430, 932));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       await tester.pumpWidget(const MaterialApp(home: HomeScreen(autoRefresh: false)));
@@ -534,8 +534,21 @@ media_1.ts
         if (find.text('dTV').evaluate().isNotEmpty) break;
       }
 
-      expect(find.byKey(const Key('duboku_entry_button')), findsOneWidget);
       expect(find.text('最新劇集與節目 (Episodes)'), findsOneWidget);
+      // Duboku is inside the TV show selector instead of crowding the top-right bar
+      expect(find.byKey(const Key('duboku_entry_button')), findsNothing);
+
+      await tester.tap(find.text('綜藝玩很大').first);
+      await tester.pumpAndSettle();
+      expect(find.text('切換節目頻道 (Channels)'), findsOneWidget);
+      expect(find.byKey(const Key('duboku_entry_button')), findsOneWidget);
+      expect(find.text('獨播庫'), findsOneWidget);
+
+      // Tapping 獨播庫 navigates to DubokuScreen
+      await tester.tap(find.byKey(const Key('duboku_entry_button')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byType(DubokuScreen), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 
@@ -545,8 +558,10 @@ media_1.ts
       DownloadManager().clearForTesting();
       DownloadManager().setDirectoryForTesting(tempDir.path);
 
+      final requestedUrls = <String>[];
       final client = MockClient((req) async {
         final url = req.url.toString();
+        requestedUrls.add(url);
         if (url == 'https://www.dbku.tv/' || url == 'https://www.dbku.tv') {
           return http.Response(_sampleHomeHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
         }
@@ -566,12 +581,22 @@ media_1.ts
       await tester.pumpWidget(MaterialApp(home: DubokuScreen(service: service)));
       await tester.pumpAndSettle();
 
-      // 1. Home view renders sections
+      // 1. Home view renders sections and 港劇 is the 3rd tab (after 精選, 最近更新)
       expect(find.text('獨播庫'), findsOneWidget);
       expect(find.text('热剧推荐'), findsOneWidget);
       expect(find.text('兰香如故'), findsOneWidget);
 
-      // 2. Switch to 最近更新 tab
+      final navChips = tester.widgetList<FilterChip>(find.byType(FilterChip)).toList();
+      expect((navChips[0].label as Text).data, '精選');
+      expect((navChips[1].label as Text).data, '最近更新');
+      expect((navChips[2].label as Text).data, '港劇');
+
+      // 2. Tap 港劇 (3rd tab) -> fetches category 20
+      await tester.tap(find.widgetWithText(FilterChip, '港劇'));
+      await tester.pumpAndSettle();
+      expect(requestedUrls.any((u) => u.contains('/vodshow/20-')), isTrue);
+
+      // 2b. Switch to 最近更新 tab
       await tester.tap(find.widgetWithText(FilterChip, '最近更新'));
       await tester.pumpAndSettle();
       expect(find.text('综艺最近更新'), findsOneWidget);
@@ -840,11 +865,13 @@ media_1.ts
         ),
       );
 
+      int homeFetchCount = 0;
       final client = MockClient((req) async {
         final url = req.url.toString();
         if (url.contains('/voddetail/')) {
           return http.Response(_sampleDetailHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
         }
+        homeFetchCount++;
         return http.Response(_sampleHomeHtml, 200, headers: {'content-type': 'text/html; charset=utf-8'});
       });
 
@@ -852,29 +879,44 @@ media_1.ts
       await tester.pumpWidget(MaterialApp(home: DubokuScreen(service: service)));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('duboku_bookmarks_nav_btn')), findsOneWidget);
-      expect(find.byKey(const Key('duboku_history_nav_btn')), findsOneWidget);
+      // Top right matches normal TV shows screen spacing with 3 actions: Search, Library, Settings
+      expect(find.byKey(const Key('duboku_search_nav_btn')), findsOneWidget);
       expect(find.byKey(const Key('duboku_downloads_nav_btn')), findsOneWidget);
+      expect(find.byKey(const Key('duboku_settings_nav_btn')), findsOneWidget);
+      expect(find.byKey(const Key('duboku_bookmarks_nav_btn')), findsNothing);
+      expect(find.byKey(const Key('duboku_history_nav_btn')), findsNothing);
       expect(tester.takeException(), isNull);
 
-      // 1. Open Duboku Bookmarks (收藏)
-      await tester.tap(find.byKey(const Key('duboku_bookmarks_nav_btn')));
+      // 0. Drag-to-refresh triggers refresh on DubokuScreen; Settings has no Refresh button
+      final beforeRefreshCount = homeFetchCount;
+      await tester.fling(find.text('热剧推荐'), const Offset(0, 400), 1000);
+      await tester.pumpAndSettle();
+      expect(homeFetchCount, greaterThan(beforeRefreshCount));
+
+      await tester.tap(find.byKey(const Key('duboku_settings_nav_btn')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('settings_refresh_button')), findsNothing);
+      await tester.tap(find.byTooltip('關閉設定'));
+      await tester.pumpAndSettle();
+
+      // 1. Open Duboku Library (Downloads / Bookmarks / History) -> Downloads tab
+      await tester.tap(find.byKey(const Key('duboku_downloads_nav_btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('獨播庫 · 下載資料夾'), findsOneWidget);
+      expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
+      expect(find.text('Normal TV Show Episode'), findsNothing);
+
+      // 2. Switch to Duboku Bookmarks (收藏) via bottom bar
+      await tester.tap(find.textContaining('收藏'));
       await tester.pumpAndSettle();
       expect(find.text('獨播庫 · 我的收藏'), findsOneWidget);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
       expect(find.text('Normal TV Show Episode'), findsNothing);
 
-      // 2. Switch to Duboku History (觀看紀錄) via bottom bar
+      // 3. Switch to Duboku History (觀看紀錄) via bottom bar
       await tester.tap(find.text('觀看紀錄'));
       await tester.pumpAndSettle();
       expect(find.text('獨播庫 · 觀看紀錄'), findsOneWidget);
-      expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
-      expect(find.text('Normal TV Show Episode'), findsNothing);
-
-      // 3. Switch to Duboku Downloads (下載) via bottom bar
-      await tester.tap(find.text('下載'));
-      await tester.pumpAndSettle();
-      expect(find.text('獨播庫 · 下載資料夾'), findsOneWidget);
       expect(find.text('奔跑吧大湾区篇'), findsOneWidget);
       expect(find.text('Normal TV Show Episode'), findsNothing);
 
@@ -882,15 +924,6 @@ media_1.ts
       await tester.tap(find.byTooltip('查看詳情與全集').first);
       await tester.pumpAndSettle();
       expect(find.text('劇情簡介'), findsOneWidget);
-
-      // Return to DubokuScreen and test History shortcut directly
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.pageBack();
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const Key('duboku_history_nav_btn')));
-      await tester.pumpAndSettle();
-      expect(find.text('獨播庫 · 觀看紀錄'), findsOneWidget);
     });
   });
 }

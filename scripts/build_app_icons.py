@@ -259,16 +259,31 @@ def process() -> None:
     )
     print("Updated flutter_app/web/favicon.png & icons/")
 
-    # 6. tv-web favicons (also copied into dist/react and dist/tv-web by scripts/build.mjs)
-    tv_web_dir = os.path.join(ROOT, "tv-web")
-    if os.path.exists(tv_web_dir):
-        _make_rounded_rgba(full_bleed, 32).save(os.path.join(tv_web_dir, "favicon.png"), "PNG")
+    # 6. Public web favicons (copied into dist/ by scripts/build.mjs)
+    public_dir = os.path.join(ROOT, "public")
+    if os.path.exists(public_dir):
+        _make_rounded_rgba(full_bleed, 32).save(os.path.join(public_dir, "favicon.png"), "PNG")
         rounded_1024.save(
-            os.path.join(tv_web_dir, "favicon.ico"),
+            os.path.join(public_dir, "favicon.ico"),
             format="ICO",
             sizes=[(16, 16), (32, 32), (48, 48)],
         )
-        print("Updated tv-web/favicon.png & tv-web/favicon.ico")
+        print("Updated public/favicon.png & public/favicon.ico")
+
+    # 7. Tauri v2 Desktop Icons (src-tauri/icons/)
+    tauri_icons_dir = os.path.join(ROOT, "src-tauri", "icons")
+    os.makedirs(tauri_icons_dir, exist_ok=True)
+    _make_rounded_rgba(full_bleed, 32).save(os.path.join(tauri_icons_dir, "32x32.png"), "PNG")
+    _make_rounded_rgba(full_bleed, 128).save(os.path.join(tauri_icons_dir, "128x128.png"), "PNG")
+    _make_rounded_rgba(full_bleed, 256).save(os.path.join(tauri_icons_dir, "128x128@2x.png"), "PNG")
+    _make_rounded_rgba(full_bleed, 512).save(os.path.join(tauri_icons_dir, "icon.png"), "PNG")
+    rounded_1024.save(
+        os.path.join(tauri_icons_dir, "icon.ico"),
+        format="ICO",
+        sizes=[(16, 16), (24, 24), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)],
+    )
+    rounded_1024.save(os.path.join(tauri_icons_dir, "icon.icns"), format="ICNS")
+    print("Updated src-tauri/icons/ PNG, ICO & ICNS")
 
 
 if __name__ == "__main__":

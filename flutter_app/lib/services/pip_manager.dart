@@ -1,5 +1,11 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart';
+
+/// Shared observer for page route transitions so auto-PiP is disabled
+/// whenever another page route covers the active media player.
+final RouteObserver<PageRoute<dynamic>> appRouteObserver =
+    RouteObserver<PageRoute<dynamic>>();
 
 class PipManager {
   static const MethodChannel _channel = MethodChannel('com.dtvsteams.dtvsteams/pip');
@@ -13,6 +19,7 @@ class PipManager {
   final ValueNotifier<bool> isInPipMode = ValueNotifier<bool>(false);
   void Function(String action)? onPipAction;
   bool? _lastReportedPlaying;
+  Object? _activeAutoPipOwner;
 
   Future<void> _handleMethodCall(MethodCall call) async {
     if (call.method == 'onPipModeChanged') {
@@ -64,9 +71,18 @@ class PipManager {
   }
 
   /// Configure whether app automatically enters PiP on home/minimize gesture
-  Future<void> setAutoPip(bool enabled) async {
+  Future<void> setAutoPip(bool enabled, {Object? owner}) async {
     if (kIsWeb) return;
-    if (!enabled) {
+    if (enabled) {
+      _activeAutoPipOwner = owner;
+    } else {
+      // Ignore stale teardown calls from a previously replaced player instance
+      if (owner != null &&
+          _activeAutoPipOwner != null &&
+          !identical(_activeAutoPipOwner, owner)) {
+        return;
+      }
+      _activeAutoPipOwner = null;
       _lastReportedPlaying = null;
     }
     try {

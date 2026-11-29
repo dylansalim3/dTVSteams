@@ -9,12 +9,21 @@ async function resolveFreshStreamUrl(pageUrl, bypassCache = false) {
     return cached.streamUrl;
   }
   try {
-    const res = await fetch(pageUrl, { headers: { "User-Agent": USER_AGENT } });
+    const res = await fetch(pageUrl, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        "Referer": "https://srgoideas.com/"
+      }
+    });
     if (!res.ok) return null;
     const html = await res.text();
-    const match = html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) || html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
+    const match =
+      html.match(/id=["']playerdiv["'][\s\S]*?<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
+      html.match(/<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
+      html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) ||
+      html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
     if (match && match[1]) {
-      const freshUrl = match[1];
+      const freshUrl = match[1].trim().replace(/&amp;/g, "&");
       streamCache.set(pageUrl, { streamUrl: freshUrl, timestamp: Date.now() });
       return freshUrl;
     }

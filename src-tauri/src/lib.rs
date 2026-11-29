@@ -1,0 +1,65 @@
+pub mod catalog;
+pub mod downloads;
+pub mod media_server;
+pub mod power;
+pub mod settings;
+pub mod updater;
+pub mod user_data;
+
+use tauri::Manager;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .setup(|app| {
+            let handle = app.handle();
+            let settings_state = settings::init_settings_state(handle);
+            let downloads_state = downloads::init_downloads_state(handle);
+            let user_data_state = user_data::init_user_data_state(handle);
+            let media_port = media_server::start_media_server(&downloads_state);
+
+            app.manage(settings_state);
+            app.manage(downloads_state);
+            app.manage(user_data_state);
+            app.manage(media_server::MediaServerPortState(media_port));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            catalog::fetch_channel_page,
+            catalog::resolve_part_stream,
+            catalog::fetch_episode_parts,
+            media_server::get_media_server_port,
+            settings::get_desktop_settings,
+            settings::update_desktop_settings,
+            settings::pick_download_directory,
+            settings::reset_download_directory,
+            settings::get_storage_info,
+            power::set_keep_screen_awake,
+            user_data::get_user_data,
+            user_data::import_legacy_user_data,
+            user_data::save_favorites_list,
+            user_data::upsert_history_entry,
+            user_data::remove_history_entry,
+            user_data::clear_all_history_entries,
+            user_data::save_search_history_list,
+            downloads::list_downloads,
+            downloads::enqueue_episode_downloads,
+            downloads::pause_download,
+            downloads::resume_download,
+            downloads::cancel_download,
+            downloads::delete_downloaded_file,
+            downloads::pause_all_downloads,
+            downloads::delete_all_downloads,
+            downloads::reveal_downloaded_file,
+            downloads::open_downloads_folder,
+            updater::check_desktop_update,
+            updater::download_and_open_installer,
+            updater::open_external_url
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running tauri application");
+}

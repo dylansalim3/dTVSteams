@@ -2,6 +2,16 @@ const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36
 
 const resolveCache = new Map();
 
+function extractStreamUrl(html) {
+  const playerBlock =
+    html.match(/id=["']playerdiv["'][\s\S]*?<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
+    html.match(/<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
+    html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) ||
+    html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
+  const raw = playerBlock && playerBlock[1] ? playerBlock[1].trim() : "";
+  return raw ? raw.replace(/&amp;/g, "&") : null;
+}
+
 export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const targetUrl = url.searchParams.get("url");
@@ -26,7 +36,12 @@ export async function onRequestGet(context) {
   }
 
   try {
-    const res = await fetch(targetUrl, { headers: { "User-Agent": USER_AGENT } });
+    const res = await fetch(targetUrl, {
+      headers: {
+        "User-Agent": USER_AGENT,
+        "Referer": "https://srgoideas.com/"
+      }
+    });
     if (!res.ok) {
       return new Response(JSON.stringify({ ok: false, error: `Upstream HTTP ${res.status}` }), {
         status: 502,
@@ -34,10 +49,10 @@ export async function onRequestGet(context) {
       });
     }
     const html = await res.text();
-    const match = html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) || html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
-    if (match && match[1]) {
-      resolveCache.set(targetUrl, { streamUrl: match[1], timestamp: Date.now() });
-      return new Response(JSON.stringify({ ok: true, streamUrl: match[1] }), {
+    const streamUrl = extractStreamUrl(html);
+    if (streamUrl) {
+      resolveCache.set(targetUrl, { streamUrl, timestamp: Date.now() });
+      return new Response(JSON.stringify({ ok: true, streamUrl }), {
         status: 200,
         headers: {
           "Content-Type": "application/json",

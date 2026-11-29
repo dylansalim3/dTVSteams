@@ -43,7 +43,7 @@ class NativePlayerScreen extends StatefulWidget {
 }
 
 class _NativePlayerScreenState extends State<NativePlayerScreen>
-    with WidgetsBindingObserver, TickerProviderStateMixin {
+    with WidgetsBindingObserver, TickerProviderStateMixin, RouteAware {
   late CatalogEpisode _currentEpisode;
   late int _currentPartIndex;
   VideoPlayerController? _controller;
@@ -69,6 +69,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   final PlaybackBridge _playbackBridge = PlaybackBridge();
   final SleepTimerManager _sleepTimerManager = SleepTimerManager();
   bool _isExiting = false;
+  PageRoute<dynamic>? _subscribedRoute;
+  bool _isRouteCurrent = true;
+  bool _autoPipActive = false;
 
   // Vertical swipe brightness & volume state
   double _currentBrightness = 0.5;
@@ -198,7 +201,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _pipManager.isInPipMode.addListener(_onPipUpdate);
     _pipManager.onPipAction = _handlePipAction;
     _pipManager.setPlaybackState(false);
-    _pipManager.setAutoPip(true);
+    _syncAutoPip(force: true);
     _downloadManager.addListener(_onDownloadUpdate);
     _historyManager.init();
     _settingsManager.init();
@@ -432,7 +435,58 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     } else if (state == AppLifecycleState.resumed) {
       _lastImmersiveUiState = null;
       _syncSystemUiMode();
+      _syncAutoPip();
     }
+  }
+
+  bool get _shouldEnableAutoPip =>
+      mounted && !_isExiting && _isRouteCurrent && !_isAudioOnlyMode;
+
+  void _syncAutoPip({bool force = false}) {
+    final shouldEnable = _shouldEnableAutoPip;
+    if (!force && _autoPipActive == shouldEnable) return;
+    _autoPipActive = shouldEnable;
+    _pipManager.setAutoPip(shouldEnable, owner: this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final route = ModalRoute.of(context);
+    if (route is PageRoute<dynamic> && route != _subscribedRoute) {
+      if (_subscribedRoute != null) {
+        appRouteObserver.unsubscribe(this);
+      }
+      _subscribedRoute = route;
+      appRouteObserver.subscribe(this, route);
+      _isRouteCurrent = route.isCurrent;
+      _syncAutoPip();
+    }
+  }
+
+  @override
+  void didPush() {
+    _isRouteCurrent = true;
+    _syncAutoPip();
+  }
+
+  @override
+  void didPushNext() {
+    // Another page route (e.g. Downloads / History) is now covering the player.
+    _isRouteCurrent = false;
+    _syncAutoPip();
+  }
+
+  @override
+  void didPopNext() {
+    _isRouteCurrent = true;
+    _syncAutoPip(force: true);
+  }
+
+  @override
+  void didPop() {
+    _isRouteCurrent = false;
+    _syncAutoPip();
   }
 
   void _onPipUpdate() {
@@ -955,6 +1009,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     setState(() {
       _isAudioOnlyMode = !_isAudioOnlyMode;
     });
+    _syncAutoPip();
     if (_isAudioOnlyMode) {
       if (_controller?.value.isPlaying == true) {
         _vinylAnimationController.repeat();
@@ -1216,9 +1271,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   Future<void> _handleExitPlayer() async {
     if (_isExiting) return;
     _isExiting = true;
+    _autoPipActive = false;
     _lastImmersiveUiState = false;
 
-    // 0. Immediately restore native top status bar and bottom navigation buttons synchronously
+    // 0. Disable Auto-PiP & restore native chrome immediately so leaving never triggers PiP
+    _pipManager.setAutoPip(false, owner: this);
     AppSystemUi.restoreNormalChrome();
 
     // 1. Instantly silence and pause audio/video
@@ -1235,7 +1292,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
     // 2. Disable Auto-PiP immediately so system back gesture doesn't trigger PiP
     try {
-      await _pipManager.setAutoPip(false);
+      await _pipManager.setAutoPip(false, owner: this);
     } catch (_) {}
 
     // 3. Persist current watch history
@@ -1246,8 +1303,25 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   @override
+  void deactivate() {
+    _autoPipActive = false;
+    _pipManager.setAutoPip(false, owner: this);
+    super.deactivate();
+  }
+
+  @override
+  void activate() {
+    super.activate();
+    if (!_isExiting) {
+      _syncAutoPip(force: true);
+    }
+  }
+
+  @override
   void dispose() {
     _isExiting = true;
+    _autoPipActive = false;
+    appRouteObserver.unsubscribe(this);
     AppSystemUi.restoreNormalChrome();
     _playbackBridge.setKeepScreenOn(false);
     _playbackBridge.stopBackgroundPlay();
@@ -1268,7 +1342,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     WidgetsBinding.instance.removeObserver(this);
     AppSystemUi.restoreNormalChrome();
     _persistCurrentPosition(force: true);
-    _pipManager.setAutoPip(false);
+    _pipManager.setAutoPip(false, owner: this);
     if (_pipManager.onPipAction == _handlePipAction) {
       _pipManager.onPipAction = null;
     }
@@ -2416,9 +2490,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     IconButton(
                                       tooltip: '子母畫面 (Picture-in-Picture)',
                                       icon: const Icon(Icons.picture_in_picture_alt, color: Colors.white, size: 22),
-                                      onPressed: () => _pipManager.enterPip(
-                                        isPlaying: _controller?.value.isPlaying ?? false,
-                                      ),
+                                      onPressed: () {
+                                        if (_isExiting || !_isRouteCurrent) return;
+                                        _pipManager.enterPip(
+                                          isPlaying: _controller?.value.isPlaying ?? false,
+                                        );
+                                      },
                                     ),
 
                                     // Aspect Ratio Scale Mode Button in OSD

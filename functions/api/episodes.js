@@ -8,6 +8,48 @@ const SHOW_SLUGS = {
   hot_shop: "11點熱吵店",
 };
 
+const KNOWN_LOCATIONS = [
+  "台北", "新北", "基隆", "桃園", "新竹", "苗栗", "台中", "彰化", "南投", "雲林",
+  "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖",
+  "綠島", "蘭嶼", "小琉球", "日本", "韓國", "泰國", "越南", "馬來西亞", "新加坡",
+  "峇里島", "沖繩", "北海道", "東京", "大阪", "京都", "首爾", "曼谷", "關西", "紐西蘭"
+];
+
+function decodeHtmlEntities(input) {
+  return String(input || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&#038;/g, "&")
+    .replace(/&#8211;|&ndash;/g, "-")
+    .replace(/&#8212;|&mdash;/g, "-")
+    .replace(/&#8217;|&rsquo;/g, "'")
+    .replace(/&quot;|&#8220;|&#8221;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function extractLocation(title) {
+  for (const loc of KNOWN_LOCATIONS) {
+    if (title.includes(loc)) return loc;
+  }
+  return "";
+}
+
+function buildOverview(showId, location) {
+  if (showId === "hunger_games") {
+    return "飢餓遊戲全員挑戰飢餓指數與高難度關卡！充飢美食與殘酷淘汰賽全面引爆！";
+  }
+  if (showId === "all_stars") {
+    return "紅藍兩隊頂尖對決！挑戰各項體育極限，爭奪榮譽總冠軍！";
+  }
+  if (showId === "super_ent") {
+    return "憲哥與Sandy父女聯手主持！麻辣話題與演藝圈八卦獨家大揭密！";
+  }
+  if (showId === "hot_shop") {
+    return "沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！";
+  }
+  return `玩很大全員前進${location || "台灣"}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！`;
+}
+
 function parseUpstreamEpisodes(html, showId, showName) {
   const lcpMatch = html.match(/<ul\s+class=["'][^"']*lcp_catlist[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i);
   const articleMatches = !lcpMatch
@@ -25,16 +67,18 @@ function parseUpstreamEpisodes(html, showId, showName) {
   const filterKeyword = showId === "mr_player" ? "玩很大" : showName;
 
   while ((match = linkRegex.exec(targetHtml)) !== null) {
-    const rawUrl = match[1];
-    const rawTitle = match[2].replace(/<[^>]+>/g, "").trim();
+    const rawUrl = decodeHtmlEntities(match[1]).trim();
+    const rawTitle = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, "")).trim();
     if (!rawUrl.startsWith("http") || !rawTitle || seen.has(rawUrl)) continue;
     if (filterKeyword && !rawTitle.includes(filterKeyword)) continue;
     seen.add(rawUrl);
 
     const dateMatch = rawTitle.match(/\d{4}-\d{2}-\d{2}/);
     const date = dateMatch ? dateMatch[0] : "";
+    const location = extractLocation(rawTitle);
     const cleanUrl = rawUrl.endsWith("/") ? rawUrl : rawUrl + "/";
-    const thumbUrl = `/api/thumbnail?date=${encodeURIComponent(date)}&title=${encodeURIComponent(rawTitle)}&id=${encodeURIComponent(rawUrl)}`;
+    const thumbUrl = `/api/thumbnail?date=${encodeURIComponent(date)}&title=${encodeURIComponent(rawTitle)}&id=${encodeURIComponent(rawUrl)}&show=${encodeURIComponent(showId)}`;
+    const tags = [location, showName || "台灣綜藝", "熱門推薦"].filter(Boolean);
 
     episodes.push({
       id: rawUrl,
@@ -43,13 +87,15 @@ function parseUpstreamEpisodes(html, showId, showName) {
       url: rawUrl,
       showId,
       showName,
-      duration: "1小時 48分",
+      overview: buildOverview(showId, location),
+      tags,
+      duration: "1小時 45分",
       backdrop: thumbUrl,
       poster: thumbUrl,
       parts: [
         { label: "Part 1", streamUrl: "", fallbackStreamUrl: "", url: cleanUrl, duration: "35分" },
         { label: "Part 2", streamUrl: "", fallbackStreamUrl: "", url: `${cleanUrl}2/`, duration: "35分" },
-        { label: "Part 3", streamUrl: "", fallbackStreamUrl: "", url: `${cleanUrl}3/`, duration: "38分" }
+        { label: "Part 3", streamUrl: "", fallbackStreamUrl: "", url: `${cleanUrl}3/`, duration: "35分" }
       ]
     });
   }

@@ -12,6 +12,8 @@ export interface EpisodeItem {
   url: string;
   showId?: string;
   showName?: string;
+  overview?: string;
+  tags?: string[];
   duration?: string;
   poster?: string;
   parts: EpisodePart[];

@@ -76,7 +76,8 @@ void main() {
       expect(find.byIcon(Icons.history), findsNothing);
       expect(find.byTooltip('我的收藏'), findsNothing);
       expect(find.byTooltip('觀看紀錄'), findsNothing);
-      expect(find.byIcon(Icons.refresh), findsOneWidget);
+      expect(find.byIcon(Icons.refresh), findsNothing);
+      expect(find.byTooltip('設定與關於'), findsOneWidget);
 
       // 2. Normal phone screen (390px width): Displays full 'dTV STEAMS' brand logo
       tester.view.physicalSize = const Size(390, 844);

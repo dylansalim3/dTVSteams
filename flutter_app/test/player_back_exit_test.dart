@@ -266,5 +266,151 @@ void main() {
       expect(find.byIcon(Icons.forward_10), findsNothing);
       expect(find.textContaining('1080p'), findsNothing);
     });
+
+    testWidgets('Auto-PiP disables when navigating to a non-player page route and re-enables on return',
+        (WidgetTester tester) async {
+      final testEp = CatalogEpisode(
+        id: 'https://example.com/player_route_pip_test',
+        title: '綜藝玩很大 2026-11-08 路由切換測試',
+        date: '2026-11-08',
+        url: 'https://example.com/player_route_pip_test',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://example.com/part1', streamUrl: 'https://example.com/stream.m3u8'),
+        ],
+      );
+
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navKey,
+        navigatorObservers: [appRouteObserver],
+        home: NativePlayerScreen(episode: testEp, initialPartIndex: 0),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isTrue,
+      );
+
+      // Push a non-player page route on top of the player (e.g., Downloads / History)
+      pipCalls.clear();
+      navKey.currentState!.push(
+        MaterialPageRoute(
+          builder: (ctx) => Scaffold(
+            body: Center(
+              child: ElevatedButton(
+                onPressed: () => Navigator.of(ctx).pop(),
+                child: const Text('Back to Player'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isFalse,
+      );
+
+      // Pop back to player -> auto-PiP re-enables
+      pipCalls.clear();
+      await tester.tap(find.text('Back to Player'));
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isTrue,
+      );
+    });
+
+    testWidgets('Auto-PiP disables in audio-only radio mode and re-enables when returning to video mode',
+        (WidgetTester tester) async {
+      final testEp = CatalogEpisode(
+        id: 'https://example.com/player_radio_pip_test',
+        title: '綜藝玩很大 2026-11-08 廣播模式測試',
+        date: '2026-11-08',
+        url: 'https://example.com/player_radio_pip_test',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://example.com/part1', streamUrl: 'https://example.com/stream.m3u8'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorObservers: [appRouteObserver],
+        home: NativePlayerScreen(episode: testEp, initialPartIndex: 0),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isTrue,
+      );
+
+      pipCalls.clear();
+      await tester.tap(find.byIcon(Icons.headphones_outlined));
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isFalse,
+      );
+
+      pipCalls.clear();
+      await tester.tap(find.text('返回視訊模式 (Return to Video)'));
+      await tester.pumpAndSettle();
+
+      expect(
+        pipCalls.where((c) => c.method == 'setAutoPip').last.arguments['enabled'],
+        isTrue,
+      );
+    });
+
+    testWidgets('Replacing NativePlayerScreen preserves auto-PiP enabled for the new player',
+        (WidgetTester tester) async {
+      final ep1 = CatalogEpisode(
+        id: 'https://example.com/player_replace_1',
+        title: 'Episode 1',
+        date: '2026-11-08',
+        url: 'https://example.com/player_replace_1',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://example.com/p1', streamUrl: 'https://example.com/s1.m3u8'),
+        ],
+      );
+      final ep2 = CatalogEpisode(
+        id: 'https://example.com/player_replace_2',
+        title: 'Episode 2',
+        date: '2026-11-09',
+        url: 'https://example.com/player_replace_2',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://example.com/p2', streamUrl: 'https://example.com/s2.m3u8'),
+        ],
+      );
+
+      final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(MaterialApp(
+        navigatorKey: navKey,
+        navigatorObservers: [appRouteObserver],
+        home: NativePlayerScreen(episode: ep1, initialPartIndex: 0),
+      ));
+      await tester.pumpAndSettle();
+
+      pipCalls.clear();
+      navKey.currentState!.pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => NativePlayerScreen(episode: ep2, initialPartIndex: 0),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final autoPipValues = pipCalls
+          .where((c) => c.method == 'setAutoPip')
+          .map((c) => c.arguments['enabled'] as bool)
+          .toList();
+      expect(autoPipValues, isNotEmpty);
+      expect(autoPipValues.last, isTrue);
+    });
   });
 }

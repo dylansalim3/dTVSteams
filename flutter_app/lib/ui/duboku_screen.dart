@@ -6,6 +6,8 @@ import '../duboku/duboku_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
+import '../services/update_manager.dart';
+import 'about_update_dialog.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
@@ -38,6 +40,7 @@ class _DubokuScreenState extends State<DubokuScreen> {
 
   late final DubokuService _service;
   final DownloadManager _downloadManager = DownloadManager();
+  final UpdateManager _updateManager = UpdateManager();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
 
@@ -64,6 +67,7 @@ class _DubokuScreenState extends State<DubokuScreen> {
     super.initState();
     _service = widget.service ?? DubokuService();
     _downloadManager.init();
+    _updateManager.init();
     final initialQuery = widget.initialSearchQuery?.trim() ?? '';
     if (initialQuery.isNotEmpty) {
       _mode = _DubokuBrowseMode.search;
@@ -336,19 +340,19 @@ class _DubokuScreenState extends State<DubokuScreen> {
     }
   }
 
-  void _refreshCurrent() {
+  Future<void> _refreshCurrent() async {
     switch (_mode) {
       case _DubokuBrowseMode.home:
-        _loadHome(forceRefresh: true);
+        await _loadHome(forceRefresh: true);
         break;
       case _DubokuBrowseMode.updates:
-        _loadUpdates(forceRefresh: true);
+        await _loadUpdates(forceRefresh: true);
         break;
       case _DubokuBrowseMode.category:
-        _loadCategoryPage(_currentPage, forceRefresh: true);
+        await _loadCategoryPage(_currentPage, forceRefresh: true);
         break;
       case _DubokuBrowseMode.search:
-        _loadSearchPage(_currentPage, forceRefresh: true);
+        await _loadSearchPage(_currentPage, forceRefresh: true);
         break;
     }
   }
@@ -563,135 +567,189 @@ class _DubokuScreenState extends State<DubokuScreen> {
       _DubokuBrowseMode.search => '搜尋：$_activeSearchQuery',
     };
 
-    const btnConstraints = BoxConstraints(minWidth: 32, minHeight: 32);
-    final compactStyle = IconButton.styleFrom(
-      padding: EdgeInsets.zero,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      minimumSize: Size.zero,
-    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenWidth = constraints.maxWidth;
+        final isCompact = screenWidth < 370;
+        final isMedium = screenWidth < 430;
+        final btnConstraints = BoxConstraints(
+          minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
+          minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
+        );
+        final iconBtnStyle = IconButton.styleFrom(
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          minimumSize: Size.zero,
+        );
 
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.surfaceSecondary,
-        border: Border(bottom: BorderSide(color: AppColors.borderSeparator)),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs, vertical: AppSpacing.sm),
-      child: Row(
-        children: [
-          IconButton(
-            style: compactStyle,
-            constraints: btnConstraints,
-            icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: AppColors.textPrimary),
-            tooltip: '返回',
-            onPressed: () => Navigator.of(context).pop(),
+        return Container(
+          decoration: BoxDecoration(
+            color: AppColors.surfaceSecondary,
+            border: Border(bottom: BorderSide(color: AppColors.borderSeparator)),
           ),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-            decoration: BoxDecoration(
-              color: AppColors.accent,
-              borderRadius: BorderRadius.circular(AppRadius.badge),
-            ),
-            child: Text(
-              '獨播庫',
-              style: AppType.caption1Semibold.copyWith(
-                color: AppColors.onAccent,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 8.0 : (isMedium ? 12.0 : 16.0),
+            vertical: 10.0,
           ),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: Text(
-              subtitle,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: AppType.body2Medium.copyWith(color: AppColors.textSecondary),
-            ),
-          ),
-          IconButton(
-            style: compactStyle,
-            constraints: btnConstraints,
-            icon: Icon(
-              _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
-              size: 19,
-              color: _showSearchBar || _activeSearchQuery.isNotEmpty
-                  ? AppColors.accentForeground
-                  : AppColors.textSecondary,
-            ),
-            tooltip: '搜尋獨播庫',
-            onPressed: () => setState(() => _showSearchBar = !_showSearchBar),
-          ),
-          IconButton(
-            key: const Key('duboku_bookmarks_nav_btn'),
-            style: compactStyle,
-            constraints: btnConstraints,
-            icon: Icon(Icons.favorite_border_rounded, size: 19, color: AppColors.textSecondary),
-            tooltip: '獨播庫收藏',
-            onPressed: () => _openDubokuLibrary(1),
-          ),
-          IconButton(
-            key: const Key('duboku_history_nav_btn'),
-            style: compactStyle,
-            constraints: btnConstraints,
-            icon: Icon(Icons.history_rounded, size: 19, color: AppColors.textSecondary),
-            tooltip: '獨播庫觀看紀錄',
-            onPressed: () => _openDubokuLibrary(2),
-          ),
-          ListenableBuilder(
-            listenable: _downloadManager,
-            builder: (context, _) {
-              final activeCount = _downloadManager.activeDownloads
-                  .where((i) => i.showId == 'dbku' || i.episodeId.startsWith('dbku_'))
-                  .length;
-              return Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  IconButton(
-                    key: const Key('duboku_downloads_nav_btn'),
-                    style: compactStyle,
-                    constraints: btnConstraints,
-                    icon: Icon(Icons.folder_special_outlined, size: 19, color: AppColors.textSecondary),
-                    tooltip: '獨播庫下載庫',
-                    onPressed: () => _openDubokuLibrary(0),
-                  ),
-                  if (activeCount > 0)
-                    Positioned(
-                      top: 2,
-                      right: 2,
-                      child: IgnorePointer(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                          decoration: BoxDecoration(
-                            color: AppColors.accent,
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                          ),
-                          constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                          alignment: Alignment.center,
-                          child: Text(
-                            activeCount > 99 ? '99+' : '$activeCount',
-                            style: TextStyle(
-                              color: AppColors.onAccent,
-                              fontSize: 9.5,
-                              fontWeight: FontWeight.w700,
-                              height: 1.1,
-                            ),
-                          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: btnConstraints.minWidth,
+                      height: btnConstraints.minHeight,
+                      child: IconButton(
+                        style: iconBtnStyle,
+                        padding: EdgeInsets.zero,
+                        constraints: btnConstraints,
+                        icon: Icon(Icons.arrow_back_ios_new_rounded, size: 18, color: AppColors.textPrimary),
+                        tooltip: '返回',
+                        onPressed: () => Navigator.of(context).pop(),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: AppColors.accent,
+                        borderRadius: BorderRadius.circular(AppRadius.badge),
+                      ),
+                      child: Text(
+                        '獨播庫',
+                        style: AppType.caption1Semibold.copyWith(
+                          color: AppColors.onAccent,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
+                    SizedBox(width: isCompact ? 6 : 10),
+                    Flexible(
+                      child: Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.body2Medium.copyWith(color: AppColors.textSecondary),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: btnConstraints.minWidth,
+                    height: btnConstraints.minHeight,
+                    child: IconButton(
+                      key: const Key('duboku_search_nav_btn'),
+                      style: iconBtnStyle,
+                      padding: EdgeInsets.zero,
+                      constraints: btnConstraints,
+                      icon: Icon(
+                        _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
+                        size: 20,
+                        color: _showSearchBar || _activeSearchQuery.isNotEmpty
+                            ? AppColors.accentForeground
+                            : AppColors.textSecondary,
+                      ),
+                      tooltip: '搜尋獨播庫',
+                      onPressed: () => setState(() => _showSearchBar = !_showSearchBar),
+                    ),
+                  ),
+                  ListenableBuilder(
+                    listenable: _downloadManager,
+                    builder: (context, _) {
+                      final activeCount = _downloadManager.activeDownloads
+                          .where((i) => i.showId == 'dbku' || i.episodeId.startsWith('dbku_'))
+                          .length;
+                      final downloadedCount = _downloadManager.completedDownloads
+                          .where((i) => i.showId == 'dbku' || i.episodeId.startsWith('dbku_'))
+                          .length;
+                      return Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          SizedBox(
+                            width: btnConstraints.minWidth,
+                            height: btnConstraints.minHeight,
+                            child: IconButton(
+                              key: const Key('duboku_downloads_nav_btn'),
+                              style: iconBtnStyle,
+                              padding: EdgeInsets.zero,
+                              constraints: btnConstraints,
+                              icon: Icon(
+                                Icons.folder_special,
+                                size: 20,
+                                color: (activeCount > 0 || downloadedCount > 0)
+                                    ? AppColors.accentForeground
+                                    : AppColors.textSecondary,
+                              ),
+                              tooltip: '下載庫',
+                              onPressed: () => _openDubokuLibrary(0),
+                            ),
+                          ),
+                          if (activeCount > 0)
+                            Positioned(
+                              top: 2,
+                              right: 2,
+                              child: IgnorePointer(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.accent,
+                                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                                  ),
+                                  constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    activeCount > 99 ? '99+' : '$activeCount',
+                                    style: TextStyle(
+                                      color: AppColors.onAccent,
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w700,
+                                      height: 1.1,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      );
+                    },
+                  ),
+                  ListenableBuilder(
+                    listenable: _updateManager,
+                    builder: (context, _) {
+                      return SizedBox(
+                        width: btnConstraints.minWidth,
+                        height: btnConstraints.minHeight,
+                        child: IconButton(
+                          key: const Key('duboku_settings_nav_btn'),
+                          style: iconBtnStyle,
+                          padding: EdgeInsets.zero,
+                          constraints: btnConstraints,
+                          icon: Icon(
+                            _updateManager.updateAvailable
+                                ? Icons.system_update_alt
+                                : Icons.settings_outlined,
+                            size: 20,
+                            color: _updateManager.updateAvailable
+                                ? AppColors.accentForeground
+                                : AppColors.textSecondary,
+                          ),
+                          tooltip: '設定與關於',
+                          onPressed: () => AboutUpdateDialog.show(context, _updateManager),
+                        ),
+                      );
+                    },
+                  ),
                 ],
-              );
-            },
+              ),
+            ],
           ),
-          IconButton(
-            style: compactStyle,
-            constraints: btnConstraints,
-            icon: Icon(Icons.refresh_rounded, size: 19, color: AppColors.textSecondary),
-            tooltip: '重新整理',
-            onPressed: _refreshCurrent,
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -1051,9 +1109,10 @@ class _DubokuScreenState extends State<DubokuScreen> {
 
         return RefreshIndicator(
           color: AppColors.accent,
-          onRefresh: () async => _refreshCurrent(),
+          onRefresh: _refreshCurrent,
           child: CustomScrollView(
             controller: _scrollController,
+            physics: const AlwaysScrollableScrollPhysics(),
             slivers: [
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.xs, AppSpacing.lg, AppSpacing.md),
@@ -1094,9 +1153,10 @@ class _DubokuScreenState extends State<DubokuScreen> {
 
     return RefreshIndicator(
       color: AppColors.accent,
-      onRefresh: () async => _refreshCurrent(),
+      onRefresh: _refreshCurrent,
       child: ListView.builder(
         controller: _scrollController,
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         itemCount: _sections.length,
         itemBuilder: (context, sectionIdx) {

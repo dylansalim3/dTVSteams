@@ -51,6 +51,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        autoPipEnabled = false
+        pipIsPlaying = false
+        updatePipParamsIfNeeded()
         registerPipActionReceiver()
         pipChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PIP_CHANNEL)
         pipChannel?.setMethodCallHandler { call, result ->
@@ -601,7 +604,8 @@ class MainActivity : FlutterActivity() {
     private fun updatePipParamsIfNeeded() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val shouldUpdate = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            isInPictureInPictureMode || autoPipEnabled
+            // Always update on Android 12+ so setAutoEnterEnabled(false) clears any cached auto-PiP state
+            true
         } else {
             isInPictureInPictureMode
         }
@@ -614,6 +618,9 @@ class MainActivity : FlutterActivity() {
 
     private fun enterPipMode(): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (isInPictureInPictureMode || isFinishing || isDestroyed) {
+                return false
+            }
             try {
                 return enterPictureInPictureMode(buildPipParams())
             } catch (e: Exception) {
@@ -623,18 +630,29 @@ class MainActivity : FlutterActivity() {
         return false
     }
 
+    override fun onResume() {
+        super.onResume()
+        updatePipParamsIfNeeded()
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (autoPipEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        // Android 12+ (API 31+) handles auto-PiP via PictureInPictureParams.setAutoEnterEnabled(autoPipEnabled)
+        // so launching external activities (e.g. Share, File Picker) won't falsely force PiP.
+        if (autoPipEnabled &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
+            !isInPictureInPictureMode &&
+            !isFinishing &&
+            !isDestroyed
+        ) {
             enterPipMode()
         }
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration?) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        if (isInPictureInPictureMode) {
-            updatePipParamsIfNeeded()
-        }
+        updatePipParamsIfNeeded()
         pipChannel?.invokeMethod("onPipModeChanged", isInPictureInPictureMode)
     }
 

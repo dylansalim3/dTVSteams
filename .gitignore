@@ -8,6 +8,7 @@ dist/
 build/
 coverage/
 .gradle/
+src-tauri/target/
 *.apk
 checksums-sha256.txt
 

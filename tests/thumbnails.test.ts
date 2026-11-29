@@ -5,12 +5,12 @@ import path from "node:path";
 import { generateEpisodeThumbnailSvg } from "../scripts/thumbnail-generator.mjs";
 
 describe("Episode Thumbnails System Integrity", () => {
-  const tvCatalogPath = path.resolve(__dirname, "../tv-web/catalog.json");
-  const tvCatalog = JSON.parse(fs.readFileSync(tvCatalogPath, "utf-8"));
+  const publicCatalogPath = path.resolve(__dirname, "../public/catalog.json");
+  const publicCatalog = JSON.parse(fs.readFileSync(publicCatalogPath, "utf-8"));
 
-  it("ensures tv-web catalog has no broken tmdb or generic preview.png thumbnails", () => {
-    expect(tvCatalog.episodes.length).toBeGreaterThan(0);
-    for (const ep of tvCatalog.episodes) {
+  it("ensures public catalog has no broken tmdb or generic preview.png thumbnails", () => {
+    expect(publicCatalog.episodes.length).toBeGreaterThan(0);
+    for (const ep of publicCatalog.episodes) {
       expect(ep.poster).toBeDefined();
       expect(ep.poster).not.toContain("tmdb.org");
       expect(ep.poster).not.toContain("preview.png");
@@ -18,20 +18,21 @@ describe("Episode Thumbnails System Integrity", () => {
       expect(ep.backdrop).not.toContain("tmdb.org");
       expect(ep.backdrop).not.toContain("preview.png");
 
-      const filePath = path.resolve(__dirname, "../tv-web", ep.poster.replace(/^\.\//, ""));
-      expect(fs.existsSync(filePath), `TV thumbnail file missing: ${filePath}`).toBe(true);
+      const filePath = path.resolve(__dirname, "../public", ep.poster.replace(/^\.\//, ""));
+      expect(fs.existsSync(filePath), `Thumbnail file missing: ${filePath}`).toBe(true);
       const content = fs.readFileSync(filePath, "utf-8");
       expect(content).toContain("<svg");
       expect(content).toContain("綜藝玩很大");
     }
   });
 
-  it("ensures legacy normal web-app directory is removed and dist/react contains hydrated catalog", () => {
+  it("ensures legacy web-app and tv-web directories are removed and dist contains hydrated catalog", () => {
     expect(fs.existsSync(path.resolve(__dirname, "../web-app"))).toBe(false);
-    const reactCatalogPath = path.resolve(__dirname, "../dist/react/catalog.json");
-    if (fs.existsSync(reactCatalogPath)) {
-      const reactCatalog = JSON.parse(fs.readFileSync(reactCatalogPath, "utf-8"));
-      expect(reactCatalog.episodes.length).toBeGreaterThan(0);
+    expect(fs.existsSync(path.resolve(__dirname, "../tv-web"))).toBe(false);
+    const distCatalogPath = path.resolve(__dirname, "../dist/catalog.json");
+    if (fs.existsSync(distCatalogPath)) {
+      const distCatalog = JSON.parse(fs.readFileSync(distCatalogPath, "utf-8"));
+      expect(distCatalog.episodes.length).toBeGreaterThan(0);
     }
   });
 
@@ -50,8 +51,8 @@ describe("Episode Thumbnails System Integrity", () => {
     expect(svg).toContain("1080P HD");
   });
 
-  it("provides reliable fallback thumbnail thumb-default.svg in tv-web", () => {
-    const defaultTv = path.resolve(__dirname, "../tv-web/media/thumb-default.svg");
-    expect(fs.existsSync(defaultTv)).toBe(true);
+  it("provides reliable fallback thumbnail thumb-default.svg in public", () => {
+    const defaultThumb = path.resolve(__dirname, "../public/media/thumb-default.svg");
+    expect(fs.existsSync(defaultThumb)).toBe(true);
   });
 });

@@ -2,12 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
 
-const catalog = JSON.parse(fs.readFileSync("tv-web/catalog.json", "utf-8"));
+const catalog = JSON.parse(fs.readFileSync("public/catalog.json", "utf-8"));
 
 const dirs = [
-  "tv-web/media/thumbnails",
-  "dist/react/media/thumbnails",
-  "dist/tv-web/media/thumbnails"
+  "public/media/thumbnails",
+  "dist/media/thumbnails"
 ];
 
 dirs.forEach(d => fs.mkdirSync(d, { recursive: true }));
@@ -18,7 +17,7 @@ const defaultSvg = generateEpisodeThumbnailSvg({
   date: "最新播出",
   id: "default"
 });
-fs.writeFileSync("tv-web/media/thumb-default.svg", defaultSvg, "utf-8");
+fs.writeFileSync("public/media/thumb-default.svg", defaultSvg, "utf-8");
 
 // 2. Generate per-episode SVGs for the 10 catalog episodes
 catalog.episodes.forEach((ep) => {

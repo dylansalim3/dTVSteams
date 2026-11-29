@@ -1,0 +1,438 @@
+// @vitest-environment jsdom
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import React from "react";
+import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
+import { App } from "../src/react/demo.js";
+import { TripleCircleDownloadButton } from "../src/react/TripleCircleDownloadButton.js";
+import { ShareQrCode } from "../src/react/ShareQrCode.js";
+import {
+  resetPlatformCache,
+  isTauri,
+  formatSpeedCompact,
+  formatDownloadEta,
+} from "../src/react/platform.js";
+
+describe("Tauri Desktop Parity Mode (src/react)", () => {
+  let invokeMock: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    localStorage.clear();
+    document.documentElement.className = "dark";
+    resetPlatformCache();
+    window.scrollTo = vi.fn();
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+
+    invokeMock = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      switch (cmd) {
+        case "get_media_server_port":
+          return 45123;
+        case "fetch_channel_page":
+          return {
+            ok: true,
+            totalPages: 64,
+            episodes: [
+              {
+                id: "https://srgoideas.com/desktop-ep-1/",
+                title: "綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯",
+                date: "2026-11-28",
+                url: "https://srgoideas.com/desktop-ep-1/",
+                showId: "mr_player",
+                showName: "綜藝玩很大",
+                parts: [
+                  { label: "Part 1", url: "https://srgoideas.com/desktop-ep-1/" },
+                  { label: "Part 2", url: "https://srgoideas.com/desktop-ep-1/2/" },
+                ],
+              },
+            ],
+          };
+        case "fetch_episode_parts":
+          return [
+            { label: "Part 1", url: "https://srgoideas.com/desktop-ep-1/" },
+            { label: "Part 2", url: "https://srgoideas.com/desktop-ep-1/2/" },
+            { label: "Part 3", url: "https://srgoideas.com/desktop-ep-1/3/" },
+          ];
+        case "list_downloads":
+          return [
+            {
+              id: "https://srgoideas.com/desktop-ep-1/::0",
+              episodeId: "https://srgoideas.com/desktop-ep-1/",
+              episodeTitle: "綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯",
+              showId: "mr_player",
+              showName: "綜藝玩很大",
+              partIndex: 0,
+              partLabel: "Part 1",
+              partUrl: "https://srgoideas.com/desktop-ep-1/",
+              localFilePath: "C:/Users/Dylan/Downloads/dTVSteams/part1.mp4",
+              date: "2026-11-28",
+              totalBytes: 200 * 1024 * 1024,
+              downloadedBytes: 100 * 1024 * 1024,
+              status: "downloading",
+              speedBytesPerSec: 2 * 1024 * 1024,
+              updatedAt: Date.now(),
+            },
+            {
+              id: "https://srgoideas.com/desktop-ep-1/::1",
+              episodeId: "https://srgoideas.com/desktop-ep-1/",
+              episodeTitle: "綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯",
+              showId: "mr_player",
+              showName: "綜藝玩很大",
+              partIndex: 1,
+              partLabel: "Part 2",
+              partUrl: "https://srgoideas.com/desktop-ep-1/2/",
+              localFilePath: "C:/Users/Dylan/Downloads/dTVSteams/part2.mp4",
+              date: "2026-11-28",
+              totalBytes: 120 * 1024 * 1024,
+              downloadedBytes: 120 * 1024 * 1024,
+              status: "completed",
+              speedBytesPerSec: 0,
+              updatedAt: Date.now(),
+            },
+          ];
+        case "pause_all_downloads":
+        case "delete_all_downloads":
+          return [];
+        case "reveal_downloaded_file":
+        case "set_keep_screen_awake":
+          return true;
+        case "get_desktop_settings":
+          return {
+            downloadDir: "C:/Users/Dylan/Downloads/dTVSteams",
+            themeId: "boardui",
+            brightness: "dark",
+            autoPlayNext: true,
+            keepScreenAwake: true,
+          };
+        case "update_desktop_settings":
+          return {
+            downloadDir: "C:/Users/Dylan/Downloads/dTVSteams",
+            themeId: "boardui",
+            brightness: "dark",
+            autoPlayNext: true,
+            keepScreenAwake: true,
+            ...(args?.patch as Record<string, unknown> | undefined),
+          };
+        case "get_user_data":
+          return {
+            favorites: [],
+            history: [],
+            searchHistory: [],
+          };
+        case "import_legacy_user_data":
+          return (
+            (args?.payload as Record<string, unknown>) || {
+              favorites: [],
+              history: [],
+              searchHistory: [],
+            }
+          );
+        case "save_favorites_list":
+          return (args?.favorites as unknown[]) || [];
+        case "save_search_history_list":
+          return (args?.searchHistory as unknown[]) || [];
+        case "clear_all_history_entries":
+          return [];
+        case "get_storage_info":
+          return {
+            downloadDir: "D:/CustomDownloads/dTVSteams",
+            defaultDownloadDir: "C:/Users/Dylan/Downloads/dTVSteams",
+            isUsingCustomDir: true,
+            availableBytes: 50 * 1024 * 1024 * 1024,
+            totalBytes: 256 * 1024 * 1024 * 1024,
+          };
+        case "reset_download_directory":
+          return {
+            downloadDir: "C:/Users/Dylan/Downloads/dTVSteams",
+            themeId: "boardui",
+            brightness: "dark",
+            autoPlayNext: true,
+            keepScreenAwake: true,
+          };
+        case "enqueue_episode_downloads":
+          return [];
+        case "check_desktop_update":
+          return {
+            currentVersion: "1.5.0",
+            latestVersion: "1.6.0",
+            releaseTitle: "v1.6.0 Desktop",
+            releaseNotes: "Desktop release",
+            downloadUrl: "https://github.com/dylansalim3/dTVSteams/releases/download/v1.6.0/dTVSteams.exe",
+            releaseHtmlUrl: "https://github.com/dylansalim3/dTVSteams/releases/latest",
+            hasUpdate: true,
+          };
+        case "download_and_open_installer":
+          return "C:/Users/Dylan/Downloads/dTVSteams/dTVSteams.exe";
+        case "plugin:event|listen":
+          return 1;
+        default:
+          return null;
+      }
+    });
+
+    (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+      unregisterListener: vi.fn(),
+    };
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: invokeMock,
+      transformCallback: () => 1,
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { label: "main" },
+      },
+    };
+  });
+
+  afterEach(() => {
+    cleanup();
+    delete (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__;
+    delete (window as unknown as Record<string, unknown>).__TAURI_EVENT_PLUGIN_INTERNALS__;
+    vi.restoreAllMocks();
+  });
+
+  it("mirrors Mobile Feed -> Theater Player flow, 3-button Header, Card Share & Part Badges, Volume/Vinyl HUD, Storage Reset, and Confirmations", async () => {
+    expect(isTauri()).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(/宜蘭 桌面版測試特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Mobile 3-button Header on Desktop (no Web Light/Dark toggle button cluttering header)
+    expect(screen.queryByRole("button", { name: "切換為淺色模式" })).toBeNull();
+    expect(screen.getByRole("button", { name: "桌面設定與主題" })).toBeTruthy();
+
+    // Desktop starts cleanly on Catalog Feed without pinned inline player
+    expect(screen.queryByLabelText("影片播放器")).toBeNull();
+
+    // Episode Card shows granular downloaded pill & per-part statuses & per-card Share button
+    expect(screen.getByText("已載 1/2")).toBeTruthy();
+    expect(screen.getByText("Part 1 50%")).toBeTruthy();
+    expect(screen.getByText("Part 2 (已下載)")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "分享 綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯" }),
+    ).toBeTruthy();
+
+    // Startup update banner renders automatically when check_desktop_update finds a newer release
+    await waitFor(() => {
+      expect(screen.getByText(/發現桌面新版本 v1\.6\.0/)).toBeTruthy();
+    });
+
+    // Dynamic fetch_episode_parts expands episode parts to Part 3
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(([cmd]) => cmd === "fetch_episode_parts"),
+      ).toBe(true);
+      expect(screen.getAllByText(/Part 3/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Click episode card to push Desktop Theater Player view
+    fireEvent.click(screen.getByText(/2026-11-28 宜蘭 桌面版測試特輯/));
+    await waitFor(() => {
+      expect(screen.getByLabelText("影片播放器")).toBeTruthy();
+      const videoEl = container.querySelector("video");
+      expect(videoEl?.getAttribute("src")).toContain("http://127.0.0.1:45123/stream?");
+    });
+
+    // Theater Top HUD actions (Back, Mini Always-on-Top PiP, Download status, Favorite, Share, Settings)
+    expect(screen.getByRole("button", { name: "返回集數清單" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "置頂小窗播放" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "分段下載中" })).toBeTruthy();
+
+    // ArrowUp / ArrowDown volume adjustment shows desktop Volume HUD
+    fireEvent.keyDown(window, { key: "ArrowDown" });
+    await waitFor(() => {
+      expect(screen.getByText("90%")).toBeTruthy();
+    });
+
+    // Audio-Only Vinyl + Waveform mode inside Theater Player
+    fireEvent.click(screen.getByRole("button", { name: "開啟聽劇模式" }));
+    expect(screen.getByTestId("audio-only-radio-overlay")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "返回視訊畫面" }));
+
+    // Exit Theater back to Feed
+    fireEvent.click(screen.getByRole("button", { name: "返回集數清單" }));
+    expect(screen.queryByLabelText("影片播放器")).toBeNull();
+
+    // Open Library -> Offline Downloads tab -> verify Storage Summary, Reset button, speed, bulk actions & Play completed Part 2
+    fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
+    expect(screen.getByText("本機離線空間")).toBeTruthy();
+    expect(screen.getByText(/已下載 \(120\.0 MB\)/)).toBeTruthy();
+    expect(screen.getByText(/2\.0 MB\/s/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "還原預設" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "全部暫停" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "全部刪除" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "在資料夾中顯示檔案" }));
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "reveal_downloaded_file"),
+    ).toBe(true);
+
+    // Play completed offline Part 2 re-opens Theater pointing at /local?id=
+    fireEvent.click(screen.getByRole("button", { name: "離線播放" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("影片播放器")).toBeTruthy();
+      expect(screen.getByText("離線本機播放")).toBeTruthy();
+      const videoEl = container.querySelector("video");
+      expect(videoEl?.getAttribute("src")).toContain("http://127.0.0.1:45123/local?id=");
+    });
+
+    // Open Share Modal from Theater HUD -> verify QR Code & local file reveal action
+    fireEvent.click(screen.getByRole("button", { name: "分享此集影片" }));
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "集數分享 QR Code" })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "在資料夾中顯示離線檔" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "關閉分享視窗" }));
+
+    // Open Desktop Settings modal -> verify 21 themes, keepScreenAwake toggle, Sleep Timer row, Storage Reset, & update check
+    fireEvent.click(screen.getByRole("button", { name: "桌面設定與主題" }));
+    await waitFor(() => {
+      expect(screen.getByText("主題色系 (21 款)")).toBeTruthy();
+      expect(screen.getByText("可用空間：50.0 GB")).toBeTruthy();
+      expect(screen.getByText("睡眠定時器 (Sleep Timer)")).toBeTruthy();
+      expect(screen.getByRole("switch", { name: "切換播放時保持螢幕恆亮" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "還原預設" }));
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(([cmd]) => cmd === "reset_download_directory"),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("switch", { name: "切換播放時保持螢幕恆亮" }));
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "update_desktop_settings" &&
+            (args as { patch?: { keepScreenAwake?: boolean } })?.patch?.keepScreenAwake === false,
+        ),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "檢查更新" }));
+    await waitFor(() => {
+      expect(screen.getByText(/發現新版本 v1\.6\.0/)).toBeTruthy();
+    });
+  });
+
+  it("migrates legacy localStorage favorites, history, and search history into native storage and confirms Clear All Favorites", async () => {
+    localStorage.setItem(
+      "dtv_favorites",
+      JSON.stringify([
+        {
+          id: "https://srgoideas.com/legacy-fav/",
+          title: "綜藝玩很大 2026-10-01 舊版收藏",
+          date: "2026-10-01",
+          url: "https://srgoideas.com/legacy-fav/",
+          parts: [{ label: "Part 1", url: "https://srgoideas.com/legacy-fav/" }],
+        },
+      ]),
+    );
+    localStorage.setItem("dtv_search_history", JSON.stringify(["澎湖"]));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(([cmd]) => cmd === "import_legacy_user_data"),
+      ).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
+    fireEvent.click(screen.getByRole("radio", { name: /我的收藏/ }));
+    expect(screen.getByText("綜藝玩很大 2026-10-01 舊版收藏")).toBeTruthy();
+
+    // Clicking Clear Favorites opens Mobile-style Confirmation Dialog first
+    fireEvent.click(screen.getByRole("button", { name: "清空收藏" }));
+    expect(screen.getByText("清空所有收藏？")).toBeTruthy();
+    fireEvent.click(screen.getAllByRole("button", { name: "清空收藏" }).slice(-1)[0]);
+
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "save_favorites_list" &&
+            Array.isArray((args as { favorites?: unknown[] })?.favorites) &&
+            (args as { favorites: unknown[] }).favorites.length === 0,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("renders TripleCircleDownloadButton segmented progress rings, ShareQrCode SVG, and speed/ETA formatting helpers", async () => {
+    expect(formatSpeedCompact(2.5 * 1024 * 1024)).toBe("2.5 MB/s");
+    expect(formatSpeedCompact(512 * 1024)).toBe("512 KB/s");
+    expect(formatDownloadEta(100, 40, 20)).toBe("剩餘約 3 秒");
+
+    const ep = {
+      id: "ep-1",
+      title: "測試集數",
+      date: "2026-11-28",
+      url: "https://srgoideas.com/ep-1/",
+      parts: [
+        { label: "Part 1", url: "https://srgoideas.com/ep-1/" },
+        { label: "Part 2", url: "https://srgoideas.com/ep-1/2/" },
+      ],
+    };
+
+    const { container } = render(
+      <div>
+        <TripleCircleDownloadButton
+          episode={ep}
+          downloads={[
+            {
+              id: "ep-1::0",
+              episodeId: "ep-1",
+              episodeTitle: "測試集數",
+              showId: "mr_player",
+              showName: "綜藝玩很大",
+              partIndex: 0,
+              partLabel: "Part 1",
+              partUrl: "https://srgoideas.com/ep-1/",
+              localFilePath: "",
+              date: "2026-11-28",
+              totalBytes: 100,
+              downloadedBytes: 100,
+              status: "completed",
+              speedBytesPerSec: 0,
+              updatedAt: 0,
+            },
+            {
+              id: "ep-1::1",
+              episodeId: "ep-1",
+              episodeTitle: "測試集數",
+              showId: "mr_player",
+              showName: "綜藝玩很大",
+              partIndex: 1,
+              partLabel: "Part 2",
+              partUrl: "https://srgoideas.com/ep-1/2/",
+              localFilePath: "",
+              date: "2026-11-28",
+              totalBytes: 100,
+              downloadedBytes: 50,
+              status: "downloading",
+              speedBytesPerSec: 10,
+              updatedAt: 0,
+            },
+          ]}
+          onClick={() => {}}
+        />
+        <ShareQrCode value="https://dtvsteams.pages.dev/?ep=1" />
+      </div>,
+    );
+
+    expect(screen.getByRole("button", { name: /分段下載中/ })).toBeTruthy();
+    expect(container.querySelectorAll("circle").length).toBe(4);
+    await waitFor(() => {
+      expect(screen.getByRole("img", { name: "集數分享 QR Code" })).toBeTruthy();
+    });
+  });
+});

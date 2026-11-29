@@ -6,6 +6,7 @@ import 'catalog/parser.dart';
 import 'catalog/show_channel.dart';
 import 'services/download_manager.dart';
 import 'services/favorites_manager.dart';
+import 'services/pip_manager.dart';
 import 'services/playback_history_manager.dart';
 import 'services/settings_manager.dart';
 import 'services/update_manager.dart';
@@ -40,6 +41,7 @@ class DTVSteamsApp extends StatelessWidget {
           child: MaterialApp(
             title: 'dTVSteams',
             debugShowCheckedModeBanner: false,
+            navigatorObservers: [appRouteObserver],
             theme: ThemeData(
               brightness: AppColors.brightness,
               scaffoldBackgroundColor: AppColors.canvas,
@@ -87,7 +89,6 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isRefreshing = false;
   bool isLoadingPage = false;
   int currentPage = 1;
-  String? refreshStatus;
   CatalogEpisode? selectedEpisode;
 
   // Search & Filter state
@@ -234,7 +235,6 @@ class _HomeScreenState extends State<HomeScreen> {
           setState(() {
             allEpisodes = combined;
             _pageCache[1] = allEpisodes;
-            refreshStatus = '${currentChannel.name} 目錄已更新 (${parsed.length} 部最新集數)';
             currentPage = 1;
           });
         }
@@ -266,7 +266,6 @@ class _HomeScreenState extends State<HomeScreen> {
         allEpisodes = [];
       }
       selectedEpisode = allEpisodes.isNotEmpty ? allEpisodes.first : null;
-      refreshStatus = '已切換至「${newChannel.name}」';
     });
 
     if (_scrollController.hasClients) {
@@ -460,6 +459,89 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     );
                   }),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                    child: Material(
+                      color: AppColors.surfaceRaised,
+                      borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                      child: InkWell(
+                        key: const Key('duboku_entry_button'),
+                        borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _openDuboku();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.lg,
+                            vertical: AppSpacing.md,
+                          ),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                            border: Border.all(color: AppColors.borderSubtle),
+                          ),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: 38,
+                                height: 38,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: AppColors.accentSoft,
+                                  borderRadius: BorderRadius.circular(AppRadius.control),
+                                  border: Border.all(
+                                    color: AppColors.accent.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: const Text('🎬', style: TextStyle(fontSize: 18)),
+                              ),
+                              const SizedBox(width: AppSpacing.md + 2),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            '獨播庫',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppType.headlineMedium.copyWith(fontWeight: FontWeight.w600),
+                                          ),
+                                        ),
+                                        const SizedBox(width: AppSpacing.sm),
+                                        Flexible(
+                                          child: Text(
+                                            'Duboku TV',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: AppType.caption1Regular.copyWith(
+                                              color: AppColors.textSecondary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '港劇 · 陸劇 · 日韓劇 · 台泰劇 · 綜藝 · 電影 · 動漫 · 短劇',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: AppType.caption1Regular.copyWith(
+                                        color: AppColors.textSecondary,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Icon(Icons.chevron_right_rounded, color: AppColors.textSecondary, size: 20),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -489,7 +571,6 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_pageCache.containsKey(page) && _pageCache[page]!.isNotEmpty) {
       setState(() {
         currentPage = page;
-        refreshStatus = '第 $page 頁 (已載入 ${_pageCache[page]!.length} 部集數)';
       });
       if (_scrollController.hasClients) {
         _scrollController.animateTo(
@@ -504,7 +585,6 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {
       isLoadingPage = true;
       currentPage = page;
-      refreshStatus = '載入第 $page 頁中...';
     });
     if (_scrollController.hasClients) {
       _scrollController.animateTo(
@@ -532,17 +612,11 @@ class _HomeScreenState extends State<HomeScreen> {
         if (parsed.isNotEmpty && mounted) {
           parsed.sort(CatalogParser.compareDateDescending);
           _pageCache[page] = parsed;
-          setState(() {
-            refreshStatus = '第 $page 頁 (載入 ${parsed.length} 部最新集數)';
-          });
+          setState(() {});
         }
       }
     } catch (_) {
-      if (mounted) {
-        setState(() {
-          refreshStatus = '無法連線至第 $page 頁，已顯示離線快取';
-        });
-      }
+      // Offline / network failure: keep existing state cleanly
     } finally {
       if (mounted) {
         setState(() {
@@ -717,9 +791,13 @@ class _HomeScreenState extends State<HomeScreen> {
       value: AppSystemUi.normalOverlayStyle,
       child: Scaffold(
         body: SafeArea(
-          child: CustomScrollView(
-          controller: _scrollController,
-          slivers: [
+          child: RefreshIndicator(
+            color: AppColors.accent,
+            onRefresh: () => refreshCatalog(),
+            child: CustomScrollView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
             // Top App Bar (BoardUI dark secondary surface + hairline bottom separator)
             SliverToBoxAdapter(
               child: LayoutBuilder(
@@ -822,68 +900,10 @@ class _HomeScreenState extends State<HomeScreen> {
                           ),
                         ),
 
-                        // Action Buttons: Duboku, Downloads (Library), Refresh, Settings
+                        // Action Buttons: Downloads (Library), Settings
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            TvFocusableButton(
-                              onPressed: _openDuboku,
-                              child: screenWidth >= 480
-                                  ? InkWell(
-                                      key: const Key('duboku_entry_button'),
-                                      borderRadius: BorderRadius.circular(AppRadius.control),
-                                      onTap: _openDuboku,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                        margin: const EdgeInsets.only(right: 4),
-                                        decoration: BoxDecoration(
-                                          color: AppColors.accentSoft,
-                                          borderRadius: BorderRadius.circular(AppRadius.control),
-                                          border: Border.all(
-                                            color: AppColors.accent.withValues(alpha: 0.4),
-                                          ),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              Icons.live_tv_rounded,
-                                              size: 16,
-                                              color: AppColors.accentForeground,
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '獨播庫',
-                                              style: AppType.caption1Semibold.copyWith(
-                                                color: AppColors.accentForeground,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    )
-                                  : SizedBox(
-                                      width: btnConstraints.minWidth,
-                                      height: btnConstraints.minHeight,
-                                      child: IconButton(
-                                        key: const Key('duboku_entry_button'),
-                                        style: IconButton.styleFrom(
-                                          padding: EdgeInsets.zero,
-                                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                          minimumSize: Size.zero,
-                                        ),
-                                        padding: EdgeInsets.zero,
-                                        constraints: btnConstraints,
-                                        icon: Icon(
-                                          Icons.live_tv_rounded,
-                                          size: 20,
-                                          color: AppColors.accentForeground,
-                                        ),
-                                        tooltip: '獨播庫',
-                                        onPressed: _openDuboku,
-                                      ),
-                                    ),
-                            ),
                             TvFocusableButton(
                               onPressed: _openDownloads,
                               child: SizedBox(
@@ -906,34 +926,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                   ),
                                   tooltip: '下載庫',
                                   onPressed: _openDownloads,
-                                ),
-                              ),
-                            ),
-                            TvFocusableButton(
-                              onPressed: () => refreshCatalog(),
-                              child: SizedBox(
-                                width: btnConstraints.minWidth,
-                                height: btnConstraints.minHeight,
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    minimumSize: Size.zero,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  constraints: btnConstraints,
-                                  icon: isRefreshing
-                                      ? SizedBox(
-                                          width: 18,
-                                          height: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                            color: AppColors.accent,
-                                          ),
-                                        )
-                                      : Icon(Icons.refresh, size: 20, color: AppColors.textSecondary),
-                                  tooltip: '刷新',
-                                  onPressed: () => refreshCatalog(),
                                 ),
                               ),
                             ),
@@ -1154,18 +1146,6 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                     ),
-                    if (refreshStatus != null) ...[
-                      const SizedBox(width: AppSpacing.sm),
-                      Flexible(
-                        child: Text(
-                          refreshStatus!,
-                          textAlign: TextAlign.end,
-                          overflow: TextOverflow.ellipsis,
-                          maxLines: 1,
-                          style: AppType.caption2Medium.copyWith(color: AppColors.success),
-                        ),
-                      ),
-                    ],
                   ],
                 ),
               ),
@@ -1287,6 +1267,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
+      ),
       ),
     ),
     );
