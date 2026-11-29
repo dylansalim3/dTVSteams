@@ -536,6 +536,55 @@ class KubbService {
     );
   }
 
+  static bool _isAdMediaEntry(Map entry) {
+    final link = entry['link']?.toString().trim() ?? '';
+    if (link.isNotEmpty) return true;
+    final result = entry['result']?.toString().trim() ?? '';
+    if (result.contains('/vod/anon-')) return true;
+    final isHls = entry['isHls'] == true || result.contains('.m3u8');
+    final duration = (entry['duration'] as num?)?.toInt() ?? 0;
+    final bitrate = (entry['bitrate'] as num?)?.toInt() ?? 0;
+    if (!isHls && duration > 0 && bitrate == 0) return true;
+    return false;
+  }
+
+  /// Selects the clean film stream URL from a Kubb `video/play` info payload,
+  /// bypassing injected pre-roll ad items (`link != null`, `duration > 0` bumpers).
+  static String? selectStreamUrlFromPlayInfo(Map<String, dynamic> info) {
+    String? nonHlsFallback;
+
+    String? pickCleanStream(Iterable<Map> entries) {
+      for (final entry in entries) {
+        if (_isAdMediaEntry(entry)) continue;
+        final candidate = entry['result']?.toString().trim() ?? '';
+        if (candidate.isEmpty) continue;
+        if (entry['isHls'] == true || candidate.contains('.m3u8')) {
+          return candidate;
+        }
+        nonHlsFallback ??= candidate;
+      }
+      return null;
+    }
+
+    // 1. Check `clarity` first (clean video streams without pre-roll ads).
+    if (info['clarity'] is List) {
+      final clarityPaths = (info['clarity'] as List)
+          .whereType<Map>()
+          .map((c) => c['path'])
+          .whereType<Map>();
+      final hit = pickCleanStream(clarityPaths);
+      if (hit != null) return hit;
+    }
+
+    // 2. Filter `flvPathList`, skipping pre-roll ad entries and preferring HLS (.m3u8).
+    if (info['flvPathList'] is List) {
+      final hit = pickCleanStream((info['flvPathList'] as List).whereType<Map>());
+      if (hit != null) return hit;
+    }
+
+    return nonHlsFallback;
+  }
+
   Future<String?> fetchPlayStreamUrl(String episodeKeyOrUrl) async {
     final epKey = extractVodKey(episodeKeyOrUrl);
     if (epKey.isEmpty) return null;
@@ -548,32 +597,8 @@ class KubbService {
       if (infoList.isEmpty || infoList.first is! Map) continue;
       final info = Map<String, dynamic>.from(infoList.first as Map);
 
-      String rawStream = '';
-      final flvList = info['flvPathList'];
-      if (flvList is List) {
-        for (final entry in flvList) {
-          if (entry is! Map) continue;
-          final candidate = entry['result']?.toString().trim() ?? '';
-          if (candidate.isNotEmpty) {
-            rawStream = candidate;
-            break;
-          }
-        }
-      }
-      if (rawStream.isEmpty && info['clarity'] is List) {
-        for (final c in info['clarity'] as List) {
-          if (c is! Map) continue;
-          final pathObj = c['path'];
-          if (pathObj is Map) {
-            final candidate = pathObj['result']?.toString().trim() ?? '';
-            if (candidate.isNotEmpty) {
-              rawStream = candidate;
-              break;
-            }
-          }
-        }
-      }
-      if (rawStream.isNotEmpty) {
+      final rawStream = selectStreamUrlFromPlayInfo(info);
+      if (rawStream != null && rawStream.isNotEmpty) {
         await _ensureSigningKeys();
         return signUrl(rawStream);
       }

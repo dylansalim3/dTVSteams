@@ -214,7 +214,17 @@ final String _samplePlayJson = jsonEncode({
       {
         'flvPathList': [
           {
+            'isHls': false,
+            'link': 'https://ppt.kubb.tv/c/c?position%3dPI%26i%3d482',
+            'bitrate': 0,
+            'duration': 20,
+            'result': 'https://s1-a1.global-cdn.me/vod/anon-preroll-ad.mp4',
+          },
+          {
             'isHls': true,
+            'link': null,
+            'bitrate': 576,
+            'duration': 0,
             'result':
                 'https://s111-e1.streampluxd.vip/video/chunklist.m3u8?vendtime=1796108040&lb=abc',
           }
