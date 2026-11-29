@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/dylansalim3/dTVSteams/compare/v1.11.0...v1.12.0) (2026-11-29)
+
+
+### Features
+
+* **library,android:** add 4-source collapsible Netflix library UI and foreground background downloads with battery exemption ([6567718](https://github.com/dylansalim3/dTVSteams/commit/6567718aeba6bdbf723ad87d1de6ce4efab82bb3))
+
 ## [1.11.0](https://github.com/dylansalim3/dTVSteams/compare/v1.10.0...v1.11.0) (2026-11-29)
 
 
