@@ -539,31 +539,46 @@ class KubbService {
   Future<String?> fetchPlayStreamUrl(String episodeKeyOrUrl) async {
     final epKey = extractVodKey(episodeKeyOrUrl);
     if (epKey.isEmpty) return null;
-    final url =
-        '$apiM10BaseUrl/v3/video/play?cinema=1&id=$epKey&a=1&usersign=1&device=1&isMasterSupport=1&v=1';
-    final jsonMap = await _getSignedJson(url);
-    final infoList = (jsonMap['data']?['info'] as List?) ?? const [];
-    if (infoList.isEmpty || infoList.first is! Map) return null;
-    final info = Map<String, dynamic>.from(infoList.first as Map);
 
-    String rawStream = '';
-    final flvList = info['flvPathList'];
-    if (flvList is List && flvList.isNotEmpty && flvList.first is Map) {
-      rawStream = (flvList.first as Map)['result']?.toString() ?? '';
-    }
-    if (rawStream.isEmpty && info['clarity'] is List) {
-      for (final c in info['clarity'] as List) {
-        if (c is! Map) continue;
-        final pathObj = c['path'];
-        if (pathObj is Map && (pathObj['result']?.toString().isNotEmpty ?? false)) {
-          rawStream = pathObj['result'].toString();
-          break;
+    for (final aFlag in const ['0', '1']) {
+      final url =
+          '$apiM10BaseUrl/v3/video/play?cinema=1&id=$epKey&lang=cns&usersign=1&region=GL.&device=1&a=$aFlag&isMasterSupport=1&v=1';
+      final jsonMap = await _getSignedJson(url);
+      final infoList = (jsonMap['data']?['info'] as List?) ?? const [];
+      if (infoList.isEmpty || infoList.first is! Map) continue;
+      final info = Map<String, dynamic>.from(infoList.first as Map);
+
+      String rawStream = '';
+      final flvList = info['flvPathList'];
+      if (flvList is List) {
+        for (final entry in flvList) {
+          if (entry is! Map) continue;
+          final candidate = entry['result']?.toString().trim() ?? '';
+          if (candidate.isNotEmpty) {
+            rawStream = candidate;
+            break;
+          }
         }
       }
+      if (rawStream.isEmpty && info['clarity'] is List) {
+        for (final c in info['clarity'] as List) {
+          if (c is! Map) continue;
+          final pathObj = c['path'];
+          if (pathObj is Map) {
+            final candidate = pathObj['result']?.toString().trim() ?? '';
+            if (candidate.isNotEmpty) {
+              rawStream = candidate;
+              break;
+            }
+          }
+        }
+      }
+      if (rawStream.isNotEmpty) {
+        await _ensureSigningKeys();
+        return signUrl(rawStream);
+      }
     }
-    if (rawStream.isEmpty) return null;
-    await _ensureSigningKeys();
-    return signUrl(rawStream);
+    return null;
   }
 
   static KubbVodItem parseVodItemMap(Map<String, dynamic> m) {

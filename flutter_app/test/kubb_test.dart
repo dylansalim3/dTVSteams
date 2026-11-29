@@ -302,7 +302,10 @@ void main() {
           return jsonResp(_sampleRelatedJson);
         }
         if (url.contains('/v3/video/play')) {
-          return jsonResp(_samplePlayJson);
+          if (url.contains('a=0')) {
+            return jsonResp(_samplePlayJson);
+          }
+          return jsonResp('{"ret":200,"data":{"code":1,"msg":"视频不存在","info":[null]}}');
         }
         return http.Response('not found', 404);
       });
