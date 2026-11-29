@@ -11,6 +11,18 @@ fn default_true() -> bool {
     true
 }
 
+fn default_home_page_default() -> String {
+    "tv".to_string()
+}
+
+fn normalize_home_page(val: &str) -> String {
+    match val.trim() {
+        "duboku" => "duboku".to_string(),
+        "kubb" => "kubb".to_string(),
+        _ => "tv".to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DesktopSettings {
@@ -20,6 +32,8 @@ pub struct DesktopSettings {
     pub auto_play_next: bool,
     #[serde(default = "default_true")]
     pub keep_screen_awake: bool,
+    #[serde(default = "default_home_page_default")]
+    pub default_home_page: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -30,6 +44,7 @@ pub struct DesktopSettingsPatch {
     pub brightness: Option<String>,
     pub auto_play_next: Option<bool>,
     pub keep_screen_awake: Option<bool>,
+    pub default_home_page: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -84,6 +99,7 @@ pub fn init_settings_state(app: &AppHandle) -> SettingsState {
             if s.brightness != "light" && s.brightness != "dark" {
                 s.brightness = "dark".to_string();
             }
+            s.default_home_page = normalize_home_page(&s.default_home_page);
             s
         })
         .unwrap_or_else(|| DesktopSettings {
@@ -92,6 +108,7 @@ pub fn init_settings_state(app: &AppHandle) -> SettingsState {
             brightness: "dark".to_string(),
             auto_play_next: true,
             keep_screen_awake: true,
+            default_home_page: "tv".to_string(),
         });
 
     let _ = fs::create_dir_all(&loaded.download_dir);
@@ -171,6 +188,9 @@ pub fn update_desktop_settings(
     }
     if let Some(keep_screen_awake) = patch.keep_screen_awake {
         guard.keep_screen_awake = keep_screen_awake;
+    }
+    if let Some(default_home_page) = patch.default_home_page {
+        guard.default_home_page = normalize_home_page(&default_home_page);
     }
 
     let snapshot = guard.clone();
@@ -274,15 +294,18 @@ mod tests {
             brightness: "dark".to_string(),
             auto_play_next: true,
             keep_screen_awake: true,
+            default_home_page: "duboku".to_string(),
         };
         let raw = serde_json::to_string(&s).unwrap();
         assert!(raw.contains("downloadDir"));
         assert!(raw.contains("autoPlayNext"));
         assert!(raw.contains("keepScreenAwake"));
+        assert!(raw.contains("defaultHomePage"));
         let decoded: DesktopSettings = serde_json::from_str(&raw).unwrap();
         assert_eq!(decoded.theme_id, "boardui");
         assert!(decoded.auto_play_next);
         assert!(decoded.keep_screen_awake);
+        assert_eq!(decoded.default_home_page, "duboku");
     }
 
     #[test]

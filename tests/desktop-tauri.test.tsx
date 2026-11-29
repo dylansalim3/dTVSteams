@@ -165,6 +165,31 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
           };
         case "download_and_open_installer":
           return "C:/Users/Dylan/Downloads/dTVSteams/dTVSteams.exe";
+        case "delete_downloaded_file":
+          return [];
+        case "fetch_duboku_home":
+          return [
+            {
+              title: "熱門港劇",
+              typeId: 20,
+              items: [
+                {
+                  id: "cc_901",
+                  title: "玫瑰战争",
+                  detailUrl: "https://www.dbkk.cc/detail/901",
+                  posterUrl: "",
+                  score: "8.8",
+                  status: "更新至20集",
+                  actors: "楊茜堯",
+                  director: "",
+                  categoryName: "港劇",
+                  region: "香港",
+                  year: "2026",
+                  overview: "",
+                },
+              ],
+            },
+          ];
         case "plugin:event|listen":
           return 1;
         default:
@@ -192,7 +217,7 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     vi.restoreAllMocks();
   });
 
-  it("mirrors Mobile Feed -> Theater Player flow, 3-button Header, Card Share & Part Badges, Volume/Vinyl HUD, Storage Reset, and Confirmations", async () => {
+  it("mirrors Mobile Feed -> Theater Player flow, 3-button Header, Inline Part Delete & No Share Buttons, Volume/Vinyl HUD, Storage Reset, and Portal Switching", async () => {
     expect(isTauri()).toBe(true);
     vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 404 })));
 
@@ -206,15 +231,18 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     expect(screen.queryByRole("button", { name: "切換為淺色模式" })).toBeNull();
     expect(screen.getByRole("button", { name: "桌面設定與主題" })).toBeTruthy();
 
+    // Share buttons are completely removed across the app
+    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
+
     // Desktop starts cleanly on Catalog Feed without pinned inline player
     expect(screen.queryByLabelText("影片播放器")).toBeNull();
 
-    // Episode Card shows granular downloaded pill & per-part statuses & per-card Share button
+    // Episode Card shows granular downloaded pill, per-part statuses & inline Part Delete button
     expect(screen.getByText("已載 1/2")).toBeTruthy();
     expect(screen.getByText("Part 1 50%")).toBeTruthy();
     expect(screen.getByText("Part 2 (已下載)")).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "分享 綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯" }),
+      screen.getByRole("button", { name: /刪除 綜藝玩很大 2026-11-28 宜蘭 桌面版測試特輯 Part 2 離線檔案/ }),
     ).toBeTruthy();
 
     // Startup update banner renders automatically when check_desktop_update finds a newer release
@@ -281,21 +309,28 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
       expect(videoEl?.getAttribute("src")).toContain("http://127.0.0.1:45123/local?id=");
     });
 
-    // Open Share Modal from Theater HUD -> verify QR Code & local file reveal action
-    fireEvent.click(screen.getByRole("button", { name: "分享此集影片" }));
-    await waitFor(() => {
-      expect(screen.getByRole("img", { name: "集數分享 QR Code" })).toBeTruthy();
-      expect(screen.getByRole("button", { name: "在資料夾中顯示離線檔" })).toBeTruthy();
-    });
-    fireEvent.click(screen.getByRole("button", { name: "關閉分享視窗" }));
+    // Theater HUD has no Share button
+    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
 
-    // Open Desktop Settings modal -> verify 21 themes, keepScreenAwake toggle, Sleep Timer row, Storage Reset, & update check
+    // Open Desktop Settings modal -> verify 21 themes, defaultHomePage, keepScreenAwake toggle, Sleep Timer row, Storage Reset, & update check
     fireEvent.click(screen.getByRole("button", { name: "桌面設定與主題" }));
     await waitFor(() => {
       expect(screen.getByText("主題色系 (21 款)")).toBeTruthy();
+      expect(screen.getByText("預設啟動首頁")).toBeTruthy();
       expect(screen.getByText("可用空間：50.0 GB")).toBeTruthy();
       expect(screen.getByText("睡眠定時器 (Sleep Timer)")).toBeTruthy();
       expect(screen.getByRole("switch", { name: "切換播放時保持螢幕恆亮" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("radio", { name: /酷播/ }));
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "update_desktop_settings" &&
+            (args as { patch?: { defaultHomePage?: string } })?.patch?.defaultHomePage === "kubb",
+        ),
+      ).toBe(true);
     });
 
     fireEvent.click(screen.getByRole("button", { name: "還原預設" }));
@@ -320,6 +355,18 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     await waitFor(() => {
       expect(screen.getByText(/發現新版本 v1\.6\.0/)).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "關閉設定視窗" }));
+
+    // Unified left Channel Switcher Pill switches from TV Shows to Duboku while keeping left navbar intact
+    fireEvent.click(screen.getByRole("button", { name: "切換節目頻道" }));
+    expect(screen.getByText("獨播庫")).toBeTruthy();
+    expect(screen.getByText("酷播")).toBeTruthy();
+    fireEvent.click(screen.getByText("獨播庫"));
+    await waitFor(() => {
+      expect(screen.getByText("玫瑰战争")).toBeTruthy();
+    });
+    expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("獨播庫");
   });
 
   it("migrates legacy localStorage favorites, history, and search history into native storage and confirms Clear All Favorites", async () => {

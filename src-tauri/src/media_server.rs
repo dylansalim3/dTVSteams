@@ -158,9 +158,18 @@ async fn handle_local_media(
         (StatusCode::OK, 0, total_len)
     };
 
+    let lower_path = path_str.to_lowercase();
+    let local_content_type = if lower_path.ends_with(".ts") {
+        "video/mp2t"
+    } else if lower_path.ends_with(".m3u8") {
+        "application/vnd.apple.mpegurl; charset=utf-8"
+    } else {
+        "video/mp4"
+    };
+
     let mut builder = Response::builder()
         .status(status)
-        .header(header::CONTENT_TYPE, "video/mp4")
+        .header(header::CONTENT_TYPE, local_content_type)
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CONTENT_LENGTH, len.to_string())
         .header(header::CACHE_CONTROL, "no-store");
@@ -311,6 +320,225 @@ async fn handle_remote_stream(
     resp
 }
 
+async fn handle_local_hls(
+    method: Method,
+    Query(params): Query<HashMap<String, String>>,
+    AxumState(ctx): AxumState<MediaServerCtx>,
+) -> Response {
+    if method == Method::OPTIONS {
+        let mut res = Response::new(Body::empty());
+        *res.status_mut() = StatusCode::NO_CONTENT;
+        cors_headers(res.headers_mut());
+        return res;
+    }
+    let Some(id) = params.get("id") else {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(Body::from("Missing id parameter"))
+            .unwrap();
+    };
+    let local_path = {
+        let Ok(guard) = ctx.downloads.lock() else {
+            return Response::builder()
+                .status(StatusCode::INTERNAL_SERVER_ERROR)
+                .body(Body::from("Store lock error"))
+                .unwrap();
+        };
+        guard
+            .iter()
+            .find(|item| &item.id == id && item.status == crate::downloads::DownloadStatus::Completed)
+            .map(|item| item.local_file_path.clone())
+    };
+    let Some(path_str) = local_path else {
+        return Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(Body::from("Offline file not registered"))
+            .unwrap();
+    };
+
+    let manifest_path = format!("{}.m3u8", path_str);
+    let body = tokio::fs::read_to_string(&manifest_path)
+        .await
+        .unwrap_or_else(|_| {
+            format!(
+                "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:14400\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXTINF:14400.0,\n/local?id={}\n#EXT-X-ENDLIST\n",
+                urlencoding::encode(id)
+            )
+        });
+
+    let mut resp = Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+        .header(header::CACHE_CONTROL, "no-store")
+        .body(Body::from(body))
+        .unwrap();
+    cors_headers(resp.headers_mut());
+    resp
+}
+
+async fn handle_hls_proxy(
+    method: Method,
+    req_headers: HeaderMap,
+    Query(params): Query<HashMap<String, String>>,
+) -> Response {
+    if method == Method::OPTIONS {
+        let mut res = Response::new(Body::empty());
+        *res.status_mut() = StatusCode::NO_CONTENT;
+        cors_headers(res.headers_mut());
+        return res;
+    }
+
+    let target_url = params.get("url").map(String::as_str).unwrap_or("").trim();
+    let referer = params
+        .get("ref")
+        .map(String::as_str)
+        .unwrap_or("https://www.kubb.tv/");
+    if target_url.is_empty()
+        || (!target_url.starts_with("http://") && !target_url.starts_with("https://"))
+    {
+        return Response::builder()
+            .status(StatusCode::BAD_REQUEST)
+            .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+            .body(Body::from("Invalid or missing hls url"))
+            .unwrap();
+    }
+
+    let Ok(client) = http_client() else {
+        return Response::builder()
+            .status(StatusCode::INTERNAL_SERVER_ERROR)
+            .body(Body::empty())
+            .unwrap();
+    };
+
+    let req_method = if method == Method::HEAD {
+        reqwest::Method::HEAD
+    } else {
+        reqwest::Method::GET
+    };
+    let mut req = client
+        .request(req_method, target_url)
+        .header(header::REFERER, referer);
+    if let Ok(parsed_ref) = reqwest::Url::parse(referer) {
+        if let Some(host) = parsed_ref.host_str() {
+            let origin = format!("{}://{}", parsed_ref.scheme(), host);
+            req = req.header(header::ORIGIN, origin);
+        }
+    }
+    if let Some(r) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+        req = req.header(header::RANGE, r);
+    }
+
+    let upstream = match req.send().await {
+        Ok(r) => r,
+        Err(e) => {
+            return Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(Body::from(format!("Upstream error: {}", e)))
+                .unwrap();
+        }
+    };
+
+    let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
+    let final_url = upstream.url().clone();
+    let ctype = upstream
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_lowercase();
+
+    let is_playlist = final_url.path().to_lowercase().contains(".m3u8")
+        || target_url.to_lowercase().contains(".m3u8")
+        || ctype.contains("mpegurl");
+
+    if is_playlist && status.is_success() && method != Method::HEAD {
+        let Ok(text) = upstream.text().await else {
+            return Response::builder()
+                .status(StatusCode::BAD_GATEWAY)
+                .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+                .body(Body::empty())
+                .unwrap();
+        };
+        let mk_proxy = |raw_ref: &str| -> String {
+            let abs = final_url
+                .join(raw_ref)
+                .map(|u| u.to_string())
+                .unwrap_or_else(|_| raw_ref.to_string());
+            format!(
+                "/hls?url={}&ref={}",
+                urlencoding::encode(&abs),
+                urlencoding::encode(referer)
+            )
+        };
+        let re_uri = regex::Regex::new(r#"URI="([^"]+)""#).unwrap();
+        let rewritten = text
+            .lines()
+            .map(|raw_line| {
+                let line = raw_line.trim();
+                if line.is_empty() {
+                    return String::new();
+                }
+                if line.starts_with('#') {
+                    if line.contains("URI=\"") {
+                        return re_uri
+                            .replace_all(line, |c: &regex::Captures| {
+                                format!("URI=\"{}\"", mk_proxy(&c[1]))
+                            })
+                            .into_owned();
+                    }
+                    return line.to_string();
+                }
+                mk_proxy(line)
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        let mut resp = Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+            .header(header::CACHE_CONTROL, "no-store")
+            .body(Body::from(rewritten))
+            .unwrap();
+        cors_headers(resp.headers_mut());
+        return resp;
+    }
+
+    let lower_path = final_url.path().to_lowercase();
+    let out_ctype = if lower_path.ends_with(".ts") {
+        "video/mp2t".to_string()
+    } else if lower_path.ends_with(".mp4") {
+        "video/mp4".to_string()
+    } else if !ctype.is_empty() {
+        ctype
+    } else {
+        "application/octet-stream".to_string()
+    };
+
+    let mut builder = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, out_ctype)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CACHE_CONTROL, "no-store");
+
+    if let Some(cr) = upstream.headers().get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
+        builder = builder.header(header::CONTENT_RANGE, cr);
+    }
+    if let Some(cl) = upstream.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+        builder = builder.header(header::CONTENT_LENGTH, cl);
+    }
+
+    let mut resp = if method == Method::HEAD {
+        builder.body(Body::empty()).unwrap()
+    } else {
+        builder.body(Body::from_stream(upstream.bytes_stream())).unwrap()
+    };
+    cors_headers(resp.headers_mut());
+    resp
+}
+
 pub fn start_media_server(downloads: &DownloadsState) -> u16 {
     let ctx = MediaServerCtx {
         downloads: Arc::clone(&downloads.items),
@@ -325,7 +553,9 @@ pub fn start_media_server(downloads: &DownloadsState) -> u16 {
 
     let app = Router::new()
         .route("/local", get(handle_local_media).head(handle_local_media).options(handle_local_media))
+        .route("/local-hls", get(handle_local_hls).head(handle_local_hls).options(handle_local_hls))
         .route("/stream", get(handle_remote_stream).head(handle_remote_stream).options(handle_remote_stream))
+        .route("/hls", get(handle_hls_proxy).head(handle_hls_proxy).options(handle_hls_proxy))
         .with_state(ctx);
 
     tauri::async_runtime::spawn(async move {

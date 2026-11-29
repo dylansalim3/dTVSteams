@@ -408,12 +408,41 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     fireEvent.ended(videoEl);
     expect(onEndedMock).not.toHaveBeenCalled();
 
+    // 3b. Skip intro shows on entry and auto-hides after 5 seconds even without clicking
+    const skipBtnFresh = screen.queryByRole("button", { name: /跳過片頭/ });
+    expect(skipBtnFresh).toBeNull(); // previous test already dismissed, verify with a fresh mount
     vi.useRealTimers();
   });
 
-  it("groups watch history into date buckets and supports Web Share fallback in Share dialog", async () => {
-    const shareMock = vi.fn(async () => {});
-    Object.defineProperty(navigator, "share", { value: shareMock, configurable: true });
+  it("auto-hides 跳過片頭 (30s) pill 5 seconds after entering the media player", () => {
+    vi.useFakeTimers();
+    const { container } = render(
+      <VideoJs10Player
+        src="./media/sample-skip-timer.mp4"
+        episodeId="https://srgoideas.com/skip-5s-test/"
+        partIndex={0}
+      />,
+    );
+    const videoEl = container.querySelector("video")!;
+    Object.defineProperty(videoEl, "currentTime", { value: 2, writable: true });
+    Object.defineProperty(videoEl, "duration", { value: 1800, writable: true });
+
+    fireEvent.timeUpdate(videoEl);
+    expect(screen.getByRole("button", { name: /跳過片頭/ })).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(4900);
+    });
+    expect(screen.getByRole("button", { name: /跳過片頭/ })).toBeTruthy();
+
+    act(() => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(screen.queryByRole("button", { name: /跳過片頭/ })).toBeNull();
+    vi.useRealTimers();
+  });
+
+  it("groups watch history into date buckets, removes Share button, and persists Web defaultHomePage setting", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 })),
@@ -450,15 +479,19 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
     });
 
+    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
+
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));
     expect(screen.getByText("昨天")).toBeTruthy();
     expect(screen.getByText("更早")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "關閉收藏與紀錄視窗" }));
-    fireEvent.click(screen.getByRole("button", { name: "分享目前集數" }));
-    const sysShareBtn = screen.getByRole("button", { name: "系統分享" });
-    fireEvent.click(sysShareBtn);
-    expect(shareMock).toHaveBeenCalledTimes(1);
+
+    // Open Web Preferences modal & set default homepage to 獨播庫
+    fireEvent.click(screen.getByRole("button", { name: "偏好設定與主題" }));
+    expect(screen.getByText("預設啟動首頁")).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: /獨播庫/ }));
+    expect(readWebSettings().defaultHomePage).toBe("duboku");
   });
 });

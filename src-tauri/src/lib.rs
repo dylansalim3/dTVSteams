@@ -1,6 +1,7 @@
 pub mod catalog;
 pub mod downloads;
 pub mod media_server;
+pub mod portals;
 pub mod power;
 pub mod settings;
 pub mod updater;
@@ -32,6 +33,18 @@ pub fn run() {
             catalog::fetch_channel_page,
             catalog::resolve_part_stream,
             catalog::fetch_episode_parts,
+            portals::fetch_duboku_home,
+            portals::fetch_duboku_updates,
+            portals::fetch_duboku_category,
+            portals::search_duboku,
+            portals::fetch_duboku_detail,
+            portals::resolve_duboku_play,
+            portals::fetch_kubb_home,
+            portals::fetch_kubb_conditions,
+            portals::fetch_kubb_category,
+            portals::search_kubb,
+            portals::fetch_kubb_detail,
+            portals::resolve_kubb_play,
             media_server::get_media_server_port,
             settings::get_desktop_settings,
             settings::update_desktop_settings,

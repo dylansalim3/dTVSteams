@@ -130,6 +130,7 @@ Future<void> showUnifiedChannelPicker({
   required ValueChanged<ShowChannel> onSelectShow,
   required VoidCallback onSelectDuboku,
   required VoidCallback onSelectKubb,
+  VoidCallback? onSelectXiaobao,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -248,6 +249,20 @@ Future<void> showUnifiedChannelPicker({
                       ),
                     ],
                   ),
+                  if (onSelectXiaobao != null) ...[
+                    const SizedBox(height: AppSpacing.sm),
+                    _PortalChannelCard(
+                      key: const Key('xiaobao_entry_button'),
+                      emoji: '🍿',
+                      title: '小寶影院',
+                      subtitle: 'Xiaobao TV · 港劇 / 影劇 / 多線路免廣告',
+                      isSelected: activeId == 'xiaobao',
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        onSelectXiaobao();
+                      },
+                    ),
+                  ],
                   const SizedBox(height: AppSpacing.md),
                   Flexible(
                     child: SingleChildScrollView(

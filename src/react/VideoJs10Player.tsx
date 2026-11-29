@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
 import "@videojs/react/video/skin.css";
 import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
+import { HlsVideo } from "@videojs/react/media/hls-video";
 import {
   RiAlarmLine,
   RiArrowLeftLine,
@@ -20,7 +21,6 @@ import {
   RiPictureInPicture2Line,
   RiPlayFill,
   RiRewindLine,
-  RiShareForwardLine,
   RiSpeedLine,
   RiSpeedUpLine,
   RiTimerLine,
@@ -105,7 +105,6 @@ export interface VideoJs10PlayerProps {
   onExitTheater?: () => void;
   isFavorite?: boolean;
   onToggleFavorite?: () => void;
-  onOpenShare?: () => void;
   onTriggerDownload?: () => void;
   isCurrentPartDownloaded?: boolean;
   isCurrentPartDownloading?: boolean;
@@ -194,7 +193,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   onExitTheater,
   isFavorite = false,
   onToggleFavorite,
-  onOpenShare,
   onTriggerDownload,
   isCurrentPartDownloaded = false,
   isCurrentPartDownloading = false,
@@ -249,6 +247,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const seekFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skipIntroTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumeHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -295,6 +294,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     video.playbackRate = playbackSpeed;
     if (prevSrcRef.current !== src) {
       prevSrcRef.current = src;
+      if (skipIntroTimerRef.current) {
+        clearTimeout(skipIntroTimerRef.current);
+        skipIntroTimerRef.current = null;
+      }
       setSkipIntroDismissed(false);
       setShowSkipIntro(false);
       setAutoPlayCountdown(null);
@@ -326,6 +329,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (seekFeedbackTimerRef.current) clearTimeout(seekFeedbackTimerRef.current);
+      if (skipIntroTimerRef.current) clearTimeout(skipIntroTimerRef.current);
       if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
       if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
       if (volumeHudTimerRef.current) clearTimeout(volumeHudTimerRef.current);
@@ -511,8 +515,21 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     clearStallWatchdog();
 
     if (!skipIntroDismissed && currentTime > 0 && currentTime < 60 && (duration === 0 || duration > 60)) {
-      setShowSkipIntro(true);
+      if (!showSkipIntro) {
+        setShowSkipIntro(true);
+        if (!skipIntroTimerRef.current) {
+          skipIntroTimerRef.current = setTimeout(() => {
+            setShowSkipIntro(false);
+            setSkipIntroDismissed(true);
+            skipIntroTimerRef.current = null;
+          }, 5000);
+        }
+      }
     } else if (currentTime >= 60) {
+      if (skipIntroTimerRef.current) {
+        clearTimeout(skipIntroTimerRef.current);
+        skipIntroTimerRef.current = null;
+      }
       setShowSkipIntro(false);
     }
 
@@ -673,6 +690,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   }, []);
 
   const handleSkipIntro = useCallback(() => {
+    if (skipIntroTimerRef.current) {
+      clearTimeout(skipIntroTimerRef.current);
+      skipIntroTimerRef.current = null;
+    }
     seekRelative(30, false);
     setSkipIntroDismissed(true);
     setShowSkipIntro(false);
@@ -948,18 +969,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
               </button>
             ) : null}
 
-            {onOpenShare ? (
-              <button
-                type="button"
-                aria-label="分享此集影片"
-                title="分享 QR Code 與連結"
-                onClick={onOpenShare}
-                className="flex size-9 cursor-pointer items-center justify-center rounded-full border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-              >
-                <RiShareForwardLine className="size-4" aria-hidden="true" />
-              </button>
-            ) : null}
-
             {onOpenSettings ? (
               <button
                 type="button"
@@ -987,43 +996,53 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       >
         <VideoPlayer title={title} poster={poster}>
           <VideoSkin style={{ width: "100%", height: "100%", aspectRatio: "16 / 9" }}>
-            <Video
-              ref={videoRef}
-              src={src}
-              poster={poster}
-              preload="metadata"
-              playsInline
-              crossOrigin={isIos ? undefined : "anonymous"}
-              autoPlay={autoPlay}
-              controls={Boolean(controls) && !isScreenLocked}
-              style={{ objectFit: currentAspectMode.objectFit }}
-              onTimeUpdate={handleTimeUpdate}
-              onEnded={handleEnded}
-              onWaiting={startStallWatchdog}
-              onPlaying={() => {
-                setIsPlaying(true);
-                clearStallWatchdog();
-              }}
-              onCanPlay={clearStallWatchdog}
-              onPlay={() => {
-                setIsPlaying(true);
-                clearStallWatchdog();
-                if (onPlay) onPlay();
-              }}
-              onPause={() => {
-                setIsPlaying(false);
-                clearStallWatchdog();
-                if (onPause) onPause();
-              }}
-              onError={(err) => {
-                clearStallWatchdog();
-                if (onError) onError(err);
-              }}
-            >
-              <a href="https://videojs.org/help" target="_blank" rel="noopener noreferrer">
-                Video player not working?
-              </a>
-            </Video>
+            {(() => {
+              const lower = (src || "").toLowerCase();
+              const isHlsSource =
+                lower.includes(".m3u8") ||
+                lower.includes("/hls") ||
+                lower.includes("/local-hls");
+              const MediaTag = isHlsSource ? HlsVideo : Video;
+              return (
+                <MediaTag
+                  ref={videoRef}
+                  src={src}
+                  poster={poster}
+                  preload="metadata"
+                  playsInline
+                  crossOrigin={isIos ? undefined : "anonymous"}
+                  autoPlay={autoPlay}
+                  controls={Boolean(controls) && !isScreenLocked}
+                  style={{ objectFit: currentAspectMode.objectFit }}
+                  onTimeUpdate={handleTimeUpdate}
+                  onEnded={handleEnded}
+                  onWaiting={startStallWatchdog}
+                  onPlaying={() => {
+                    setIsPlaying(true);
+                    clearStallWatchdog();
+                  }}
+                  onCanPlay={clearStallWatchdog}
+                  onPlay={() => {
+                    setIsPlaying(true);
+                    clearStallWatchdog();
+                    if (onPlay) onPlay();
+                  }}
+                  onPause={() => {
+                    setIsPlaying(false);
+                    clearStallWatchdog();
+                    if (onPause) onPause();
+                  }}
+                  onError={(err) => {
+                    clearStallWatchdog();
+                    if (onError) onError(err);
+                  }}
+                >
+                  <a href="https://videojs.org/help" target="_blank" rel="noopener noreferrer">
+                    Video player not working?
+                  </a>
+                </MediaTag>
+              );
+            })()}
           </VideoSkin>
         </VideoPlayer>
 

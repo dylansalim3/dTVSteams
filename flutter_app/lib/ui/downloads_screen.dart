@@ -6,6 +6,8 @@ import '../duboku/duboku_models.dart';
 import '../duboku/duboku_service.dart';
 import '../kubb/kubb_models.dart';
 import '../kubb/kubb_service.dart';
+import '../xiaobao/xiaobao_models.dart';
+import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
@@ -17,6 +19,7 @@ import 'history_screen.dart';
 import 'kubb_screen.dart';
 import 'player_screen.dart';
 import 'storage_location_sheet.dart';
+import 'xiaobao_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final int initialTabIndex;
@@ -24,6 +27,8 @@ class DownloadsScreen extends StatefulWidget {
   final DubokuService? dubokuService;
   final bool kubbOnly;
   final KubbService? kubbService;
+  final bool xiaobaoOnly;
+  final XiaobaoService? xiaobaoService;
 
   const DownloadsScreen({
     super.key,
@@ -32,6 +37,8 @@ class DownloadsScreen extends StatefulWidget {
     this.dubokuService,
     this.kubbOnly = false,
     this.kubbService,
+    this.xiaobaoOnly = false,
+    this.xiaobaoService,
   });
 
   @override
@@ -136,6 +143,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   void _openCatalogDetailFromEpisode(CatalogEpisode ep) {
+    if (ep.showId == 'xiaobao' || ep.id.startsWith('xbtv_')) {
+      final vodId = XiaobaoService.extractVodId(ep.id);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XiaobaoDetailScreen(
+            service: widget.xiaobaoService,
+            item: XiaobaoVodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: XiaobaoService.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (ep.showId == 'kubb' || ep.id.startsWith('kubb_')) {
       final vodKey = KubbService.extractVodKey(ep.id);
       Navigator.of(context).push(
@@ -171,6 +195,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   void _openCatalogDetailFromRecord(PlaybackRecord rec) {
     if (rec.episode != null) {
       _openCatalogDetailFromEpisode(rec.episode!);
+      return;
+    }
+    if (rec.episodeId.startsWith('xbtv_') || rec.showName == '小寶影院') {
+      final vodId = XiaobaoService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XiaobaoDetailScreen(
+            service: widget.xiaobaoService,
+            item: XiaobaoVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: XiaobaoService.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
       return;
     }
     if (rec.episodeId.startsWith('kubb_') || rec.showName == '酷播') {
@@ -211,7 +252,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   bool _isKubbDownload(DownloadItem item) =>
       item.showId == 'kubb' || item.episodeId.startsWith('kubb_');
 
+  bool _isXiaobaoDownload(DownloadItem item) =>
+      item.showId == 'xiaobao' || item.episodeId.startsWith('xbtv_');
+
   bool _matchesScope(DownloadItem item) {
+    if (widget.xiaobaoOnly) return _isXiaobaoDownload(item);
     if (widget.kubbOnly) return _isKubbDownload(item);
     if (widget.dubokuOnly) return _isDubokuDownload(item);
     return true;
@@ -240,7 +285,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       );
 
       final parts = <CatalogPart>[];
-      if (hasCustomLabels || first.showId == 'dbku' || first.showId == 'kubb') {
+      if (hasCustomLabels ||
+          first.showId == 'dbku' ||
+          first.showId == 'kubb' ||
+          first.showId == 'xiaobao') {
         parts.addAll(partsMap.values);
       } else {
         final maxParts = math.max(3, partsMap.length);
@@ -285,15 +333,19 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final activeList = _manager.activeDownloads.where(_matchesScope).toList();
     final failedList = _manager.failedDownloads.where(_matchesScope).toList();
     final totalItemCount = completedList.length + activeList.length + failedList.length;
-    final isScoped = widget.dubokuOnly || widget.kubbOnly;
-    final scopedName = widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : '');
+    final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly;
+    final scopedName = widget.xiaobaoOnly
+        ? '小寶影院'
+        : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : ''));
     final int scopedBytes = isScoped
         ? [...completedList, ...activeList, ...failedList].fold<int>(0, (sum, item) => sum + item.downloadedBytes)
         : _manager.totalDownloadedBytes;
     final totalSize = _manager.formatBytes(scopedBytes);
     final folderPath = _manager.downloadDirectoryPath;
     final episodes = downloadedEpisodes;
-    final String? showScope = widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null);
+    final String? showScope = widget.xiaobaoOnly
+        ? 'xiaobao'
+        : (widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null));
     final favoritesCount = _favoritesManager.favoriteEpisodes
         .where((ep) => FavoritesBody.matchesShowFilter(ep, showScope))
         .length;
@@ -414,7 +466,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           onPressed: () async {
                             Navigator.of(ctx).pop();
                             int freed = 0;
-                            if (widget.dubokuOnly) {
+                            if (isScoped) {
                               for (final ep in episodes) {
                                 freed += await _manager.deleteEpisodeDownloads(ep);
                               }
@@ -427,10 +479,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                               SnackBar(
                                 content: Text(
                                   freed > 0
-                                      ? (widget.dubokuOnly
-                                          ? '已清空獨播庫下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間'
+                                      ? (isScoped
+                                          ? '已清空$scopedName下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間'
                                           : '已清空所有下載檔案，釋出 ${_manager.formatBytes(freed)} 儲存空間')
-                                      : (widget.dubokuOnly ? '已清空獨播庫下載紀錄' : '已清空所有下載紀錄'),
+                                      : (isScoped ? '已清空$scopedName下載紀錄' : '已清空所有下載紀錄'),
                                 ),
                               ),
                             );
@@ -445,7 +497,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ] else if (_currentTabIndex == 1 && favoritesCount > 0) ...[
             IconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
-              tooltip: widget.dubokuOnly ? '清空獨播庫收藏' : '清空所有收藏',
+              tooltip: isScoped ? '清空$scopedName收藏' : '清空所有收藏',
               onPressed: () => FavoritesBody.confirmClearAll(
                 context,
                 _favoritesManager,
@@ -455,7 +507,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
           ] else if (_currentTabIndex == 2 && historyRecords.isNotEmpty) ...[
             IconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
-              tooltip: widget.dubokuOnly ? '清空獨播庫觀看紀錄' : '清空歷史紀錄',
+              tooltip: isScoped ? '清空$scopedName觀看紀錄' : '清空歷史紀錄',
               onPressed: () => HistoryBody.confirmClearAll(
                 context,
                 _historyManager,

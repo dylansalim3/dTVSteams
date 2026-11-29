@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
 import '../duboku/duboku_service.dart';
 import '../kubb/kubb_service.dart';
+import '../xiaobao/xiaobao_service.dart';
 import 'settings_manager.dart';
 
 enum DownloadStatus { idle, downloading, paused, completed, failed }
@@ -388,8 +389,13 @@ class DownloadManager extends ChangeNotifier {
             title = (matchWithoutShow.group(2) ?? '').replaceAll('_', ' ');
             partLabel = (matchWithoutShow.group(3) ?? 'Part 1').replaceAll('_', ' ');
             showId = CatalogParser.detectShowId(title);
-          } else if (isTs && (fileName.startsWith('dbku_') || fileName.startsWith('kubb_'))) {
-            showId = fileName.startsWith('kubb_') ? 'kubb' : 'dbku';
+          } else if (isTs &&
+              (fileName.startsWith('dbku_') ||
+                  fileName.startsWith('kubb_') ||
+                  fileName.startsWith('xbtv_'))) {
+            showId = fileName.startsWith('kubb_')
+                ? 'kubb'
+                : (fileName.startsWith('xbtv_') ? 'xiaobao' : 'dbku');
             final stem = fileName.substring(0, fileName.length - 3);
             final parts = stem.split('_');
             if (parts.length >= 3) {
@@ -839,6 +845,8 @@ class DownloadManager extends ChangeNotifier {
             try {
               if (part.url.contains('kubb.tv/play/')) {
                 streamUrl = await KubbService(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else if (part.url.contains('xiaobaotv.tv/movie/play/')) {
+                streamUrl = await XiaobaoService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else {
                 final res = await activeClient
                     .get(
@@ -871,6 +879,9 @@ class DownloadManager extends ChangeNotifier {
           final isKubbStream = showId == 'kubb' ||
               part.url.contains('kubb.tv') ||
               streamUrl.contains('kubb.tv');
+          final isXiaobaoStream = showId == 'xiaobao' ||
+              part.url.contains('xiaobaotv.tv') ||
+              streamUrl.contains('xiaobaotv.tv');
           final isDbkkStream = part.url.contains('dbkk.cc') ||
               streamUrl.contains('dbkk.cc');
           final isDubokuStream = isDbkkStream ||
@@ -881,9 +892,11 @@ class DownloadManager extends ChangeNotifier {
           final streamHeaders = {
             'Referer': isKubbStream
                 ? 'https://www.kubb.tv/'
-                : (isDbkkStream
-                    ? 'https://www.dbkk.cc/'
-                    : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')),
+                : (isXiaobaoStream
+                    ? 'https://www.xiaobaotv.tv/'
+                    : (isDbkkStream
+                        ? 'https://www.dbkk.cc/'
+                        : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))),
             if (isKubbStream) 'Origin': 'https://www.kubb.tv',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };

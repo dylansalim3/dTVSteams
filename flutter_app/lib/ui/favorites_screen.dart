@@ -111,6 +111,9 @@ class FavoritesBody extends StatefulWidget {
     if (showIdFilter == 'kubb') {
       return ep.showId == 'kubb' || ep.id.startsWith('kubb_');
     }
+    if (showIdFilter == 'xiaobao') {
+      return ep.showId == 'xiaobao' || ep.id.startsWith('xbtv_');
+    }
     return ep.showId == showIdFilter;
   }
 
@@ -121,8 +124,11 @@ class FavoritesBody extends StatefulWidget {
   }) {
     final isScopedDuboku = showIdFilter == 'dbku';
     final isScopedKubb = showIdFilter == 'kubb';
-    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
-    final isScoped = isScopedDuboku || isScopedKubb;
+    final isScopedXiaobao = showIdFilter == 'xiaobao';
+    final scopedName = isScopedXiaobao
+        ? '小寶影院'
+        : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : ''));
+    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -302,7 +308,9 @@ class _FavoritesBodyState extends State<FavoritesBody> {
         final hasCatalogDetail = ep.showId == 'dbku' ||
             ep.id.startsWith('dbku_') ||
             ep.showId == 'kubb' ||
-            ep.id.startsWith('kubb_');
+            ep.id.startsWith('kubb_') ||
+            ep.showId == 'xiaobao' ||
+            ep.id.startsWith('xbtv_');
         return YouTubeEpisodeCard(
           key: ValueKey('fav_${ep.id}'),
           episode: ep,

@@ -113,6 +113,11 @@ class HistoryBody extends StatefulWidget {
           r.episode?.showId == 'kubb' ||
           r.showName == '酷播';
     }
+    if (showIdFilter == 'xiaobao') {
+      return r.episodeId.startsWith('xbtv_') ||
+          r.episode?.showId == 'xiaobao' ||
+          r.showName == '小寶影院';
+    }
     return r.episode?.showId == showIdFilter;
   }
 
@@ -123,8 +128,11 @@ class HistoryBody extends StatefulWidget {
   }) {
     final isScopedDuboku = showIdFilter == 'dbku';
     final isScopedKubb = showIdFilter == 'kubb';
-    final scopedName = isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '');
-    final isScoped = isScopedDuboku || isScopedKubb;
+    final isScopedXiaobao = showIdFilter == 'xiaobao';
+    final scopedName = isScopedXiaobao
+        ? '小寶影院'
+        : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : ''));
+    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -661,7 +669,8 @@ class _HistoryBodyState extends State<HistoryBody> {
                   children: [
                     if (widget.onOpenDetail != null &&
                         (HistoryBody.matchesShowFilter(record, 'dbku') ||
-                            HistoryBody.matchesShowFilter(record, 'kubb')))
+                            HistoryBody.matchesShowFilter(record, 'kubb') ||
+                            HistoryBody.matchesShowFilter(record, 'xiaobao')))
                       IconButton(
                         icon: Container(
                           width: AppCardTokens.actionVisualSize,

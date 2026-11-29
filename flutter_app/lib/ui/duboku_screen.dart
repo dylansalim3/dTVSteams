@@ -13,6 +13,7 @@ import 'channel_switcher.dart';
 import 'downloads_screen.dart';
 import 'kubb_screen.dart';
 import 'player_screen.dart';
+import 'xiaobao_screen.dart';
 import '../main.dart';
 
 enum _DubokuBrowseMode { home, updates, category, search }
@@ -576,6 +577,11 @@ class _DubokuScreenState extends State<DubokuScreen> {
       onSelectKubb: () {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const KubbScreen()),
+        );
+      },
+      onSelectXiaobao: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const XiaobaoScreen()),
         );
       },
     );

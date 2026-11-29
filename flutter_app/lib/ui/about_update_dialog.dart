@@ -667,59 +667,68 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
               style: TextStyle(color: AppColors.textMuted, fontSize: 11),
             ),
             const SizedBox(height: AppSpacing.sm),
-            Row(
-              children: List.generate(DefaultHomePage.values.length, (i) {
-                final page = DefaultHomePage.values[i];
-                final selected = page == current;
-                return Expanded(
-                  child: Padding(
-                    padding: EdgeInsets.only(
-                      right: i < DefaultHomePage.values.length - 1 ? AppSpacing.xs + 2 : 0,
-                    ),
-                    child: Material(
-                      color: selected ? AppColors.accentSoft : AppColors.surfaceSecondary,
-                      borderRadius: BorderRadius.circular(AppRadius.control),
-                      child: InkWell(
-                        key: ValueKey('default_home_${page.key}'),
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        onTap: () => _settingsManager.setDefaultHomePage(page),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
-                          decoration: BoxDecoration(
+            Column(
+              children: [
+                for (int rowStart = 0; rowStart < DefaultHomePage.values.length; rowStart += 2) ...[
+                  if (rowStart > 0) const SizedBox(height: AppSpacing.xs + 2),
+                  Row(
+                    children: List.generate(2, (colIdx) {
+                      final i = rowStart + colIdx;
+                      if (i >= DefaultHomePage.values.length) {
+                        return const Expanded(child: SizedBox.shrink());
+                      }
+                      final page = DefaultHomePage.values[i];
+                      final selected = page == current;
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: colIdx == 0 ? AppSpacing.xs + 2 : 0),
+                          child: Material(
+                            color: selected ? AppColors.accentSoft : AppColors.surfaceSecondary,
                             borderRadius: BorderRadius.circular(AppRadius.control),
-                            border: Border.all(
-                              color: selected ? AppColors.accent : AppColors.borderSubtle,
-                              width: selected ? 1.4 : 1,
-                            ),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(page.emoji, style: const TextStyle(fontSize: 14)),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  page.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: selected
-                                        ? AppColors.accentForeground
-                                        : AppColors.textPrimary,
-                                    fontSize: 12,
-                                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                            child: InkWell(
+                              key: ValueKey('default_home_${page.key}'),
+                              borderRadius: BorderRadius.circular(AppRadius.control),
+                              onTap: () => _settingsManager.setDefaultHomePage(page),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 9),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(AppRadius.control),
+                                  border: Border.all(
+                                    color: selected ? AppColors.accent : AppColors.borderSubtle,
+                                    width: selected ? 1.4 : 1,
                                   ),
                                 ),
+                                child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(page.emoji, style: const TextStyle(fontSize: 14)),
+                                    const SizedBox(width: 4),
+                                    Flexible(
+                                      child: Text(
+                                        page.label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: selected
+                                              ? AppColors.accentForeground
+                                              : AppColors.textPrimary,
+                                          fontSize: 12,
+                                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
-                            ],
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                   ),
-                );
-              }),
+                ],
+              ],
             ),
           ],
         ),

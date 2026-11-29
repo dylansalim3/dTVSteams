@@ -18,6 +18,7 @@ import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
 import 'ui/kubb_screen.dart';
 import 'ui/player_screen.dart';
+import 'ui/xiaobao_screen.dart';
 
 export 'ui/episode_card.dart';
 
@@ -151,9 +152,12 @@ class _HomeScreenState extends State<HomeScreen> {
       if (!mounted) return;
       final route = ModalRoute.of(context);
       if (route != null && !route.isCurrent) return;
-      final Widget screen = target == DefaultHomePage.duboku
-          ? const DubokuScreen()
-          : const KubbScreen();
+      final Widget screen = switch (target) {
+        DefaultHomePage.duboku => const DubokuScreen(),
+        DefaultHomePage.kubb => const KubbScreen(),
+        DefaultHomePage.xiaobao => const XiaobaoScreen(),
+        DefaultHomePage.tvShows => const SizedBox.shrink(),
+      };
       Navigator.of(context).push(
         PageRouteBuilder<void>(
           transitionDuration: Duration.zero,
@@ -329,6 +333,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onSelectShow: _switchChannel,
       onSelectDuboku: _openDuboku,
       onSelectKubb: _openKubb,
+      onSelectXiaobao: _openXiaobao,
     );
   }
 
@@ -454,6 +459,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const KubbScreen(),
+      ),
+    );
+  }
+
+  void _openXiaobao() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const XiaobaoScreen(),
       ),
     );
   }

@@ -13,7 +13,6 @@ import {
   RiDownloadLine,
   RiEqualizerLine,
   RiErrorWarningLine,
-  RiFileCopyLine,
   RiFilmLine,
   RiFireLine,
   RiFolderMusicLine,
@@ -29,7 +28,6 @@ import {
   RiPlayFill,
   RiRefreshLine,
   RiRestartLine,
-  RiShareForwardLine,
   RiSunLine,
   RiTimerLine,
   RiTv2Line,
@@ -59,6 +57,7 @@ import {
   getStoredResume,
 } from "./VideoJs10Player.js";
 import {
+  DefaultHomePage,
   WebSettingsState,
   applyWebTheme,
   readWebSettings,
@@ -71,7 +70,7 @@ import {
   triggerBrowserDownload,
 } from "./download.js";
 import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
-import { ShareQrCode } from "./ShareQrCode.js";
+import { PortalBrowser } from "./PortalBrowser.js";
 import { TripleCircleDownloadButton } from "./TripleCircleDownloadButton.js";
 import {
   DesktopDownloadItem,
@@ -271,19 +270,6 @@ function resolveStreamUrl(
   return streamUrl || "./media/sample-part1.mp4";
 }
 
-function buildShareUrl(ep: EpisodeItem, partIdx: number): string {
-  const origin =
-    typeof window !== "undefined" &&
-    window.location.origin &&
-    !window.location.origin.startsWith("null")
-      ? window.location.origin
-      : "https://dtvsteams.pages.dev";
-  const params = new URLSearchParams();
-  if (ep.id) params.set("ep", ep.id);
-  if (partIdx > 0) params.set("part", String(partIdx + 1));
-  return `${origin}/?${params.toString()}`;
-}
-
 function buildFallbackEpisodeFromUrl(epId: string): EpisodeItem {
   const showMeta = detectShowChannel({ id: epId, title: epId, url: epId });
   const cleanUrl = epId.endsWith("/") ? epId : `${epId}/`;
@@ -314,6 +300,12 @@ function buildFallbackEpisodeFromUrl(epId: string): EpisodeItem {
 function App() {
   const desktopRuntime = isTauri();
   const [webSettings, setWebSettings] = useState<WebSettingsState>(() => readWebSettings());
+  const [activePortal, setActivePortal] = useState<DefaultHomePage>(
+    () => readWebSettings().defaultHomePage || "tv",
+  );
+  const hasManuallySwitchedPortalRef = useRef<boolean>(false);
+  const [portalLibrarySignal, setPortalLibrarySignal] = useState<number>(0);
+  const [portalRefreshSignal, setPortalRefreshSignal] = useState<number>(0);
   const [desktopMediaPort, setDesktopMediaPort] = useState<number>(0);
   const [desktopDownloads, setDesktopDownloads] = useState<DesktopDownloadItem[]>([]);
   const [desktopStorageInfo, setDesktopStorageInfo] = useState<DesktopStorageInfo | null>(null);
@@ -323,7 +315,6 @@ function App() {
   const [startupUpdatePct, setStartupUpdatePct] = useState<number | null>(null);
   const [isDesktopSettingsOpen, setIsDesktopSettingsOpen] = useState(false);
   const [isTheaterOpen, setIsTheaterOpen] = useState(false);
-  const [shareTarget, setShareTarget] = useState<{ ep: EpisodeItem; partIndex: number } | null>(null);
   const [downloadToastNotice, setDownloadToastNotice] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
@@ -358,8 +349,6 @@ function App() {
   const [isChannelModalOpen, setIsChannelModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
   const [libraryTab, setLibraryTab] = useState<"favorites" | "history" | "downloads">("favorites");
-  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
-  const [copiedShareUrl, setCopiedShareUrl] = useState(false);
   const [downloadTargetEp, setDownloadTargetEp] = useState<EpisodeItem | null>(null);
   const [resolvedDownloadUrls, setResolvedDownloadUrls] = useState<Record<number, string>>({});
   const [partResolveStates, setPartResolveStates] = useState<Record<number, "idle" | "resolving" | "ready" | "error">>({});
@@ -474,6 +463,8 @@ function App() {
     let initialChannel = SHOW_CHANNELS[0];
     if (epParam) {
       initialChannel = detectShowChannel({ id: epParam, title: epParam, url: epParam });
+      hasManuallySwitchedPortalRef.current = true;
+      setActivePortal("tv");
       setCurrentChannel(initialChannel);
       setSelectedEpId(epParam);
       if (!Number.isNaN(partParam) && partParam >= 1) {
@@ -555,12 +546,20 @@ function App() {
           setKeepScreenAwake(s.keepScreenAwake);
         }
         if (s.themeId && (s.brightness === "dark" || s.brightness === "light")) {
+          const nextHome: DefaultHomePage =
+            s.defaultHomePage === "duboku" || s.defaultHomePage === "kubb"
+              ? s.defaultHomePage
+              : "tv";
           setWebSettings((prev) => ({
             ...prev,
             themeId: s.themeId,
             brightness: s.brightness,
             autoPlayNext: typeof s.autoPlayNext === "boolean" ? s.autoPlayNext : prev.autoPlayNext,
+            defaultHomePage: nextHome,
           }));
+          if (!hasManuallySwitchedPortalRef.current) {
+            setActivePortal(nextHome);
+          }
         }
       })
       .catch(() => {});
@@ -833,7 +832,6 @@ function App() {
       if (e.key === "Escape") {
         setIsChannelModalOpen(false);
         setIsLibraryModalOpen(false);
-        setIsShareModalOpen(false);
         setDownloadTargetEp(null);
         setIsSearchPanelOpen(false);
         setIsDesktopSettingsOpen(false);
@@ -987,16 +985,6 @@ function App() {
     }
   };
 
-  const shareUrl = useMemo(() => buildShareUrl(activeEp, safePartIndex), [activeEp, safePartIndex]);
-
-  const handleCopyShareUrl = async () => {
-    try {
-      await navigator.clipboard.writeText(shareUrl);
-      setCopiedShareUrl(true);
-      setTimeout(() => setCopiedShareUrl(false), 2000);
-    } catch {}
-  };
-
   // Pagination window matching Flutter GooglePaginationBar
   const totalPages =
     isFiltering && matchedAllEpisodes.length > 10
@@ -1046,16 +1034,24 @@ function App() {
                 )}
               >
                 <span className="shrink-0 text-xs" aria-hidden="true">
-                  {currentChannel.emoji}
+                  {activePortal === "duboku"
+                    ? "🎬"
+                    : activePortal === "kubb"
+                      ? "🎥"
+                      : currentChannel.emoji}
                 </span>
                 <span className="truncate text-caption-1-semibold text-text-primary">
-                  {currentChannel.name}
+                  {activePortal === "duboku"
+                    ? "獨播庫"
+                    : activePortal === "kubb"
+                      ? "酷播"
+                      : currentChannel.name}
                 </span>
                 <RiArrowDownSLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Right Header Cluster: Mobile 3-button layout on Desktop (Downloads/Library, Refresh, Settings & About), Consolidated Web controls on Browser */}
+            {/* Right Header Cluster (No Share Button, Settings on both Desktop & Web) */}
             <div className="flex shrink-0 items-center gap-1">
               <IconButton
                 size="small"
@@ -1063,6 +1059,10 @@ function App() {
                 aria-label="我的收藏與觀看紀錄"
                 title={desktopRuntime ? "下載庫與收藏" : "收藏與觀看紀錄"}
                 onClick={() => {
+                  if (activePortal !== "tv") {
+                    setPortalLibrarySignal((n) => n + 1);
+                    return;
+                  }
                   setHistoryEntries(readHistoryList());
                   if (desktopRuntime) {
                     setLibraryTab("downloads");
@@ -1075,59 +1075,72 @@ function App() {
                 size="small"
                 icon={RiRefreshLine}
                 aria-label="刷新集數清單"
-                title="刷新集數"
-                disabled={isLoadingPage}
+                title="刷新清單"
+                disabled={activePortal === "tv" && isLoadingPage}
                 onClick={() => {
+                  if (activePortal !== "tv") {
+                    setPortalRefreshSignal((n) => n + 1);
+                    return;
+                  }
                   void loadChannelPage(currentChannel, currentPage, { forceRefresh: true });
                 }}
               />
 
-              {desktopRuntime ? (
+              <IconButton
+                size="small"
+                icon={
+                  desktopRuntime && startupUpdatePrompt?.hasUpdate
+                    ? RiDownloadCloud2Line
+                    : RiEqualizerLine
+                }
+                aria-label={desktopRuntime ? "桌面設定與主題" : "偏好設定與主題"}
+                title={
+                  desktopRuntime && startupUpdatePrompt?.hasUpdate
+                    ? `發現新版本 v${startupUpdatePrompt.latestVersion} · 點擊開啟設定與更新`
+                    : "預設首頁與主題設定"
+                }
+                onClick={() => setIsDesktopSettingsOpen(true)}
+              />
+
+              {!desktopRuntime ? (
                 <IconButton
                   size="small"
-                  icon={startupUpdatePrompt?.hasUpdate ? RiDownloadCloud2Line : RiEqualizerLine}
-                  aria-label="桌面設定與主題"
-                  title={
-                    startupUpdatePrompt?.hasUpdate
-                      ? `發現新版本 v${startupUpdatePrompt.latestVersion} · 點擊開啟設定與更新`
-                      : "關於與桌面設定（21 款主題、離線目錄、更新）"
+                  icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
+                  aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                  title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                  onClick={() =>
+                    updateWebSettings({
+                      themeId: "boardui",
+                      brightness: webSettings.brightness === "dark" ? "light" : "dark",
+                    })
                   }
-                  onClick={() => setIsDesktopSettingsOpen(true)}
                 />
-              ) : (
-                <>
-                  {/* Share button placed in Web Header */}
-                  <IconButton
-                    size="small"
-                    icon={RiShareForwardLine}
-                    aria-label="分享目前集數"
-                    title="分享集數與連結"
-                    onClick={() => {
-                      setShareTarget({ ep: activeEp, partIndex: safePartIndex });
-                      setIsShareModalOpen(true);
-                    }}
-                  />
-
-                  {/* Compact 1-tap Light / Dark mode toggle for Web */}
-                  <IconButton
-                    size="small"
-                    icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
-                    aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                    title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                    onClick={() =>
-                      updateWebSettings({
-                        themeId: "boardui",
-                        brightness: webSettings.brightness === "dark" ? "light" : "dark",
-                      })
-                    }
-                  />
-                </>
-              )}
+              ) : null}
             </div>
           </div>
         </header>
 
-        {/* Single-Column Mobile-App Shell */}
+        {activePortal === "duboku" || activePortal === "kubb" ? (
+          <main className="min-h-[60vh]">
+            <PortalBrowser
+              key={activePortal}
+              mode={activePortal}
+              desktopRuntime={desktopRuntime}
+              desktopMediaPort={desktopMediaPort}
+              desktopDownloads={desktopDownloads}
+              onDesktopDownloadsChange={setDesktopDownloads}
+              webSettings={webSettings}
+              keepScreenAwake={keepScreenAwake}
+              sleepTimerMode={sleepTimerMode}
+              sleepRemainingSeconds={sleepRemainingSeconds}
+              onSelectSleepTimerMode={handleSelectSleepTimerMode}
+              onOpenSettings={() => setIsDesktopSettingsOpen(true)}
+              onConfirmAction={setConfirmDialog}
+              openLibrarySignal={portalLibrarySignal}
+              refreshSignal={portalRefreshSignal}
+            />
+          </main>
+        ) : (
         <main className="mx-auto flex max-w-3xl flex-col gap-3 px-3 py-3 pb-10">
           {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
           <div
@@ -1404,6 +1417,7 @@ function App() {
                 const desktopSrc = desktopRuntime
                   ? buildDesktopMediaUrl(desktopMediaPort, activePart, {
                       localDownloadId: completedOffline?.id,
+                      localFilePath: completedOffline?.localFilePath,
                       forceRefresh: streamRetryLevel > 0,
                     })
                   : null;
@@ -1449,10 +1463,6 @@ function App() {
                           onExitTheater={() => setIsTheaterOpen(false)}
                           isFavorite={isActiveFav}
                           onToggleFavorite={() => handleToggleFavorite(activeEp)}
-                          onOpenShare={() => {
-                            setShareTarget({ ep: activeEp, partIndex: safePartIndex });
-                            setIsShareModalOpen(true);
-                          }}
                           onTriggerDownload={() => handleDownloadPart(activeEp, safePartIndex)}
                           isCurrentPartDownloaded={Boolean(completedOffline)}
                           isCurrentPartDownloading={activeDownloadItem?.status === "downloading"}
@@ -1750,24 +1760,6 @@ function App() {
                             </span>
                           </button>
 
-                          {desktopRuntime ? (
-                            <button
-                              type="button"
-                              aria-label={`分享 ${ep.title}`}
-                              title="分享此集影片"
-                              className="flex size-10 cursor-pointer items-center justify-center rounded-full"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setShareTarget({ ep, partIndex: 0 });
-                                setIsShareModalOpen(true);
-                              }}
-                            >
-                              <span className="flex size-9 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
-                                <RiShareForwardLine className="size-4" aria-hidden="true" />
-                              </span>
-                            </button>
-                          ) : null}
-
                           <TripleCircleDownloadButton
                             episode={ep}
                             downloads={desktopRuntime ? desktopDownloads : []}
@@ -1817,36 +1809,65 @@ function App() {
                           else if (inProgressPct > 0) chipText = `${part.label} (${inProgressPct}%)`;
 
                           return (
-                            <button
+                            <div
                               key={part.label + pIdx}
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedEpId(ep.id);
-                                setPartIndex(pIdx);
-                                if (desktopRuntime) setIsTheaterOpen(true);
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                              className={cx(
-                                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition-colors",
-                                isPlayingPart
-                                  ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                                  : isPartFailed
-                                    ? "border-border-error-default bg-background-primary-default text-text-error-primary"
-                                    : isPartDown
-                                      ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
-                                      : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
-                              )}
+                              className="inline-flex items-center gap-1"
                             >
-                              {isPartDown ? (
-                                <RiCheckLine className="size-3" aria-hidden="true" />
-                              ) : isPartFailed ? (
-                                <RiErrorWarningLine className="size-3" aria-hidden="true" />
-                              ) : (
-                                <RiPlayFill className="size-3" aria-hidden="true" />
-                              )}
-                              <span>{chipText}</span>
-                            </button>
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setSelectedEpId(ep.id);
+                                  setPartIndex(pIdx);
+                                  if (desktopRuntime) setIsTheaterOpen(true);
+                                  window.scrollTo({ top: 0, behavior: "smooth" });
+                                }}
+                                className={cx(
+                                  "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition-colors",
+                                  isPlayingPart
+                                    ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                                    : isPartFailed
+                                      ? "border-border-error-default bg-background-primary-default text-text-error-primary"
+                                      : isPartDown
+                                        ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
+                                        : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+                                )}
+                              >
+                                {isPartDown ? (
+                                  <RiCheckLine className="size-3" aria-hidden="true" />
+                                ) : isPartFailed ? (
+                                  <RiErrorWarningLine className="size-3" aria-hidden="true" />
+                                ) : (
+                                  <RiPlayFill className="size-3" aria-hidden="true" />
+                                )}
+                                <span>{chipText}</span>
+                              </button>
+                              {desktopRuntime && dlItem ? (
+                                <button
+                                  type="button"
+                                  aria-label={`刪除 ${ep.title} ${part.label} 離線檔案`}
+                                  title={`刪除 ${part.label}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const fn =
+                                      dlItem.status === "completed"
+                                        ? desktopDeleteDownload
+                                        : desktopCancelDownload;
+                                    setConfirmDialog({
+                                      title: "刪除此分段離線檔案？",
+                                      message: `確定要刪除「${ep.title} - ${part.label}」嗎？`,
+                                      confirmLabel: "刪除",
+                                      onConfirm: () => {
+                                        void fn(dlItem.id).then(setDesktopDownloads);
+                                      },
+                                    });
+                                  }}
+                                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-error-default hover:text-text-error-primary"
+                                >
+                                  <RiDeleteBin6Line className="size-3.5" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                            </div>
                           );
                         })}
                       </div>
@@ -1915,6 +1936,7 @@ function App() {
             </nav>
           </section>
         </main>
+        )}
 
         {/* Minimal Footer */}
         <footer className="mt-6 border-t border-separator-border bg-background-secondary-default/40">
@@ -1946,17 +1968,87 @@ function App() {
                 </div>
                 <CloseButton onClick={() => setIsChannelModalOpen(false)} aria-label="關閉頻道選單" />
               </div>
-              <p className="mb-4 text-caption-1-regular text-text-secondary">
-                選擇您想觀賞的綜藝節目，各頻道具備獨立集數清單與分頁快取
+              <p className="mb-3 text-caption-1-regular text-text-secondary">
+                選擇影視入口或台灣綜藝節目頻道，隨時一鍵切換
               </p>
-              <div className="flex flex-col gap-2">
+              <div className="flex max-h-[65vh] flex-col gap-2 overflow-y-auto pe-1">
+                <div className="px-0.5 text-caption-1-semibold text-text-tertiary">
+                  影視大庫 (電影 / 影劇 / 港劇 / 動漫)
+                </div>
+                {(
+                  [
+                    {
+                      id: "duboku" as const,
+                      emoji: "🎬",
+                      name: "獨播庫",
+                      englishName: "Duboku",
+                      tagline: "熱門陸劇、港劇 (粵語/國語)、台劇、電影與動漫",
+                    },
+                    {
+                      id: "kubb" as const,
+                      emoji: "🎥",
+                      name: "酷播",
+                      englishName: "Kubb TV",
+                      tagline: "全能影音庫 · 多語雙軌、短劇與紀錄片精選",
+                    },
+                  ] as const
+                ).map((portal) => {
+                  const isSelected = activePortal === portal.id;
+                  return (
+                    <button
+                      key={portal.id}
+                      type="button"
+                      onClick={() => {
+                        hasManuallySwitchedPortalRef.current = true;
+                        setActivePortal(portal.id);
+                        setIsChannelModalOpen(false);
+                      }}
+                      className={cx(
+                        "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors",
+                        isSelected
+                          ? "border-accent-500 bg-accent-500/15"
+                          : "border-separator-border bg-background-primary-default hover:border-border-button-hover",
+                      )}
+                    >
+                      <span className="flex size-9 shrink-0 items-center justify-center rounded-2lg border border-separator-border bg-background-tertiary-default text-lg">
+                        {portal.emoji}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-body-medium font-semibold text-text-primary">
+                            {portal.name}
+                          </span>
+                          <span className="text-caption-1-regular text-text-secondary">
+                            {portal.englishName}
+                          </span>
+                        </div>
+                        <p className="truncate text-caption-1-regular text-text-secondary">
+                          {portal.tagline}
+                        </p>
+                      </div>
+                      {isSelected ? (
+                        <RiCheckLine className="size-5 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                      ) : null}
+                    </button>
+                  );
+                })}
+
+                <Divider className="my-1" />
+                <div className="px-0.5 text-caption-1-semibold text-text-tertiary">
+                  台灣綜藝頻道 (TV Shows)
+                </div>
+
                 {SHOW_CHANNELS.map((ch) => {
-                  const isSelected = ch.id === currentChannel.id;
+                  const isSelected = activePortal === "tv" && ch.id === currentChannel.id;
                   return (
                     <button
                       key={ch.id}
                       type="button"
-                      onClick={() => handleSelectChannel(ch)}
+                      onClick={() => {
+                        hasManuallySwitchedPortalRef.current = true;
+                        setActivePortal("tv");
+                        handleSelectChannel(ch);
+                      }}
                       className={cx(
                         "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors",
                         isSelected
@@ -2206,23 +2298,33 @@ function App() {
                                       {doneCount}/{group.items.length} 分段已離線
                                     </div>
                                   </div>
-                                  <IconButton
-                                    size="small"
-                                    icon={RiShareForwardLine}
-                                    aria-label={`分享 ${group.episodeTitle}`}
-                                    title="分享此集影片"
+                                  <Button
+                                    variant="secondary"
+                                    size="xs"
+                                    leadingIcon={RiDeleteBin6Line}
+                                    aria-label={`刪除整集 ${group.episodeTitle}`}
                                     onClick={() => {
-                                      const epObj =
-                                        episodes.find((e) => e.id === group.episodeId) ||
-                                        buildFallbackEpisodeFromUrl(group.episodeId);
-                                      if (!episodes.some((e) => e.id === group.episodeId)) {
-                                        epObj.title = group.episodeTitle;
-                                        epObj.showName = group.showName;
-                                      }
-                                      setShareTarget({ ep: epObj, partIndex: 0 });
-                                      setIsShareModalOpen(true);
+                                      setConfirmDialog({
+                                        title: "刪除整集離線檔案？",
+                                        message: `確定要刪除「${group.episodeTitle}」的全部 ${group.items.length} 個分段嗎？`,
+                                        confirmLabel: "刪除整集",
+                                        onConfirm: () => {
+                                          void Promise.all(
+                                            group.items.map((gi) =>
+                                              (gi.status === "completed"
+                                                ? desktopDeleteDownload
+                                                : desktopCancelDownload)(gi.id),
+                                            ),
+                                          ).then((results) => {
+                                            const latest = results[results.length - 1];
+                                            if (latest) setDesktopDownloads(latest);
+                                          });
+                                        },
+                                      });
                                     }}
-                                  />
+                                  >
+                                    刪除整集
+                                  </Button>
                                 </div>
 
                                 <div className="flex flex-col gap-2 border-t border-separator-border pt-2">
@@ -2705,15 +2807,6 @@ function App() {
                             <div className="flex shrink-0 items-center gap-1">
                               {isDown && dlItem ? (
                                 <>
-                                  <IconButton
-                                    size="small"
-                                    icon={RiShareForwardLine}
-                                    aria-label={`分享 ${part.label || `Part ${idx + 1}`}`}
-                                    onClick={() => {
-                                      setShareTarget({ ep: downloadTargetEp, partIndex: idx });
-                                      setIsShareModalOpen(true);
-                                    }}
-                                  />
                                   <Button
                                     variant="primary"
                                     size="xs"
@@ -2814,131 +2907,6 @@ function App() {
             </div>
           </dialog>
         ) : null}
-
-        {/* Share Dialog Modal (triggered from Episode Card / Theater HUD / Web Header) */}
-        {isShareModalOpen
-          ? (() => {
-              const targetShareEp = shareTarget?.ep || activeEp;
-              const targetSharePartIdx = shareTarget?.partIndex ?? safePartIndex;
-              const targetSharePart =
-                targetShareEp.parts?.[targetSharePartIdx] ||
-                targetShareEp.parts?.[0] || { label: `Part ${targetSharePartIdx + 1}` };
-              const targetShareUrl = buildShareUrl(targetShareEp, targetSharePartIdx);
-              const offlineFile = desktopRuntime
-                ? desktopDownloads.find(
-                    (d) =>
-                      d.episodeId === targetShareEp.id &&
-                      d.partIndex === targetSharePartIdx &&
-                      d.status === "completed",
-                  ) ||
-                  desktopDownloads.find(
-                    (d) => d.episodeId === targetShareEp.id && d.status === "completed",
-                  )
-                : undefined;
-              const canWebShare =
-                typeof navigator !== "undefined" && typeof navigator.share === "function";
-
-              return (
-                <dialog
-                  open
-                  aria-modal="true"
-                  aria-label="分享節目影片"
-                  className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
-                  onClick={() => setIsShareModalOpen(false)}
-                >
-                  <div
-                    className="w-full max-w-md rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-xl"
-                    onClick={(e) => e.stopPropagation()}
-                  >
-                    <div className="mb-3 flex items-start justify-between gap-2">
-                      <div className="flex items-center gap-2.5">
-                        <div className="flex size-9 items-center justify-center rounded-2lg border border-accent-500/35 bg-accent-500/15 text-[var(--color-accent-foreground)]">
-                          <RiShareForwardLine className="size-4.5" aria-hidden="true" />
-                        </div>
-                        <div className="min-w-0">
-                          <h2 className="line-clamp-1 text-title-3-semibold text-text-primary">
-                            {targetShareEp.title}
-                          </h2>
-                          <p className="text-caption-1-regular text-text-secondary">
-                            {targetSharePart.label} · 複製連結即開即播
-                          </p>
-                        </div>
-                      </div>
-                      <CloseButton
-                        onClick={() => setIsShareModalOpen(false)}
-                        aria-label="關閉分享視窗"
-                      />
-                    </div>
-
-                    <Divider className="my-3" />
-
-                    <div className="mb-4">
-                      <ShareQrCode value={targetShareUrl} />
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="text"
-                        readOnly
-                        value={targetShareUrl}
-                        aria-label="分享連結網址"
-                        className="min-w-0 flex-1 rounded-2lg border border-border-button-default bg-background-tertiary-default px-3 py-2 font-mono text-caption-1-regular text-text-primary outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                      />
-                      <Button
-                        variant="primary"
-                        size="small"
-                        leadingIcon={copiedShareUrl ? RiCheckLine : RiFileCopyLine}
-                        onClick={() => {
-                          void (async () => {
-                            try {
-                              await navigator.clipboard.writeText(targetShareUrl);
-                              setCopiedShareUrl(true);
-                              setTimeout(() => setCopiedShareUrl(false), 2000);
-                            } catch {}
-                          })();
-                        }}
-                      >
-                        {copiedShareUrl ? "已複製！" : "複製"}
-                      </Button>
-                    </div>
-
-                    {offlineFile || canWebShare ? (
-                      <div className="mt-3 flex flex-wrap justify-end gap-2">
-                        {offlineFile ? (
-                          <Button
-                            variant="secondary"
-                            size="small"
-                            leadingIcon={RiFolderOpenLine}
-                            onClick={() => void desktopRevealDownloadedFile(offlineFile.id)}
-                          >
-                            在資料夾中顯示離線檔
-                          </Button>
-                        ) : null}
-                        {canWebShare ? (
-                          <Button
-                            variant="secondary"
-                            size="small"
-                            leadingIcon={RiShareForwardLine}
-                            onClick={() => {
-                              void navigator
-                                .share({
-                                  title: targetShareEp.title,
-                                  text: `${targetShareEp.title} (${targetSharePart.label})`,
-                                  url: targetShareUrl,
-                                })
-                                .catch(() => {});
-                            }}
-                          >
-                            系統分享
-                          </Button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                </dialog>
-              );
-            })()
-          : null}
 
         {/* Download Progress Toast with '查看進度' Quick Action (Mobile parity) */}
         {desktopRuntime && downloadToastNotice ? (
@@ -3063,29 +3031,28 @@ function App() {
           </dialog>
         ) : null}
 
-        {desktopRuntime ? (
-          <DesktopSettingsModal
-            open={isDesktopSettingsOpen}
-            onClose={() => setIsDesktopSettingsOpen(false)}
-            webSettings={webSettings}
-            onUpdateWebSettings={updateWebSettings}
-            keepScreenAwake={keepScreenAwake}
-            onToggleKeepScreenAwake={() => {
-              const next = !keepScreenAwake;
-              setKeepScreenAwake(next);
-              void desktopUpdateSettings({ keepScreenAwake: next }).catch(() => {});
-            }}
-            initialUpdateInfo={startupUpdatePrompt}
-            onStorageChanged={() => {
-              void desktopGetStorageInfo()
-                .then(setDesktopStorageInfo)
-                .catch(() => {});
-            }}
-            sleepTimerMode={sleepTimerMode}
-            sleepRemainingSeconds={sleepRemainingSeconds}
-            onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
-          />
-        ) : null}
+        <DesktopSettingsModal
+          open={isDesktopSettingsOpen}
+          onClose={() => setIsDesktopSettingsOpen(false)}
+          webSettings={webSettings}
+          onUpdateWebSettings={updateWebSettings}
+          isDesktopRuntime={desktopRuntime}
+          keepScreenAwake={keepScreenAwake}
+          onToggleKeepScreenAwake={() => {
+            const next = !keepScreenAwake;
+            setKeepScreenAwake(next);
+            void desktopUpdateSettings({ keepScreenAwake: next }).catch(() => {});
+          }}
+          initialUpdateInfo={startupUpdatePrompt}
+          onStorageChanged={() => {
+            void desktopGetStorageInfo()
+              .then(setDesktopStorageInfo)
+              .catch(() => {});
+          }}
+          sleepTimerMode={sleepTimerMode}
+          sleepRemainingSeconds={sleepRemainingSeconds}
+          onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
+        />
       </div>
     </DirectionProvider>
   );

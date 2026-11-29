@@ -1,0 +1,2219 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::{Mutex, OnceLock};
+
+use regex::Regex;
+use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, ORIGIN, REFERER};
+use scraper::{ElementRef, Html, Selector};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::catalog::http_client;
+
+pub const DUBOKU_BASE: &str = "https://www.dbku.tv";
+pub const DBKK_BASE: &str = "https://www.dbkk.cc";
+pub const KUBB_WEB_BASE: &str = "https://www.kubb.tv";
+pub const KUBB_M10_BASE: &str = "https://m10.kubb.tv";
+pub const KUBB_RANK_BASE: &str = "https://rankv21.kubb.tv";
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalVodItem {
+    pub id: String,
+    #[serde(default)]
+    pub key: String,
+    pub title: String,
+    pub detail_url: String,
+    pub poster_url: String,
+    pub score: String,
+    pub status: String,
+    pub actors: String,
+    pub director: String,
+    pub category_name: String,
+    pub region: String,
+    pub year: String,
+    #[serde(default)]
+    pub lang: String,
+    #[serde(default)]
+    pub cid: String,
+    pub overview: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalHomeSection {
+    pub title: String,
+    pub type_id: Option<Value>,
+    pub items: Vec<PortalVodItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalFilterOption {
+    pub label: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalFilterGroup {
+    pub title: String,
+    pub key: String,
+    pub options: Vec<PortalFilterOption>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalPageResult {
+    pub items: Vec<PortalVodItem>,
+    pub current_page: u32,
+    pub total_pages: u32,
+    pub total_count: Option<u64>,
+    pub filter_groups: Vec<PortalFilterGroup>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalEpisodeLink {
+    pub label: String,
+    pub play_path: String,
+    pub sid: String,
+    pub nid: String,
+    pub update_date: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalSourceGroup {
+    pub name: String,
+    pub video_key: String,
+    pub episodes: Vec<PortalEpisodeLink>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalVodDetail {
+    pub id: String,
+    pub title: String,
+    pub poster_url: String,
+    pub score: String,
+    pub category_name: String,
+    pub region: String,
+    pub year: String,
+    pub updated_at: String,
+    pub actors: String,
+    pub director: String,
+    pub overview: String,
+    pub lang: String,
+    pub cid: String,
+    pub source_groups: Vec<PortalSourceGroup>,
+    pub related_title: String,
+    pub related_items: Vec<PortalVodItem>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PortalPlayResult {
+    pub stream_url: String,
+    pub referer: String,
+    pub is_hls: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct HlsSegment {
+    pub url: String,
+    pub duration: f64,
+}
+
+#[derive(Debug, Clone)]
+pub struct HlsVariant {
+    pub url: String,
+    pub bandwidth: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct HlsPlaylistInfo {
+    pub is_master: bool,
+    pub variants: Vec<HlsVariant>,
+    pub segments: Vec<HlsSegment>,
+    pub target_duration: u64,
+    pub has_unsupported_encryption: bool,
+}
+
+pub fn parse_hls_playlist(content: &str, base_url: &str) -> HlsPlaylistInfo {
+    let base = reqwest::Url::parse(base_url).ok();
+    let mut variants = Vec::new();
+    let mut segments = Vec::new();
+    let mut has_unsupported_encryption = false;
+    let mut pending_bandwidth: Option<u64> = None;
+    let mut next_is_variant = false;
+    let mut pending_duration: f64 = 10.0;
+    let mut target_duration: u64 = 10;
+
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.starts_with("#EXT-X-KEY:") && !line.contains("METHOD=NONE") {
+            has_unsupported_encryption = true;
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXT-X-TARGETDURATION:") {
+            if let Ok(td) = rest.trim().parse::<u64>() {
+                target_duration = td.max(1);
+            }
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("#EXTINF:") {
+            let num_str = rest.split(',').next().unwrap_or("").trim();
+            pending_duration = num_str.parse::<f64>().unwrap_or(10.0).max(0.1);
+            continue;
+        }
+        if line.starts_with("#EXT-X-STREAM-INF:") {
+            let bw = Regex::new(r"BANDWIDTH=(\d+)")
+                .ok()
+                .and_then(|re| re.captures(line))
+                .and_then(|c| c.get(1))
+                .and_then(|m| m.as_str().parse::<u64>().ok())
+                .unwrap_or(0);
+            pending_bandwidth = Some(bw);
+            next_is_variant = true;
+            continue;
+        }
+        if line.starts_with('#') {
+            continue;
+        }
+        let resolved = base
+            .as_ref()
+            .and_then(|b| b.join(line).ok())
+            .map(|u| u.to_string())
+            .unwrap_or_else(|| line.to_string());
+        if next_is_variant {
+            variants.push(HlsVariant {
+                url: resolved,
+                bandwidth: pending_bandwidth.unwrap_or(0),
+            });
+            pending_bandwidth = None;
+            next_is_variant = false;
+        } else {
+            segments.push(HlsSegment {
+                url: resolved,
+                duration: pending_duration,
+            });
+            pending_duration = 10.0;
+        }
+    }
+
+    variants.sort_by(|a, b| b.bandwidth.cmp(&a.bandwidth));
+    HlsPlaylistInfo {
+        is_master: !variants.is_empty() && segments.is_empty(),
+        variants,
+        segments,
+        target_duration,
+        has_unsupported_encryption,
+    }
+}
+
+// ---------- Shared Text & Crypto Helpers ----------
+
+fn normalize_ws(input: &str) -> String {
+    input.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn elem_text(el: &ElementRef) -> String {
+    normalize_ws(&el.text().collect::<Vec<_>>().join(" "))
+}
+
+fn normalize_title_key(title: &str) -> String {
+    title
+        .to_lowercase()
+        .chars()
+        .filter(|c| {
+            !c.is_whitespace()
+                && !matches!(
+                    c,
+                    '·' | '・' | ':' | '：' | '-' | '—' | '_' | '（' | '）' | '(' | ')' | '《' | '》' | '【' | '】' | '[' | ']'
+                )
+        })
+        .collect()
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let cleaned: String = input.chars().filter(|c| !c.is_whitespace()).collect();
+    let mut out = Vec::with_capacity((cleaned.len() * 3) / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for ch in cleaned.chars() {
+        if ch == '=' {
+            break;
+        }
+        let val = match ch {
+            'A'..='Z' => (ch as u8 - b'A') as u32,
+            'a'..='z' => (ch as u8 - b'a' + 26) as u32,
+            '0'..='9' => (ch as u8 - b'0' + 52) as u32,
+            '+' => 62,
+            '/' => 63,
+            _ => continue,
+        };
+        buf = (buf << 6) | val;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn js_unescape(input: &str) -> String {
+    let unicode_fixed = Regex::new(r"%u([0-9a-fA-F]{4})")
+        .map(|re| {
+            re.replace_all(input, |caps: &regex::Captures| {
+                u32::from_str_radix(&caps[1], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default()
+            })
+            .into_owned()
+        })
+        .unwrap_or_else(|_| input.to_string());
+
+    urlencoding::decode(&unicode_fixed)
+        .map(|s| s.into_owned())
+        .unwrap_or(unicode_fixed)
+}
+
+pub fn decode_player_url(raw_url: &str, encrypt: i64) -> String {
+    if raw_url.trim().is_empty() {
+        return String::new();
+    }
+    match encrypt {
+        1 => js_unescape(raw_url),
+        2 => {
+            if let Ok(bytes) = decode_base64(raw_url) {
+                let s = String::from_utf8_lossy(&bytes);
+                js_unescape(&s)
+            } else {
+                String::new()
+            }
+        }
+        _ => raw_url.trim().to_string(),
+    }
+}
+
+/// Pure-Rust RFC 1321 MD5 lowercase hex.
+pub fn md5_hex(input: &str) -> String {
+    let bytes = input.as_bytes();
+    const S: [u32; 64] = [
+        7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22, 7, 12, 17, 22,
+        5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20, 5, 9, 14, 20,
+        4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23, 4, 11, 16, 23,
+        6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21, 6, 10, 15, 21,
+    ];
+    const K: [u32; 64] = [
+        0xd76aa478, 0xe8c7b756, 0x242070db, 0xc1bdceee,
+        0xf57c0faf, 0x4787c62a, 0xa8304613, 0xfd469501,
+        0x698098d8, 0x8b44f7af, 0xffff5bb1, 0x895cd7be,
+        0x6b901122, 0xfd987193, 0xa679438e, 0x49b40821,
+        0xf61e2562, 0xc040b340, 0x265e5a51, 0xe9b6c7aa,
+        0xd62f105d, 0x02441453, 0xd8a1e681, 0xe7d3fbc8,
+        0x21e1cde6, 0xc33707d6, 0xf4d50d87, 0x455a14ed,
+        0xa9e3e905, 0xfcefa3f8, 0x676f02d9, 0x8d2a4c8a,
+        0xfffa3942, 0x8771f681, 0x6d9d6122, 0xfde5380c,
+        0xa4beea44, 0x4bdecfa9, 0xf6bb4b60, 0xbebfbc70,
+        0x289b7ec6, 0xeaa127fa, 0xd4ef3085, 0x04881d05,
+        0xd9d4d039, 0xe6db99e5, 0x1fa27cf8, 0xc4ac5665,
+        0xf4292244, 0x432aff97, 0xab9423a7, 0xfc93a039,
+        0x655b59c3, 0x8f0ccc92, 0xffeff47d, 0x85845dd1,
+        0x6fa87e4f, 0xfe2ce6e0, 0xa3014314, 0x4e0811a1,
+        0xf7537e82, 0xbd3af235, 0x2ad7d2bb, 0xeb86d391,
+    ];
+
+    let bit_len = (bytes.len() as u64) * 8;
+    let pad_len = (56usize.wrapping_sub(bytes.len() + 1)) % 64;
+    let mut padded = Vec::with_capacity(bytes.len() + 1 + pad_len + 8);
+    padded.extend_from_slice(bytes);
+    padded.push(0x80);
+    padded.resize(bytes.len() + 1 + pad_len, 0);
+    padded.extend_from_slice(&bit_len.to_le_bytes());
+
+    let mut a0: u32 = 0x67452301;
+    let mut b0: u32 = 0xefcdab89;
+    let mut c0: u32 = 0x98badcfe;
+    let mut d0: u32 = 0x10325476;
+
+    for chunk in padded.chunks_exact(64) {
+        let mut m = [0u32; 16];
+        for (i, w) in m.iter_mut().enumerate() {
+            let j = i * 4;
+            *w = u32::from_le_bytes([chunk[j], chunk[j + 1], chunk[j + 2], chunk[j + 3]]);
+        }
+        let (mut a, mut b, mut c, mut d) = (a0, b0, c0, d0);
+        for i in 0..64 {
+            let (f, g) = match i {
+                0..=15 => ((b & c) | ((!b) & d), i),
+                16..=31 => ((d & b) | ((!d) & c), (5 * i + 1) % 16),
+                32..=47 => (b ^ c ^ d, (3 * i + 5) % 16),
+                _ => (c ^ (b | (!d)), (7 * i) % 16),
+            };
+            let temp = d;
+            d = c;
+            c = b;
+            let sum = a.wrapping_add(f).wrapping_add(K[i]).wrapping_add(m[g]);
+            b = b.wrapping_add(sum.rotate_left(S[i]));
+            a = temp;
+        }
+        a0 = a0.wrapping_add(a);
+        b0 = b0.wrapping_add(b);
+        c0 = c0.wrapping_add(c);
+        d0 = d0.wrapping_add(d);
+    }
+
+    let mut out = String::with_capacity(32);
+    for v in [a0, b0, c0, d0] {
+        for b in v.to_le_bytes() {
+            out.push_str(&format!("{:02x}", b));
+        }
+    }
+    out
+}
+
+// ---------- Duboku Client & Parsers ----------
+
+fn duboku_headers(referer: &str) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    map.insert(
+        ACCEPT,
+        HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+    );
+    map.insert(
+        ACCEPT_LANGUAGE,
+        HeaderValue::from_static("zh-TW,zh;q=0.9,en-US;q=0.8,en;q=0.7"),
+    );
+    if let Ok(val) = HeaderValue::from_str(referer) {
+        map.insert(REFERER, val);
+    }
+    map
+}
+
+fn is_detail_href(href: &str) -> bool {
+    href.contains("/voddetail/") || href.contains("/detail/")
+}
+
+pub fn extract_duboku_vod_id(input: &str) -> String {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix("dbku_") {
+        return rest.to_string();
+    }
+    if trimmed.starts_with("cc_") && trimmed[3..].chars().all(|c| c.is_ascii_digit()) {
+        return trimmed.to_string();
+    }
+    if let Some(c) = Regex::new(r"/voddetail/(\d+)\.html").ok().and_then(|r| r.captures(trimmed)) {
+        return c[1].to_string();
+    }
+    if let Some(c) = Regex::new(r"/detail/(\d+)").ok().and_then(|r| r.captures(trimmed)) {
+        return format!("cc_{}", &c[1]);
+    }
+    if let Some(c) = Regex::new(r"/vodplay/(\d+)-\d+-\d+\.html").ok().and_then(|r| r.captures(trimmed)) {
+        return c[1].to_string();
+    }
+    if let Some(c) = Regex::new(r"/(?:play|dbkp)/(\d+)[/-]").ok().and_then(|r| r.captures(trimmed)) {
+        return format!("cc_{}", &c[1]);
+    }
+    trimmed.to_string()
+}
+
+fn resolve_abs(raw: &str, base: &str) -> String {
+    let t = raw.trim();
+    if t.is_empty() {
+        return String::new();
+    }
+    if t.starts_with("http://") || t.starts_with("https://") {
+        return t.to_string();
+    }
+    if t.starts_with("//") {
+        return format!("https:{}", t);
+    }
+    if t.starts_with('/') {
+        return format!("{}{}", base, t);
+    }
+    format!("{}/{}", base, t)
+}
+
+fn extract_poster_el(el: Option<ElementRef>, base: &str) -> String {
+    let Some(el) = el else {
+        return String::new();
+    };
+    if let Some(d) = el.value().attr("data-original") {
+        let d = d.trim();
+        if !d.is_empty() && !d.contains("loading") {
+            return resolve_abs(d, base);
+        }
+    }
+    if let Some(s) = el.value().attr("src") {
+        let s = s.trim();
+        if !s.is_empty() && !s.contains("loading") {
+            return resolve_abs(s, base);
+        }
+    }
+    String::new()
+}
+
+fn parse_vod_list_nodes<'a>(
+    nodes: impl Iterator<Item = ElementRef<'a>>,
+    base: &str,
+) -> Vec<PortalVodItem> {
+    let sel_thumb = Selector::parse("a.myui-vodlist__thumb").unwrap();
+    let sel_h4_a = Selector::parse("h4.title a").unwrap();
+    let sel_tag = Selector::parse("span.pic-tag span.tag").unwrap();
+    let sel_pic_text = Selector::parse("span.pic-text").unwrap();
+    let sel_p_text = Selector::parse("p.text").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for li in nodes {
+        let thumb = li.select(&sel_thumb).next();
+        let title_a = li.select(&sel_h4_a).next().or(thumb);
+        let Some(title_a) = title_a else { continue };
+        let href = title_a
+            .value()
+            .attr("href")
+            .or_else(|| thumb.and_then(|t| t.value().attr("href")))
+            .unwrap_or("")
+            .trim();
+        if href.is_empty() || !is_detail_href(href) {
+            continue;
+        }
+        let id = extract_duboku_vod_id(href);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let attr_title = title_a.value().attr("title").unwrap_or("").trim();
+        let raw_title = if !attr_title.is_empty() {
+            attr_title.to_string()
+        } else {
+            elem_text(&title_a)
+        };
+        if raw_title.is_empty() {
+            continue;
+        }
+        items.push(PortalVodItem {
+            id,
+            key: String::new(),
+            title: raw_title,
+            detail_url: resolve_abs(href, base),
+            poster_url: extract_poster_el(thumb, base),
+            score: li.select(&sel_tag).next().map(|e| elem_text(&e)).unwrap_or_default(),
+            status: li.select(&sel_pic_text).next().map(|e| elem_text(&e)).unwrap_or_default(),
+            actors: li.select(&sel_p_text).next().map(|e| elem_text(&e)).unwrap_or_default(),
+            director: String::new(),
+            category_name: String::new(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        });
+    }
+    items
+}
+
+fn extract_filter_val_from_href(href: &str, key: &str) -> Option<String> {
+    if href.contains("/vtype/") {
+        let cleaned = href.replace("&amp;", "&");
+        let parsed = reqwest::Url::parse(&format!("{}{}", DBKK_BASE, cleaned))
+            .or_else(|_| reqwest::Url::parse(&cleaned))
+            .ok()?;
+        let pairs: HashMap<String, String> = parsed.query_pairs().into_owned().collect();
+        return match key {
+            "area" => match pairs.get("country").map(String::as_str) {
+                Some("tw") => Some("台湾".to_string()),
+                Some("hk") => Some("香港".to_string()),
+                Some(v) => Some(v.to_string()),
+                None => None,
+            },
+            "class" => Some(pairs.get("cat").cloned().unwrap_or_default()),
+            "year" => Some(pairs.get("year").cloned().unwrap_or_default()),
+            _ => None,
+        };
+    }
+    let m = Regex::new(r"/vodshow/([^/]+)\.html").ok()?.captures(href)?;
+    let parts: Vec<&str> = m[1].split('-').collect();
+    if parts.len() < 12 {
+        return None;
+    }
+    let idx = match key {
+        "type" => 0,
+        "area" => 1,
+        "by" => 2,
+        "class" => 3,
+        "lang" => 4,
+        "letter" => 5,
+        "year" => 11,
+        _ => return None,
+    };
+    let raw = parts.get(idx).copied().unwrap_or("");
+    if raw.is_empty() {
+        return Some(String::new());
+    }
+    Some(urlencoding::decode(raw).map(|s| s.into_owned()).unwrap_or_else(|_| raw.to_string()))
+}
+
+fn parse_pagination(doc: &Html, current_page: u32) -> (u32, u32) {
+    let mut parsed_curr = current_page;
+    let mut total_pages = current_page;
+    let sel_xs = Selector::parse("ul.myui-page li.visible-xs a").unwrap();
+    if let Some(a) = doc.select(&sel_xs).next() {
+        let text = elem_text(&a);
+        if let Some(cap) = Regex::new(r"^(\d+)\s*/\s*(\d+)$").ok().and_then(|r| r.captures(&text)) {
+            parsed_curr = cap[1].parse::<u32>().unwrap_or(parsed_curr);
+            total_pages = cap[2].parse::<u32>().unwrap_or(total_pages);
+            return (parsed_curr, total_pages.max(parsed_curr));
+        }
+    }
+    let sel_a = Selector::parse("ul.myui-page li a").unwrap();
+    let re1 = Regex::new(r"-(\d+)---[^/]*\.html").unwrap();
+    let re2 = Regex::new(r"[?&]page=(\d+)").unwrap();
+    for a in doc.select(&sel_a) {
+        let href = a.value().attr("href").unwrap_or("");
+        if let Some(c) = re1.captures(href) {
+            total_pages = total_pages.max(c[1].parse::<u32>().unwrap_or(1));
+        }
+        if let Some(c) = re2.captures(href) {
+            total_pages = total_pages.max(c[1].parse::<u32>().unwrap_or(1));
+        }
+    }
+    (parsed_curr, total_pages.max(parsed_curr))
+}
+
+fn parse_duboku_category_html(html: &str, current_page: u32, base: &str) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_ul = Selector::parse("ul.myui-vodlist li").unwrap();
+    let items = parse_vod_list_nodes(doc.select(&sel_ul), base);
+
+    let sel_screen = Selector::parse("ul.myui-screen__list").unwrap();
+    let sel_a = Selector::parse("li a").unwrap();
+    let mut filter_groups = Vec::new();
+    for ul in doc.select(&sel_screen) {
+        let anchors: Vec<ElementRef> = ul.select(&sel_a).collect();
+        if anchors.len() < 2 {
+            continue;
+        }
+        let g_title = elem_text(&anchors[0]);
+        let key = match g_title.as_str() {
+            "类型" => "type",
+            "剧情" => "class",
+            "地区" => "area",
+            "年份" => "year",
+            "语言" => "lang",
+            "字母" => "letter",
+            "排序" => "by",
+            _ => continue,
+        };
+        let mut options = Vec::new();
+        for a in anchors.iter().skip(1) {
+            let label = elem_text(a);
+            let href = a.value().attr("href").unwrap_or("").trim();
+            if label.is_empty() || href.is_empty() {
+                continue;
+            }
+            if key != "type" && (label == "全部" || label == "时间") {
+                options.push(PortalFilterOption {
+                    label,
+                    value: String::new(),
+                });
+                continue;
+            }
+            let val = extract_filter_val_from_href(href, key).unwrap_or_else(|| label.clone());
+            options.push(PortalFilterOption { label, value: val });
+        }
+        if !options.is_empty() {
+            filter_groups.push(PortalFilterGroup {
+                title: g_title,
+                key: key.to_string(),
+                options,
+            });
+        }
+    }
+
+    let (curr, total) = parse_pagination(&doc, current_page);
+    PortalPageResult {
+        items,
+        current_page: curr,
+        total_pages: total,
+        total_count: None,
+        filter_groups,
+    }
+}
+
+fn parse_duboku_search_html(html: &str, current_page: u32, base: &str) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_li = Selector::parse("ul.myui-vodlist__media li").unwrap();
+    let sel_thumb = Selector::parse("a.myui-vodlist__thumb").unwrap();
+    let sel_h4_a = Selector::parse("h4.title a").unwrap();
+    let sel_tag = Selector::parse("span.tag").unwrap();
+    let sel_status = Selector::parse("span.pic-text").unwrap();
+    let sel_p = Selector::parse("div.detail p").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for li in doc.select(&sel_li) {
+        let thumb = li.select(&sel_thumb).next();
+        let title_a = li.select(&sel_h4_a).next().or(thumb);
+        let Some(title_a) = title_a else { continue };
+        let href = title_a
+            .value()
+            .attr("href")
+            .or_else(|| thumb.and_then(|t| t.value().attr("href")))
+            .unwrap_or("")
+            .trim();
+        if href.is_empty() || !is_detail_href(href) {
+            continue;
+        }
+        let id = extract_duboku_vod_id(href);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let raw_title = {
+            let t = elem_text(&title_a);
+            if t.is_empty() {
+                thumb
+                    .and_then(|x| x.value().attr("title"))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            } else {
+                t
+            }
+        };
+        if raw_title.is_empty() {
+            continue;
+        }
+
+        let (mut director, mut actors, mut cat, mut region, mut year, mut overview) = (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        for p in li.select(&sel_p) {
+            let text = elem_text(&p);
+            if let Some(v) = text.strip_prefix("导演：") {
+                director = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("主演：") {
+                actors = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("简介：") {
+                overview = Regex::new(r"详情\s*>?\s*$")
+                    .map(|re| re.replace(v.trim(), "").trim().to_string())
+                    .unwrap_or_else(|_| v.trim().to_string());
+            } else if text.contains("分类：") {
+                if let Some(c) = Regex::new(r"分类：\s*([^\s地区年份]+)").ok().and_then(|r| r.captures(&text)) {
+                    cat = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"地区：\s*([^\s年份]+)").ok().and_then(|r| r.captures(&text)) {
+                    region = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"年份：\s*(\S+)").ok().and_then(|r| r.captures(&text)) {
+                    year = c[1].trim().to_string();
+                }
+            }
+        }
+
+        items.push(PortalVodItem {
+            id,
+            key: String::new(),
+            title: raw_title,
+            detail_url: resolve_abs(href, base),
+            poster_url: extract_poster_el(thumb, base),
+            score: li.select(&sel_tag).next().map(|e| elem_text(&e)).unwrap_or_default(),
+            status: li.select(&sel_status).next().map(|e| elem_text(&e)).unwrap_or_default(),
+            actors,
+            director,
+            category_name: cat,
+            region,
+            year,
+            lang: String::new(),
+            cid: String::new(),
+            overview,
+        });
+    }
+    let (curr, total) = parse_pagination(&doc, current_page);
+    PortalPageResult {
+        items,
+        current_page: curr,
+        total_pages: total,
+        total_count: None,
+        filter_groups: Vec::new(),
+    }
+}
+
+fn parse_episode_anchors<'a>(anchors: impl Iterator<Item = ElementRef<'a>>) -> Vec<PortalEpisodeLink> {
+    let re_dbku = Regex::new(r"/vodplay/\d+-(\d+)-(\d+)\.html").unwrap();
+    let re_dbkk = Regex::new(r"/play/(\d+)-([a-zA-Z0-9_]+)").unwrap();
+    let mut eps = Vec::new();
+    let mut seen = HashSet::new();
+    let mut has_dbkk_desc = false;
+
+    for a in anchors {
+        let href = a.value().attr("href").unwrap_or("").trim();
+        let label = elem_text(&a);
+        if href.is_empty() || label.is_empty() {
+            continue;
+        }
+        if let Some(c) = re_dbku.captures(href) {
+            if href.contains("/vodplay/") && seen.insert(href.to_string()) {
+                eps.push(PortalEpisodeLink {
+                    label,
+                    play_path: href.to_string(),
+                    sid: c[1].to_string(),
+                    nid: c[2].to_string(),
+                    update_date: String::new(),
+                });
+                continue;
+            }
+        }
+        if let Some(c) = re_dbkk.captures(href) {
+            let dbkp_path = format!("/dbkp/{}/{}", &c[1], &c[2]);
+            if seen.insert(dbkp_path.clone()) {
+                has_dbkk_desc = true;
+                eps.push(PortalEpisodeLink {
+                    label,
+                    play_path: dbkp_path,
+                    sid: "1".to_string(),
+                    nid: c[2].to_string(),
+                    update_date: String::new(),
+                });
+            }
+        }
+    }
+
+    if has_dbkk_desc && eps.len() > 1 {
+        let re_num = Regex::new(r"(\d+)").unwrap();
+        let first_n = re_num.captures(&eps[0].label).and_then(|c| c[1].parse::<u32>().ok());
+        let last_n = re_num.captures(&eps[eps.len() - 1].label).and_then(|c| c[1].parse::<u32>().ok());
+        if let (Some(f), Some(l)) = (first_n, last_n) {
+            if f > l {
+                eps.reverse();
+            }
+        }
+    }
+    eps
+}
+
+pub fn parse_duboku_detail_html(html: &str, fallback_id: &str, base: &str) -> PortalVodDetail {
+    let doc = Html::parse_document(html);
+    let sel_detail = Selector::parse("div.myui-content__detail").unwrap();
+    let sel_thumb = Selector::parse("div.myui-content__thumb").unwrap();
+    let sel_h1 = Selector::parse("h1.title").unwrap();
+
+    let detail_root = doc.select(&sel_detail).next();
+    let thumb_root = doc.select(&sel_thumb).next();
+    let title = detail_root
+        .and_then(|r| r.select(&sel_h1).next())
+        .or_else(|| doc.select(&sel_h1).next())
+        .map(|h| elem_text(&h))
+        .unwrap_or_else(|| "未知影片".to_string());
+
+    let poster_url = thumb_root
+        .and_then(|t| t.select(&Selector::parse("img").unwrap()).next())
+        .map(|i| extract_poster_el(Some(i), base))
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            thumb_root
+                .and_then(|t| t.select(&Selector::parse("a.myui-vodlist__thumb").unwrap()).next())
+                .map(|a| extract_poster_el(Some(a), base))
+        })
+        .unwrap_or_default();
+
+    let score = detail_root
+        .and_then(|r| r.select(&Selector::parse("span.branch").unwrap()).next())
+        .map(|s| elem_text(&s))
+        .unwrap_or_default();
+
+    let (mut cat, mut region, mut year, mut updated_at, mut actors, mut director, mut short_ov) = (
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    if let Some(dr) = detail_root {
+        let sel_p = Selector::parse("p.data").unwrap();
+        for p in dr.select(&sel_p) {
+            let text = elem_text(&p);
+            if text.contains("分类：") {
+                if let Some(c) = Regex::new(r"分类：\s*([^\s地区年份]+)").ok().and_then(|r| r.captures(&text)) {
+                    cat = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"地区：\s*([^\s年份]+)").ok().and_then(|r| r.captures(&text)) {
+                    region = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"年份：\s*(\S+)").ok().and_then(|r| r.captures(&text)) {
+                    year = c[1].trim().to_string();
+                }
+            } else if let Some(v) = text.strip_prefix("更新：") {
+                updated_at = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("主演：") {
+                actors = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("导演：") {
+                director = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("简介：") {
+                short_ov = Regex::new(r"详情\s*>?\s*$")
+                    .map(|re| re.replace(v.trim(), "").trim().to_string())
+                    .unwrap_or_else(|_| v.trim().to_string());
+            }
+        }
+    }
+
+    let full_desc = doc
+        .select(&Selector::parse("#desc .data, #desc .sketch").unwrap())
+        .next()
+        .map(|e| elem_text(&e))
+        .unwrap_or_default();
+
+    let mut tab_names = HashMap::new();
+    for a in doc.select(&Selector::parse(".nav-tabs li a").unwrap()) {
+        if let Some(href) = a.value().attr("href") {
+            if let Some(id) = href.trim().strip_prefix('#') {
+                tab_names.insert(id.to_string(), elem_text(&a));
+            }
+        }
+    }
+
+    let mut source_groups = Vec::new();
+    let panes: Vec<ElementRef> = doc.select(&Selector::parse(".tab-content .tab-pane").unwrap()).collect();
+    let sel_ep_a = Selector::parse(".myui-content__list li a").unwrap();
+    if !panes.is_empty() {
+        for (i, pane) in panes.iter().enumerate() {
+            let pid = pane.value().attr("id").unwrap_or("");
+            let name = tab_names
+                .get(pid)
+                .cloned()
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| format!("播放線路 {}", i + 1));
+            let eps = parse_episode_anchors(pane.select(&sel_ep_a));
+            if !eps.is_empty() {
+                source_groups.push(PortalSourceGroup {
+                    name,
+                    video_key: String::new(),
+                    episodes: eps,
+                });
+            }
+        }
+    } else {
+        let sel_list = Selector::parse("ul.myui-content__list").unwrap();
+        let sel_a = Selector::parse("li a").unwrap();
+        for (i, ul) in doc.select(&sel_list).enumerate() {
+            let eps = parse_episode_anchors(ul.select(&sel_a));
+            if !eps.is_empty() {
+                source_groups.push(PortalSourceGroup {
+                    name: format!("播放線路 {}", i + 1),
+                    video_key: String::new(),
+                    episodes: eps,
+                });
+            }
+        }
+    }
+
+    let mut related_title = String::new();
+    let mut related_items = Vec::new();
+    let mut seen_rel = HashSet::new();
+    seen_rel.insert(fallback_id.to_string());
+    let sel_box = Selector::parse(".myui-panel-box, .myui-panel").unwrap();
+    for b in doc.select(&sel_box) {
+        let heading = b
+            .select(&Selector::parse(".myui-panel__head h3.title").unwrap())
+            .next()
+            .map(|h| elem_text(&h))
+            .unwrap_or_default();
+        if heading.is_empty()
+            || heading == "剧情简介"
+            || heading.contains("视频列表")
+            || heading.contains("网站通知")
+        {
+            continue;
+        }
+        let mut cands = parse_vod_list_nodes(b.select(&Selector::parse("ul.myui-vodlist li").unwrap()), base);
+        for a in b.select(&Selector::parse("ul.myui-vodlist__text li a").unwrap()) {
+            let href = a.value().attr("href").unwrap_or("").trim();
+            if href.is_empty() || !is_detail_href(href) {
+                continue;
+            }
+            let id = extract_duboku_vod_id(href);
+            let title = a
+                .value()
+                .attr("title")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| elem_text(&a));
+            if !title.is_empty() {
+                cands.push(PortalVodItem {
+                    id,
+                    key: String::new(),
+                    title,
+                    detail_url: resolve_abs(href, base),
+                    poster_url: String::new(),
+                    score: String::new(),
+                    status: String::new(),
+                    actors: String::new(),
+                    director: String::new(),
+                    category_name: String::new(),
+                    region: String::new(),
+                    year: String::new(),
+                    lang: String::new(),
+                    cid: String::new(),
+                    overview: String::new(),
+                });
+            }
+        }
+        let filtered: Vec<_> = cands
+            .into_iter()
+            .filter(|c| seen_rel.insert(c.id.clone()))
+            .collect();
+        if !filtered.is_empty() {
+            related_title = heading;
+            related_items = filtered;
+            break;
+        }
+    }
+
+    PortalVodDetail {
+        id: fallback_id.to_string(),
+        title,
+        poster_url,
+        score,
+        category_name: cat,
+        region,
+        year,
+        updated_at,
+        actors,
+        director,
+        overview: if !full_desc.is_empty() { full_desc } else { short_ov },
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title,
+        related_items,
+    }
+}
+
+pub fn parse_duboku_play_stream_url(html: &str) -> Option<String> {
+    let re_player = Regex::new(r"var\s+player_data\s*=\s*(\{[\s\S]*?\})\s*;?\s*</script>")
+        .or_else(|_| Regex::new(r"var\s+player_data\s*=\s*(\{[^\n\r]+\})"))
+        .ok();
+    if let Some(m) = re_player.and_then(|r| r.captures(html)) {
+        if let Ok(val) = serde_json::from_str::<Value>(&m[1]) {
+            let raw_url = val.get("url").and_then(Value::as_str).unwrap_or("");
+            let encrypt = val
+                .get("encrypt")
+                .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+                .unwrap_or(0);
+            let decoded = decode_player_url(raw_url, encrypt);
+            if !decoded.is_empty() {
+                return Some(decoded);
+            }
+        }
+    }
+
+    let doc = Html::parse_document(html);
+    let sel_a = Selector::parse("a.xpbtn, a[url]").unwrap();
+    let mut streams = Vec::new();
+    let mut seen = HashSet::new();
+    for a in doc.select(&sel_a) {
+        let u = a.value().attr("url").unwrap_or("").trim();
+        if u.is_empty() || (!u.starts_with("http://") && !u.starts_with("https://")) {
+            continue;
+        }
+        if seen.insert(u.to_string()) {
+            streams.push((elem_text(&a), u.to_string()));
+        }
+    }
+    if let Some((_, u)) = streams
+        .iter()
+        .find(|(lbl, u)| (lbl.contains('粤') || lbl.contains('粵')) && u.to_lowercase().contains(".m3u8"))
+    {
+        return Some(u.clone());
+    }
+    if let Some((_, u)) = streams.iter().find(|(_, u)| u.to_lowercase().contains(".m3u8")) {
+        return Some(u.clone());
+    }
+    streams.into_iter().next().map(|(_, u)| u)
+}
+
+#[tauri::command]
+pub async fn fetch_duboku_home() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!("{}/", DUBOKU_BASE))
+        .headers(duboku_headers(&format!("{}/", DUBOKU_BASE)))
+        .send()
+        .await
+        .map_err(|e| format!("Duboku home error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Duboku home HTTP {}", res.status()));
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    let doc = Html::parse_document(&html);
+    let sel_panel = Selector::parse(".myui-panel").unwrap();
+    let sel_h3 = Selector::parse(".myui-panel__head h3.title").unwrap();
+    let sel_more = Selector::parse(".myui-panel__head a.more").unwrap();
+    let sel_li = Selector::parse("ul.myui-vodlist li").unwrap();
+    let re_type = Regex::new(r"/vodtype/(\d+)\.html").unwrap();
+
+    let mut sections = Vec::new();
+    for panel in doc.select(&sel_panel) {
+        let Some(h3) = panel.select(&sel_h3).next() else { continue };
+        let title = elem_text(&h3);
+        if title.is_empty() {
+            continue;
+        }
+        let type_id = panel
+            .select(&sel_more)
+            .next()
+            .and_then(|a| a.value().attr("href"))
+            .and_then(|href| re_type.captures(href))
+            .and_then(|c| c[1].parse::<u64>().ok())
+            .map(Value::from);
+        let items = parse_vod_list_nodes(panel.select(&sel_li), DUBOKU_BASE);
+        if !items.is_empty() {
+            sections.push(PortalHomeSection { title, type_id, items });
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+pub async fn fetch_duboku_updates() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!("{}/label/new.html", DUBOKU_BASE))
+        .headers(duboku_headers(&format!("{}/", DUBOKU_BASE)))
+        .send()
+        .await
+        .map_err(|e| format!("Duboku updates error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Duboku updates HTTP {}", res.status()));
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    let doc = Html::parse_document(&html);
+    let sel_hd = Selector::parse(".myui-panel_hd").unwrap();
+    let sel_h3 = Selector::parse("h3.title").unwrap();
+    let sel_more = Selector::parse("a.more").unwrap();
+    let sel_bd = Selector::parse(".myui-panel_bd").unwrap();
+    let re_type = Regex::new(r"/vodtype/(\d+)\.html").unwrap();
+
+    let mut sections = Vec::new();
+    for hd in doc.select(&sel_hd) {
+        let title = hd.select(&sel_h3).next().map(|e| elem_text(&e)).unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let type_id = hd
+            .select(&sel_more)
+            .next()
+            .and_then(|a| a.value().attr("href"))
+            .and_then(|h| re_type.captures(h))
+            .and_then(|c| c[1].parse::<u64>().ok())
+            .map(Value::from);
+        let Some(parent) = hd.parent().and_then(ElementRef::wrap) else { continue };
+        let Some(bd) = parent.select(&sel_bd).next() else { continue };
+        let bd_html = bd.html();
+        let parsed = parse_duboku_search_html(&bd_html, 1, DUBOKU_BASE);
+        if !parsed.items.is_empty() {
+            sections.push(PortalHomeSection {
+                title,
+                type_id,
+                items: parsed.items,
+            });
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+pub async fn fetch_duboku_category(
+    type_id: u32,
+    page: Option<u32>,
+    area: Option<String>,
+    by: Option<String>,
+    sub_class: Option<String>,
+    lang: Option<String>,
+    letter: Option<String>,
+    year: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let area_v = area.unwrap_or_default();
+    let by_v = by.unwrap_or_else(|| "time".to_string());
+    let class_v = sub_class.unwrap_or_default();
+    let lang_v = lang.unwrap_or_default();
+    let letter_v = letter.unwrap_or_default();
+    let year_v = year.unwrap_or_default();
+
+    let enc = |v: &str| {
+        if v.trim().is_empty() {
+            String::new()
+        } else {
+            urlencoding::encode(v.trim()).into_owned()
+        }
+    };
+    let dbku_url = format!(
+        "{}/vodshow/{}-{}-{}-{}-{}-{}---{}---{}.html",
+        DUBOKU_BASE,
+        type_id,
+        enc(&area_v),
+        enc(&by_v),
+        enc(&class_v),
+        enc(&lang_v),
+        enc(&letter_v),
+        safe_page,
+        enc(&year_v)
+    );
+
+    let client = http_client()?;
+    if type_id == 20 {
+        let mut dbkk_url = reqwest::Url::parse(&format!("{}/vtype/tv.html", DBKK_BASE)).unwrap();
+        {
+            let mut qp = dbkk_url.query_pairs_mut();
+            qp.append_pair("country", if area_v == "台湾" { "tw" } else { "hk" });
+            if !class_v.is_empty() {
+                qp.append_pair("cat", &class_v);
+            }
+            if !year_v.is_empty() {
+                qp.append_pair("year", &year_v);
+            }
+            if safe_page > 1 {
+                qp.append_pair("page", &safe_page.to_string());
+            }
+        }
+        let dbkk_fut = async {
+            let r = client
+                .get(dbkk_url)
+                .headers(duboku_headers(&format!("{}/", DBKK_BASE)))
+                .send()
+                .await
+                .ok()?;
+            if !r.status().is_success() {
+                return None;
+            }
+            let body = r.text().await.ok()?;
+            Some(parse_duboku_category_html(&body, safe_page, DBKK_BASE))
+        };
+        let dbku_fut = async {
+            if safe_page != 1 {
+                return None;
+            }
+            let r = client
+                .get(&dbku_url)
+                .headers(duboku_headers(&format!("{}/", DUBOKU_BASE)))
+                .send()
+                .await
+                .ok()?;
+            if !r.status().is_success() {
+                return None;
+            }
+            let body = r.text().await.ok()?;
+            Some(parse_duboku_category_html(&body, safe_page, DUBOKU_BASE))
+        };
+        let (dbkk_res, dbku_res) = tokio::join!(dbkk_fut, dbku_fut);
+        match (dbkk_res, dbku_res) {
+            (None, None) => return Err("Duboku HK drama fetch failed".to_string()),
+            (None, Some(ku)) => return Ok(ku),
+            (Some(kk), None) => return Ok(kk),
+            (Some(mut kk), Some(ku)) => {
+                let mut seen_ids: HashSet<String> = kk.items.iter().map(|i| i.id.clone()).collect();
+                let mut seen_titles: HashSet<String> = kk
+                    .items
+                    .iter()
+                    .map(|i| normalize_title_key(&i.title))
+                    .filter(|t| !t.is_empty())
+                    .collect();
+                for item in ku.items {
+                    if !seen_ids.insert(item.id.clone()) {
+                        continue;
+                    }
+                    let tk = normalize_title_key(&item.title);
+                    if !tk.is_empty() && !seen_titles.insert(tk) {
+                        continue;
+                    }
+                    kk.items.push(item);
+                }
+                if kk.filter_groups.is_empty() {
+                    kk.filter_groups = ku.filter_groups;
+                }
+                return Ok(kk);
+            }
+        }
+    }
+
+    let res = client
+        .get(&dbku_url)
+        .headers(duboku_headers(&format!("{}/", DUBOKU_BASE)))
+        .send()
+        .await
+        .map_err(|e| format!("Duboku category error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Duboku category HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_duboku_category_html(&body, safe_page, DUBOKU_BASE))
+}
+
+#[tauri::command]
+pub async fn search_duboku(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: None,
+            filter_groups: Vec::new(),
+        });
+    }
+    let client = http_client()?;
+    let dbku_url = if safe_page <= 1 {
+        format!(
+            "{}/vodsearch/-------------.html?wd={}",
+            DUBOKU_BASE,
+            urlencoding::encode(trimmed)
+        )
+    } else {
+        format!(
+            "{}/vodsearch/{}----------{}---.html",
+            DUBOKU_BASE,
+            urlencoding::encode(trimmed),
+            safe_page
+        )
+    };
+    let dbkk_url = format!("{}/vodsearch?wd={}", DBKK_BASE, urlencoding::encode(trimmed));
+
+    let dbku_fut = async {
+        let r = client
+            .get(&dbku_url)
+            .headers(duboku_headers(&format!("{}/", DUBOKU_BASE)))
+            .send()
+            .await
+            .ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        Some(parse_duboku_search_html(&r.text().await.ok()?, safe_page, DUBOKU_BASE))
+    };
+    let dbkk_fut = async {
+        if safe_page != 1 {
+            return None;
+        }
+        let r = client
+            .get(&dbkk_url)
+            .headers(duboku_headers(&format!("{}/", DBKK_BASE)))
+            .send()
+            .await
+            .ok()?;
+        if !r.status().is_success() {
+            return None;
+        }
+        Some(parse_duboku_search_html(&r.text().await.ok()?, safe_page, DBKK_BASE))
+    };
+
+    let (dbku_res, dbkk_res) = tokio::join!(dbku_fut, dbkk_fut);
+    match (dbku_res, dbkk_res) {
+        (None, None) => Err("Duboku search failed".to_string()),
+        (Some(ku), None) => Ok(ku),
+        (None, Some(kk)) => Ok(kk),
+        (Some(mut ku), Some(kk)) => {
+            if ku.items.is_empty() {
+                return Ok(kk);
+            }
+            let mut seen_ids: HashSet<String> = ku.items.iter().map(|i| i.id.clone()).collect();
+            let mut seen_titles: HashSet<String> = ku
+                .items
+                .iter()
+                .map(|i| normalize_title_key(&i.title))
+                .filter(|t| !t.is_empty())
+                .collect();
+            for item in kk.items {
+                if !seen_ids.insert(item.id.clone()) {
+                    continue;
+                }
+                let tk = normalize_title_key(&item.title);
+                if !tk.is_empty() && !seen_titles.insert(tk) {
+                    continue;
+                }
+                ku.items.push(item);
+            }
+            ku.total_pages = ku.total_pages.max(kk.total_pages);
+            Ok(ku)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn fetch_duboku_detail(id: String) -> Result<PortalVodDetail, String> {
+    let trimmed = id.trim();
+    let clean_id = extract_duboku_vod_id(trimmed);
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.starts_with("/detail/") {
+        format!("{}{}", DBKK_BASE, trimmed)
+    } else if trimmed.starts_with('/') {
+        format!("{}{}", DUBOKU_BASE, trimmed)
+    } else if let Some(rest) = clean_id.strip_prefix("cc_") {
+        format!("{}/detail/{}", DBKK_BASE, rest)
+    } else {
+        format!("{}/voddetail/{}.html", DUBOKU_BASE, clean_id)
+    };
+    let source_base = if url.contains("dbkk.cc") {
+        DBKK_BASE
+    } else {
+        DUBOKU_BASE
+    };
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(duboku_headers(&format!("{}/", source_base)))
+        .send()
+        .await
+        .map_err(|e| format!("Duboku detail error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Duboku detail HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_duboku_detail_html(&body, &clean_id, source_base))
+}
+
+#[tauri::command]
+pub async fn resolve_duboku_play(path: String) -> Result<PortalPlayResult, String> {
+    let trimmed = path.trim();
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.starts_with("/play/") || trimmed.starts_with("/dbkp/") {
+        format!("{}{}", DBKK_BASE, trimmed)
+    } else if trimmed.starts_with('/') {
+        format!("{}{}", DUBOKU_BASE, trimmed)
+    } else {
+        format!("{}/vodplay/{}.html", DUBOKU_BASE, trimmed)
+    };
+    let referer = if url.contains("dbkk.cc") {
+        format!("{}/", DBKK_BASE)
+    } else {
+        format!("{}/", DUBOKU_BASE)
+    };
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(duboku_headers(&referer))
+        .send()
+        .await
+        .map_err(|e| format!("Duboku play error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Duboku play HTTP {}", res.status()));
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    let mut stream = parse_duboku_play_stream_url(&html);
+    if stream.is_none() {
+        let re_replace = Regex::new(
+            r#"/dbkp/\{0\}/\{1\}['"]\.replace\(['"]\{0\}['"],\s*['"]([^'"]+)['"]\)\.replace\(['"]\{1\}['"],\s*['"]([^'"]+)['"]\)"#,
+        )
+        .unwrap();
+        let re_direct = Regex::new(r#"['"](/dbkp/\d+/[a-zA-Z0-9_]+)['"]"#).unwrap();
+        let dbkp_path = re_replace
+            .captures(&html)
+            .map(|c| format!("/dbkp/{}/{}", &c[1], &c[2]))
+            .or_else(|| re_direct.captures(&html).map(|c| c[1].to_string()));
+        if let Some(p) = dbkp_path {
+            let dbkp_url = format!("{}{}", DBKK_BASE, p);
+            if let Ok(r2) = client.get(&dbkp_url).headers(duboku_headers(&referer)).send().await {
+                if r2.status().is_success() {
+                    if let Ok(body2) = r2.text().await {
+                        stream = parse_duboku_play_stream_url(&body2);
+                    }
+                }
+            }
+        }
+    }
+    let stream_url = stream.ok_or_else(|| "無法解析 Duboku 串流位址".to_string())?;
+    let is_hls = stream_url.to_lowercase().contains(".m3u8");
+    Ok(PortalPlayResult {
+        stream_url,
+        referer,
+        is_hls,
+    })
+}
+
+// ---------- Kubb TV Client & Ad Bypass ----------
+
+static KUBB_KEYS: OnceLock<Mutex<Option<(String, String)>>> = OnceLock::new();
+
+fn kubb_headers() -> HeaderMap {
+    let mut map = HeaderMap::new();
+    map.insert(
+        ACCEPT,
+        HeaderValue::from_static("application/json, text/plain, */*"),
+    );
+    map.insert(
+        ACCEPT_LANGUAGE,
+        HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"),
+    );
+    map.insert(REFERER, HeaderValue::from_static("https://www.kubb.tv/"));
+    map.insert(ORIGIN, HeaderValue::from_static("https://www.kubb.tv"));
+    map
+}
+
+pub fn extract_kubb_vod_key(input: &str) -> String {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix("kubb_") {
+        return rest.to_string();
+    }
+    if let Some(c) = Regex::new(r"/play/([a-zA-Z0-9_-]+)")
+        .ok()
+        .and_then(|r| r.captures(trimmed))
+    {
+        return c[1].to_string();
+    }
+    trimmed.to_string()
+}
+
+fn decode_query_for_sig(raw_query: &str) -> String {
+    if raw_query.is_empty() {
+        return String::new();
+    }
+    raw_query
+        .split('&')
+        .map(|part| match part.split_once('=') {
+            Some((k, v)) => {
+                let plus_fixed = v.replace('+', " ");
+                let decoded = urlencoding::decode(&plus_fixed)
+                    .map(|s| s.into_owned())
+                    .unwrap_or(plus_fixed);
+                format!("{}={}", k, decoded)
+            }
+            None => part.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+pub fn sign_kubb_url(url: &str, pub_key: &str, priv_key: &str) -> String {
+    if pub_key.is_empty() || priv_key.is_empty() {
+        return url.to_string();
+    }
+    let raw_query = url.split_once('?').map(|(_, q)| q).unwrap_or("");
+    if raw_query.contains("pub=") && raw_query.contains("vv=") {
+        return url.to_string();
+    }
+    let decoded = decode_query_for_sig(raw_query);
+    let vv = md5_hex(&format!("{}&{}&{}", pub_key, decoded.to_lowercase(), priv_key));
+    let sep = if raw_query.is_empty() { "?" } else { "&" };
+    format!("{}{}vv={}&pub={}", url, sep, vv, urlencoding::encode(pub_key))
+}
+
+async fn ensure_kubb_keys(force_refresh: bool) -> Result<(String, String), String> {
+    let lock = KUBB_KEYS.get_or_init(|| Mutex::new(None));
+    if !force_refresh {
+        if let Ok(guard) = lock.lock() {
+            if let Some(pair) = guard.as_ref() {
+                if !pair.0.is_empty() && !pair.1.is_empty() {
+                    return Ok(pair.clone());
+                }
+            }
+        }
+    }
+
+    let client = http_client()?;
+    let res = client
+        .get(format!("{}/", KUBB_WEB_BASE))
+        .header(ACCEPT, "text/html,application/xhtml+xml")
+        .send()
+        .await
+        .map_err(|e| format!("Kubb config error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Kubb config HTTP {}", res.status()));
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    let m = Regex::new(r#""pConfig"\s*:\s*(\{[^}]+\})"#)
+        .unwrap()
+        .captures(&html)
+        .ok_or_else(|| "Missing Kubb pConfig signing keys".to_string())?;
+    let parsed: Value = serde_json::from_str(&m[1]).map_err(|e| e.to_string())?;
+    let pub_key = parsed
+        .get("publicKey")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let priv_key = match parsed.get("privateKey") {
+        Some(Value::Array(arr)) => arr.first().and_then(Value::as_str).unwrap_or("").to_string(),
+        Some(Value::String(s)) => s.clone(),
+        _ => String::new(),
+    };
+    if pub_key.is_empty() || priv_key.is_empty() {
+        return Err("Empty Kubb signing keys".to_string());
+    }
+    if let Ok(mut guard) = lock.lock() {
+        *guard = Some((pub_key.clone(), priv_key.clone()));
+    }
+    Ok((pub_key, priv_key))
+}
+
+async fn kubb_get_signed_json(url: &str) -> Result<Value, String> {
+    let client = http_client()?;
+    let mut keys = ensure_kubb_keys(false).await?;
+    for attempt in 0..2 {
+        let signed = sign_kubb_url(url, &keys.0, &keys.1);
+        let res = client
+            .get(&signed)
+            .headers(kubb_headers())
+            .send()
+            .await
+            .map_err(|e| format!("Kubb GET error: {}", e))?;
+        if !res.status().is_success() {
+            return Err(format!("Kubb HTTP {}", res.status()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let code = val
+            .pointer("/data/code")
+            .and_then(Value::as_i64)
+            .unwrap_or(0);
+        if code == 1 && attempt == 0 {
+            keys = ensure_kubb_keys(true).await?;
+            continue;
+        }
+        return Ok(val);
+    }
+    Err("Kubb signed GET failed".to_string())
+}
+
+async fn kubb_post_signed_form(url: &str, params: &[(&str, &str)]) -> Result<Value, String> {
+    let client = http_client()?;
+    let mut keys = ensure_kubb_keys(false).await?;
+    for attempt in 0..2 {
+        let decoded_parts = params
+            .iter()
+            .map(|(k, v)| format!("{}={}", k, v))
+            .collect::<Vec<_>>()
+            .join("&");
+        let encoded_parts = params
+            .iter()
+            .map(|(k, v)| format!("{}={}", urlencoding::encode(k), urlencoding::encode(v)))
+            .collect::<Vec<_>>()
+            .join("&");
+        let vv = md5_hex(&format!(
+            "{}&{}&{}",
+            keys.0,
+            decoded_parts.to_lowercase(),
+            keys.1
+        ));
+        let body = format!("{}&vv={}&pub={}", encoded_parts, vv, urlencoding::encode(&keys.0));
+        let res = client
+            .post(url)
+            .headers(kubb_headers())
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(body)
+            .send()
+            .await
+            .map_err(|e| format!("Kubb POST error: {}", e))?;
+        if !res.status().is_success() {
+            return Err(format!("Kubb POST HTTP {}", res.status()));
+        }
+        let val: Value = res.json().await.map_err(|e| e.to_string())?;
+        let code = val.pointer("/data/code").and_then(Value::as_i64).unwrap_or(0);
+        let msg = val.pointer("/data/msg").and_then(Value::as_str).unwrap_or("");
+        if code == 1 && attempt == 0 && msg.contains("签名") {
+            keys = ensure_kubb_keys(true).await?;
+            continue;
+        }
+        return Ok(val);
+    }
+    Err("Kubb signed POST failed".to_string())
+}
+
+fn val_str(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn parse_kubb_vod_item(m: &Value) -> PortalVodItem {
+    let key = {
+        let k = val_str(m, "key");
+        if k.is_empty() { val_str(m, "contxt") } else { k }
+    };
+    let poster = {
+        let i = val_str(m, "image");
+        if i.is_empty() { val_str(m, "imgPath") } else { i }
+    };
+    let raw_score = val_str(m, "score");
+    let score = if raw_score.is_empty() || raw_score == "暂无评分" {
+        val_str(m, "rating")
+    } else {
+        raw_score
+    };
+    let raw_ov = val_str(m, "contxt");
+    let overview = if raw_ov == key { String::new() } else { raw_ov };
+
+    PortalVodItem {
+        id: key.clone(),
+        key: key.clone(),
+        title: val_str(m, "title"),
+        detail_url: format!("{}/play/{}", KUBB_WEB_BASE, key),
+        poster_url: poster,
+        score,
+        status: val_str(m, "lastName"),
+        actors: val_str(m, "starring"),
+        director: val_str(m, "directed"),
+        category_name: {
+            let c = val_str(m, "cid");
+            if c.is_empty() { val_str(m, "atypeName") } else { c }
+        },
+        region: val_str(m, "regional"),
+        year: val_str(m, "year"),
+        lang: val_str(m, "lang"),
+        cid: {
+            let c = val_str(m, "videoClassID");
+            if c.is_empty() { val_str(m, "cidMapper") } else { c }
+        },
+        overview,
+    }
+}
+
+fn is_ad_media_entry(entry: &Value) -> bool {
+    if !val_str(entry, "link").is_empty() {
+        return true;
+    }
+    let result = val_str(entry, "result");
+    if result.contains("/vod/anon-") {
+        return true;
+    }
+    let is_hls = entry.get("isHls").and_then(Value::as_bool) == Some(true) || result.contains(".m3u8");
+    let duration = entry.get("duration").and_then(Value::as_i64).unwrap_or(0);
+    let bitrate = entry.get("bitrate").and_then(Value::as_i64).unwrap_or(0);
+    !is_hls && duration > 0 && bitrate == 0
+}
+
+pub fn select_kubb_stream_url(info: &Value) -> Option<String> {
+    let mut non_hls_fallback: Option<String> = None;
+    let mut pick_clean = |entries: Vec<&Value>| -> Option<String> {
+        for entry in entries {
+            if is_ad_media_entry(entry) {
+                continue;
+            }
+            let cand = val_str(entry, "result");
+            if cand.is_empty() {
+                continue;
+            }
+            let is_hls = entry.get("isHls").and_then(Value::as_bool) == Some(true)
+                || cand.contains(".m3u8");
+            if is_hls {
+                return Some(cand);
+            }
+            if non_hls_fallback.is_none() {
+                non_hls_fallback = Some(cand);
+            }
+        }
+        None
+    };
+
+    if let Some(arr) = info.get("clarity").and_then(Value::as_array) {
+        let paths: Vec<&Value> = arr.iter().filter_map(|c| c.get("path")).collect();
+        if let Some(hit) = pick_clean(paths) {
+            return Some(hit);
+        }
+    }
+    if let Some(arr) = info.get("flvPathList").and_then(Value::as_array) {
+        let list: Vec<&Value> = arr.iter().collect();
+        if let Some(hit) = pick_clean(list) {
+            return Some(hit);
+        }
+    }
+    non_hls_fallback
+}
+
+#[tauri::command]
+pub async fn fetch_kubb_home() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!(
+            "{}/v3/home/getAllVideo?cinema=1&set=1&size=13&isTopic=1&v=1&cacheable=1",
+            KUBB_M10_BASE
+        ))
+        .headers(kubb_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Kubb home error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Kubb home HTTP {}", res.status()));
+    }
+    let val: Value = res.json().await.map_err(|e| e.to_string())?;
+    let info = val
+        .pointer("/data/info/0")
+        .ok_or_else(|| "Empty Kubb home info".to_string())?;
+    let specs = [
+        ("tvList", "熱門電視劇", "drama"),
+        ("filmList", "熱門電影", "movie"),
+        ("varietyList", "熱門綜藝", "variety"),
+        ("animeList", "熱門動漫", "anime"),
+        ("shortDramaList", "熱門短劇", "short"),
+        ("shortList", "熱門短劇", "short"),
+        ("documentaryList", "紀錄片精選", "documentary"),
+    ];
+    let mut sections = Vec::new();
+    let mut seen = HashSet::new();
+    for (field, title, cat_id) in specs {
+        let Some(arr) = info.get(field).and_then(Value::as_array) else { continue };
+        if !seen.insert(format!("{}|{}", title, cat_id)) {
+            continue;
+        }
+        let items: Vec<PortalVodItem> = arr
+            .iter()
+            .filter(|x| x.is_object())
+            .map(parse_kubb_vod_item)
+            .filter(|i| !i.id.is_empty() && !i.title.is_empty())
+            .collect();
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: title.to_string(),
+                type_id: Some(Value::String(cat_id.to_string())),
+                items,
+            });
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+pub async fn fetch_kubb_conditions() -> Result<Vec<PortalFilterGroup>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!(
+            "{}/v3/list/GetSearchCondition?version=1&v=1&cacheable=1",
+            KUBB_M10_BASE
+        ))
+        .headers(kubb_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Kubb conditions error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Kubb conditions HTTP {}", res.status()));
+    }
+    let val: Value = res.json().await.map_err(|e| e.to_string())?;
+    let Some(conds) = val.pointer("/data/info/0/conditions") else {
+        return Ok(Vec::new());
+    };
+    let parse_opts = |key: &str| -> Vec<PortalFilterOption> {
+        let Some(arr) = conds.get(key).and_then(Value::as_array) else {
+            return Vec::new();
+        };
+        let mut opts = vec![PortalFilterOption {
+            label: "全部".to_string(),
+            value: String::new(),
+        }];
+        for e in arr {
+            let t = val_str(e, "title");
+            let l = val_str(e, "link");
+            if !t.is_empty() && !l.is_empty() && t != "全部" {
+                opts.push(PortalFilterOption { label: t, value: l });
+            }
+        }
+        opts
+    };
+    let mut groups = Vec::new();
+    for (title, key) in [("地區", "region"), ("語言", "language"), ("年份", "year")] {
+        let opts = parse_opts(key);
+        if opts.len() > 1 {
+            groups.push(PortalFilterGroup {
+                title: title.to_string(),
+                key: key.to_string(),
+                options: opts,
+            });
+        }
+    }
+    Ok(groups)
+}
+
+#[tauri::command]
+pub async fn fetch_kubb_category(
+    cid: String,
+    page: Option<u32>,
+    by: Option<String>,
+    region: Option<String>,
+    language: Option<String>,
+    year: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let mut url = reqwest::Url::parse(&format!("{}/api/list/Search", KUBB_M10_BASE)).unwrap();
+    {
+        let mut qp = url.query_pairs_mut();
+        qp.append_pair("cinema", "1");
+        qp.append_pair("page", &safe_page.to_string());
+        qp.append_pair("size", "36");
+        qp.append_pair("orderby", by.as_deref().unwrap_or("4"));
+        qp.append_pair("desc", "1");
+        qp.append_pair("cid", &cid);
+        if let Some(r) = region.as_deref().filter(|s| !s.is_empty()) {
+            qp.append_pair("region", r);
+        }
+        if let Some(l) = language.as_deref().filter(|s| !s.is_empty()) {
+            qp.append_pair("language", l);
+        }
+        if let Some(y) = year.as_deref().filter(|s| !s.is_empty()) {
+            qp.append_pair("year", y);
+        }
+        qp.append_pair("isserial", "-1");
+        qp.append_pair("isIndex", "-1");
+        qp.append_pair("isfree", "-1");
+        qp.append_pair("isVertical", "-1");
+        qp.append_pair("v", "1");
+    }
+    let client = http_client()?;
+    let res = client
+        .get(url)
+        .headers(kubb_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Kubb category error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Kubb category HTTP {}", res.status()));
+    }
+    let val: Value = res.json().await.map_err(|e| e.to_string())?;
+    let info = val.pointer("/data/info/0").unwrap_or(&Value::Null);
+    let total_count = info.get("recordcount").and_then(Value::as_u64).unwrap_or(0);
+    let items: Vec<PortalVodItem> = info
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(parse_kubb_vod_item)
+                .filter(|i| !i.id.is_empty() && !i.title.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let total_pages = if total_count > 0 {
+        ((total_count + 35) / 36) as u32
+    } else {
+        safe_page
+    }
+    .max(safe_page);
+    Ok(PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(total_count),
+        filter_groups: Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub async fn search_kubb(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: Some(0),
+            filter_groups: Vec::new(),
+        });
+    }
+    let url = format!(
+        "{}/v3/list/briefsearch?cinema=1&orderby=4&page={}&size=36&desc=1&v=1",
+        KUBB_RANK_BASE, safe_page
+    );
+    let val = kubb_post_signed_form(&url, &[("tags", trimmed)]).await?;
+    let info = val.pointer("/data/info/0").unwrap_or(&Value::Null);
+    let total_count = info.get("recordcount").and_then(Value::as_u64).unwrap_or(0);
+    let items: Vec<PortalVodItem> = info
+        .get("result")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .map(parse_kubb_vod_item)
+                .filter(|i| !i.id.is_empty() && !i.title.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let total_pages = if total_count > 0 {
+        ((total_count + 35) / 36) as u32
+    } else {
+        safe_page
+    }
+    .max(safe_page);
+    Ok(PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(total_count),
+        filter_groups: Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub async fn fetch_kubb_detail(id: String) -> Result<PortalVodDetail, String> {
+    let clean_key = extract_kubb_vod_key(&id);
+    let detail_url = format!(
+        "{}/v3/video/detail?cinema=1&device=1&player=CkPlayer&tech=HLS&country=HU&lang=cns&v=1&id={}",
+        KUBB_M10_BASE,
+        urlencoding::encode(&clean_key)
+    );
+    let detail_json = kubb_get_signed_json(&detail_url).await?;
+    let info = detail_json
+        .pointer("/data/info/0")
+        .filter(|v| v.is_object())
+        .ok_or_else(|| format!("Kubb detail not found ({})", clean_key))?
+        .clone();
+
+    let cid = {
+        let c = val_str(&info, "cid");
+        if c.is_empty() { "0,1,4".to_string() } else { c }
+    };
+    let title = {
+        let t = val_str(&info, "title");
+        if t.is_empty() { "未知影片".to_string() } else { t }
+    };
+    let primary_lang = {
+        let l = val_str(&info, "lang");
+        if !l.is_empty() {
+            l
+        } else {
+            let l2 = val_str(&info, "language");
+            if l2.is_empty() { "預設線路".to_string() } else { l2 }
+        }
+    };
+
+    let mut targets = vec![(primary_lang.clone(), clean_key.clone())];
+    if let Some(arr) = info.get("languageList").and_then(Value::as_array) {
+        for entry in arr {
+            let alt_title = val_str(entry, "title");
+            let alt_key = val_str(entry, "link");
+            if !alt_key.is_empty() && alt_key != clean_key {
+                targets.push((
+                    if alt_title.is_empty() { "其他語言".to_string() } else { alt_title },
+                    alt_key,
+                ));
+            }
+        }
+    }
+
+    let mut source_groups = Vec::new();
+    for (lang_label, key) in targets {
+        let pl_url = format!(
+            "{}/v3/video/languagesplaylist?cinema=1&vid={}&lsk=1&taxis=0&cid={}&v=1",
+            KUBB_M10_BASE,
+            urlencoding::encode(&key),
+            urlencoding::encode(&cid)
+        );
+        if let Ok(pl_json) = kubb_get_signed_json(&pl_url).await {
+            let mut episodes: Vec<PortalEpisodeLink> = pl_json
+                .pointer("/data/info/0/playList")
+                .and_then(Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|ep| {
+                            let ep_key = val_str(ep, "key");
+                            let ep_name = val_str(ep, "name");
+                            if ep_key.is_empty() || ep_name.is_empty() {
+                                return None;
+                            }
+                            Some(PortalEpisodeLink {
+                                label: ep_name,
+                                play_path: ep_key,
+                                sid: String::new(),
+                                nid: String::new(),
+                                update_date: val_str(ep, "updateDate"),
+                            })
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if episodes.is_empty() {
+                episodes.push(PortalEpisodeLink {
+                    label: "正片".to_string(),
+                    play_path: key.clone(),
+                    sid: String::new(),
+                    nid: String::new(),
+                    update_date: String::new(),
+                });
+            }
+            source_groups.push(PortalSourceGroup {
+                name: lang_label,
+                video_key: key,
+                episodes,
+            });
+        }
+    }
+
+    if source_groups.is_empty() {
+        source_groups.push(PortalSourceGroup {
+            name: primary_lang.clone(),
+            video_key: clean_key.clone(),
+            episodes: vec![PortalEpisodeLink {
+                label: "正片".to_string(),
+                play_path: clean_key.clone(),
+                sid: String::new(),
+                nid: String::new(),
+                update_date: String::new(),
+            }],
+        });
+    }
+
+    let vid_id = info.get("id").and_then(Value::as_i64).unwrap_or(0);
+    let rel_url = format!(
+        "{}/api/home/getRelativeVideo?cinema=1&cid={}&title={}&size=10&set=1&id={}&v=1",
+        KUBB_RANK_BASE,
+        urlencoding::encode(&cid),
+        urlencoding::encode(&title),
+        vid_id
+    );
+    let related_items = kubb_get_signed_json(&rel_url)
+        .await
+        .ok()
+        .and_then(|v| v.pointer("/data/info").and_then(Value::as_array).cloned())
+        .map(|arr| {
+            arr.iter()
+                .map(parse_kubb_vod_item)
+                .filter(|i| !i.id.is_empty() && i.id != clean_key)
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let join_list = |k: &str| {
+        info.get(k)
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            })
+            .unwrap_or_default()
+    };
+
+    Ok(PortalVodDetail {
+        id: clean_key,
+        title,
+        poster_url: val_str(&info, "imgPath"),
+        score: val_str(&info, "score"),
+        category_name: val_str(&info, "channel"),
+        region: val_str(&info, "regional"),
+        year: val_str(&info, "post_Year"),
+        updated_at: val_str(&info, "add_date"),
+        actors: join_list("stars"),
+        director: join_list("directors"),
+        overview: val_str(&info, "contxt"),
+        lang: primary_lang,
+        cid,
+        source_groups,
+        related_title: "相關推薦".to_string(),
+        related_items,
+    })
+}
+
+#[tauri::command]
+pub async fn resolve_kubb_play(path: String) -> Result<PortalPlayResult, String> {
+    let ep_key = extract_kubb_vod_key(&path);
+    if ep_key.is_empty() {
+        return Err("Missing Kubb episode key".to_string());
+    }
+    for a_flag in ["0", "1"] {
+        let url = format!(
+            "{}/v3/video/play?cinema=1&id={}&lang=cns&usersign=1&region=GL.&device=1&a={}&isMasterSupport=1&v=1",
+            KUBB_M10_BASE,
+            urlencoding::encode(&ep_key),
+            a_flag
+        );
+        let json = kubb_get_signed_json(&url).await?;
+        let Some(info) = json.pointer("/data/info/0").filter(|v| v.is_object()) else {
+            continue;
+        };
+        if let Some(raw_stream) = select_kubb_stream_url(info) {
+            let keys = ensure_kubb_keys(false).await?;
+            let signed = sign_kubb_url(&raw_stream, &keys.0, &keys.1);
+            let is_hls = signed.to_lowercase().contains(".m3u8");
+            return Ok(PortalPlayResult {
+                stream_url: signed,
+                referer: format!("{}/", KUBB_WEB_BASE),
+                is_hls,
+            });
+        }
+    }
+    Err("無法解析 Kubb 串流位址".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn md5_matches_rfc1321_vectors() {
+        assert_eq!(md5_hex(""), "d41d8cd98f00b204e9800998ecf8427e");
+        assert_eq!(md5_hex("abc"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(
+            md5_hex("pub123&a=0&id=5984&priv456"),
+            md5_hex("pub123&a=0&id=5984&priv456")
+        );
+    }
+
+    #[test]
+    fn kubb_selector_skips_preroll_ad_bumpers() {
+        let info = json!({
+            "flvPathList": [
+                {
+                    "result": "https://cdn.example.com/vod/anon-ad.mp4",
+                    "link": "https://ad.example.com",
+                    "isHls": false,
+                    "duration": 20,
+                    "bitrate": 0
+                },
+                {
+                    "result": "https://cdn.example.com/hls/movie/index.m3u8",
+                    "link": "",
+                    "isHls": true,
+                    "duration": 5400,
+                    "bitrate": 1200
+                }
+            ]
+        });
+        assert_eq!(
+            select_kubb_stream_url(&info).as_deref(),
+            Some("https://cdn.example.com/hls/movie/index.m3u8")
+        );
+    }
+
+    #[test]
+    fn decodes_maccms_encrypted_urls() {
+        assert_eq!(
+            decode_player_url("https%3A%2F%2Fcdn.test%2Fplay.m3u8", 1),
+            "https://cdn.test/play.m3u8"
+        );
+        // base64("https%3A%2F%2Fcdn.test%2F2.m3u8")
+        assert_eq!(
+            decode_player_url("aHR0cHMlM0ElMkYlMkZjZG4udGVzdCUyRjIubTN1OA==", 2),
+            "https://cdn.test/2.m3u8"
+        );
+    }
+
+    #[test]
+    fn parses_master_and_media_hls_playlists() {
+        let master = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nlow/index.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2000000\n/hd/index.m3u8\n";
+        let info = parse_hls_playlist(master, "https://cdn.example.com/vod/master.m3u8");
+        assert!(info.is_master);
+        assert_eq!(info.variants[0].bandwidth, 2_000_000);
+        assert_eq!(info.variants[0].url, "https://cdn.example.com/hd/index.m3u8");
+
+        let media = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:5.5,\nseg0.ts\n#EXTINF:4.5,\nseg1.ts\n";
+        let minfo = parse_hls_playlist(media, "https://cdn.example.com/hd/index.m3u8");
+        assert!(!minfo.is_master);
+        assert_eq!(minfo.target_duration, 6);
+        assert_eq!(minfo.segments.len(), 2);
+        assert_eq!(minfo.segments[0].url, "https://cdn.example.com/hd/seg0.ts");
+    }
+}

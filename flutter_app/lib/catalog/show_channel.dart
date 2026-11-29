@@ -236,6 +236,7 @@ class ShowChannels {
   static String getEmoji(String showId) {
     if (showId == 'dbku') return '🎬';
     if (showId == 'kubb') return '🎥';
+    if (showId == 'xiaobao') return '🍿';
     for (final c in all) {
       if (c.id == showId) return c.iconEmoji;
     }
@@ -245,6 +246,7 @@ class ShowChannels {
   static String getShowName(String showId) {
     if (showId == 'dbku') return '獨播庫';
     if (showId == 'kubb') return '酷播';
+    if (showId == 'xiaobao') return '小寶影院';
     for (final c in all) {
       if (c.id == showId) return c.name;
     }

@@ -36,7 +36,7 @@ import {
   desktopUpdateSettings,
   formatBytesCompact,
 } from "./platform.js";
-import { THEME_PAIRS, WebSettingsState } from "./themes.js";
+import { DEFAULT_HOME_PAGE_OPTIONS, DefaultHomePage, THEME_PAIRS, WebSettingsState } from "./themes.js";
 
 const RELEASES_PAGE_URL = "https://github.com/dylansalim3/dTVSteams/releases/latest";
 
@@ -52,6 +52,7 @@ export interface DesktopSettingsModalProps {
   sleepTimerMode?: SleepTimerMode;
   sleepRemainingSeconds?: number;
   onOpenSleepTimer?: () => void;
+  isDesktopRuntime?: boolean;
 }
 
 export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
@@ -66,6 +67,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   sleepTimerMode = "off",
   sleepRemainingSeconds = 0,
   onOpenSleepTimer,
+  isDesktopRuntime = true,
 }) => {
   const [storageInfo, setStorageInfo] = useState<DesktopStorageInfo | null>(null);
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateInfo | null>(initialUpdateInfo);
@@ -82,7 +84,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   }, [initialUpdateInfo]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !isDesktopRuntime) return;
     let unlisten: (() => void) | null = null;
     void desktopGetStorageInfo()
       .then((info) => setStorageInfo(info))
@@ -95,7 +97,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
     return () => {
       if (unlisten) unlisten();
     };
-  }, [open]);
+  }, [open, isDesktopRuntime]);
 
   if (!open) return null;
 
@@ -115,18 +117,31 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
 
   const handleBrightnessChange = (brightness: "light" | "dark") => {
     onUpdateWebSettings({ brightness });
-    void desktopUpdateSettings({ brightness }).catch(() => {});
+    if (isDesktopRuntime) {
+      void desktopUpdateSettings({ brightness }).catch(() => {});
+    }
   };
 
   const handleThemeSelect = (themeId: string) => {
     onUpdateWebSettings({ themeId });
-    void desktopUpdateSettings({ themeId }).catch(() => {});
+    if (isDesktopRuntime) {
+      void desktopUpdateSettings({ themeId }).catch(() => {});
+    }
   };
 
   const handleToggleAutoPlay = () => {
     const next = !webSettings.autoPlayNext;
     onUpdateWebSettings({ autoPlayNext: next });
-    void desktopUpdateSettings({ autoPlayNext: next }).catch(() => {});
+    if (isDesktopRuntime) {
+      void desktopUpdateSettings({ autoPlayNext: next }).catch(() => {});
+    }
+  };
+
+  const handleDefaultHomePageChange = (defaultHomePage: DefaultHomePage) => {
+    onUpdateWebSettings({ defaultHomePage });
+    if (isDesktopRuntime) {
+      void desktopUpdateSettings({ defaultHomePage }).catch(() => {});
+    }
   };
 
   const handleChangeFolder = async () => {
@@ -180,9 +195,13 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               <RiEqualizerLine className="size-4.5" aria-hidden="true" />
             </div>
             <div>
-              <h2 className="text-title-3-semibold text-text-primary">桌面版設定與主題</h2>
+              <h2 className="text-title-3-semibold text-text-primary">
+                {isDesktopRuntime ? "桌面版設定與主題" : "播放設定與主題"}
+              </h2>
               <p className="text-caption-1-regular text-text-secondary">
-                dTVSteams v1.5.0 · 21 款雙模主題、離線目錄與自動更新
+                {isDesktopRuntime
+                  ? "dTVSteams v1.8.0 · 預設首頁、21 款雙模主題、離線目錄與自動更新"
+                  : "dTVSteams · 預設首頁、21 款雙模主題與播放偏好"}
               </p>
             </div>
           </div>
@@ -250,7 +269,43 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               </button>
             </div>
 
-            {onToggleKeepScreenAwake ? (
+            <Divider />
+
+            <div className="flex flex-col gap-2">
+              <div>
+                <div className="text-body-2-medium text-text-primary">預設啟動首頁</div>
+                <div className="text-caption-1-regular text-text-secondary">
+                  選擇打開應用程式時預設進入的影音首頁
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="預設啟動首頁">
+                {DEFAULT_HOME_PAGE_OPTIONS.map((opt) => {
+                  const selected = (webSettings.defaultHomePage || "tv") === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      onClick={() => handleDefaultHomePageChange(opt.id)}
+                      className={cx(
+                        "flex cursor-pointer flex-col items-start gap-0.5 rounded-xl border px-2.5 py-2 text-start transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                        selected
+                          ? "border-accent-500 bg-accent-500/15 text-text-primary"
+                          : "border-separator-border bg-background-secondary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+                      )}
+                    >
+                      <span className="text-caption-1-semibold">{opt.label}</span>
+                      <span className="line-clamp-1 text-[10px] text-text-tertiary">
+                        {opt.description}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {isDesktopRuntime && onToggleKeepScreenAwake ? (
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <div className="text-body-2-medium text-text-primary">播放時保持螢幕恆亮</div>
@@ -359,7 +414,8 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
             </div>
           </section>
 
-          {/* Storage Folder */}
+          {/* Storage Folder (Desktop only) */}
+          {isDesktopRuntime ? (<>
           <section className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 text-body-2-medium text-text-primary">
@@ -517,6 +573,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               </button>
             </div>
           </section>
+          </>) : null}
         </div>
       </div>
     </dialog>

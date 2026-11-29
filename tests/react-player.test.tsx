@@ -130,7 +130,8 @@ describe("Video.js v10 React Implementation (https://videojs.org/docs/guides/ins
       path.resolve(__dirname, "../src/react/demo.tsx"),
       "utf-8"
     );
-    expect(demoSource).toContain("RiShareForwardLine");
+    expect(demoSource).not.toContain("RiShareForwardLine");
+    expect(demoSource).toContain("RiEqualizerLine");
     expect(demoSource).toContain("RiSunLine");
     expect(demoSource).toContain("RiMoonLine");
     expect(demoSource).toContain("./catalog.json");

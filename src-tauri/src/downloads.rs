@@ -12,6 +12,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{http_client, resolve_stream_url_cached, show_meta, CatalogEpisode};
+use crate::portals::{parse_hls_playlist, resolve_duboku_play, resolve_kubb_play};
 use crate::settings::SettingsState;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -249,6 +250,159 @@ fn emit_progress(app: &AppHandle, items: &Arc<Mutex<Vec<DownloadItem>>>) {
     }
 }
 
+async fn download_hls_to_ts(
+    app: &AppHandle,
+    items: &Arc<Mutex<Vec<DownloadItem>>>,
+    store_path: &Path,
+    download_id: &str,
+    stream_url: &str,
+    referer: &str,
+    dest_path: &Path,
+    part_path: &Path,
+    token: &CancellationToken,
+) -> Result<(), String> {
+    let client = http_client()?;
+    let origin = reqwest::Url::parse(referer)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| format!("{}://{}", u.scheme(), h)))
+        .unwrap_or_default();
+
+    let mut manifest_url = stream_url.to_string();
+    let playlist;
+    for _ in 0..3 {
+        let mut req = client.get(&manifest_url).header(reqwest::header::REFERER, referer);
+        if !origin.is_empty() {
+            req = req.header(reqwest::header::ORIGIN, &origin);
+        }
+        let res = req.send().await.map_err(|e| format!("下載播放清單失敗: {}", e))?;
+        if !res.status().is_success() {
+            return Err(format!("播放清單回應 HTTP {}", res.status()));
+        }
+        let final_u = res.url().to_string();
+        let body = res.text().await.map_err(|e| e.to_string())?;
+        let parsed = parse_hls_playlist(&body, &final_u);
+        if parsed.has_unsupported_encryption {
+            return Err("不支援加密 HLS 串流下載".to_string());
+        }
+        if parsed.is_master {
+            if let Some(best) = parsed.variants.first() {
+                manifest_url = best.url.clone();
+                continue;
+            }
+        }
+        playlist = parsed;
+        if playlist.segments.is_empty() {
+            return Err("HLS 播放清單無任何片段".to_string());
+        }
+
+        let mut file = tokio::fs::File::create(part_path)
+            .await
+            .map_err(|e| format!("建立暫存檔失敗: {}", e))?;
+
+        let total_segs = playlist.segments.len() as u64;
+        let mut downloaded: u64 = 0;
+        let mut ranges: Vec<(f64, u64, u64)> = Vec::with_capacity(playlist.segments.len());
+        let mut last_emit = Instant::now();
+        let mut window_bytes: u64 = 0;
+
+        for (seg_idx, seg) in playlist.segments.iter().enumerate() {
+            if token.is_cancelled() {
+                let _ = file.flush().await;
+                return Ok(());
+            }
+            let mut sreq = client.get(&seg.url).header(reqwest::header::REFERER, referer);
+            if !origin.is_empty() {
+                sreq = sreq.header(reqwest::header::ORIGIN, &origin);
+            }
+            let sres = sreq
+                .send()
+                .await
+                .map_err(|e| format!("下載切片 {} 失敗: {}", seg_idx + 1, e))?;
+            if !sres.status().is_success() {
+                return Err(format!("切片 {} 回應 HTTP {}", seg_idx + 1, sres.status()));
+            }
+            let offset = downloaded;
+            let mut seg_bytes: u64 = 0;
+            let mut stream = sres.bytes_stream();
+            loop {
+                tokio::select! {
+                    _ = token.cancelled() => {
+                        let _ = file.flush().await;
+                        return Ok(());
+                    }
+                    next = stream.next() => {
+                        match next {
+                            None => break,
+                            Some(Err(err)) => return Err(format!("讀取切片串流失敗: {}", err)),
+                            Some(Ok(chunk)) => {
+                                file.write_all(&chunk).await.map_err(|e| format!("寫入磁碟失敗: {}", e))?;
+                                let len = chunk.len() as u64;
+                                downloaded = downloaded.saturating_add(len);
+                                seg_bytes = seg_bytes.saturating_add(len);
+                                window_bytes = window_bytes.saturating_add(len);
+                                let elapsed = last_emit.elapsed().as_secs_f64();
+                                if elapsed >= 0.25 {
+                                    let speed = window_bytes as f64 / elapsed;
+                                    last_emit = Instant::now();
+                                    window_bytes = 0;
+                                    let done_segs = (seg_idx as u64).max(1);
+                                    let est_total = downloaded
+                                        .saturating_mul(total_segs)
+                                        .checked_div(done_segs)
+                                        .unwrap_or(downloaded)
+                                        .max(downloaded);
+                                    update_item_state(items, store_path, download_id, |entry| {
+                                        entry.downloaded_bytes = downloaded;
+                                        entry.total_bytes = est_total;
+                                        entry.speed_bytes_per_sec = speed;
+                                        entry.updated_at = now_millis();
+                                    });
+                                    emit_progress(app, items);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            ranges.push((seg.duration, seg_bytes, offset));
+        }
+
+        file.flush().await.map_err(|e| format!("寫入檔案收尾失敗: {}", e))?;
+        drop(file);
+
+        if dest_path.exists() {
+            let _ = fs::remove_file(dest_path);
+        }
+        fs::rename(part_path, dest_path).map_err(|e| format!("移動完成檔案失敗: {}", e))?;
+
+        let mut vod_m3u8 = format!(
+            "#EXTM3U\n#EXT-X-VERSION:4\n#EXT-X-TARGETDURATION:{}\n#EXT-X-PLAYLIST-TYPE:VOD\n",
+            playlist.target_duration
+        );
+        let seg_target = format!("/local?id={}", urlencoding::encode(download_id));
+        for (dur, len, off) in &ranges {
+            vod_m3u8.push_str(&format!("#EXTINF:{:.3},\n#EXT-X-BYTERANGE:{}@{}\n{}\n", dur, len, off, seg_target));
+        }
+        vod_m3u8.push_str("#EXT-X-ENDLIST\n");
+        let m3u8_path = PathBuf::from(format!("{}.m3u8", dest_path.to_string_lossy()));
+        let _ = fs::write(&m3u8_path, vod_m3u8);
+
+        let final_size = fs::metadata(dest_path).map(|m| m.len()).unwrap_or(downloaded);
+        update_item_state(items, store_path, download_id, |entry| {
+            entry.total_bytes = final_size;
+            entry.downloaded_bytes = final_size;
+            entry.status = DownloadStatus::Completed;
+            entry.speed_bytes_per_sec = 0.0;
+            entry.error = None;
+            entry.updated_at = now_millis();
+        });
+        emit_progress(app, items);
+        return Ok(());
+    }
+
+    Err("HLS 主清單重導向超過上限".to_string())
+}
+
 async fn run_download_loop(
     app: &AppHandle,
     items: &Arc<Mutex<Vec<DownloadItem>>>,
@@ -265,29 +419,73 @@ async fn run_download_loop(
     });
     emit_progress(app, items);
 
-    let dest_path = PathBuf::from(&item.local_file_path);
+    let mut dest_path = PathBuf::from(&item.local_file_path);
     if let Some(parent) = dest_path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("建立資料夾失敗: {}", e))?;
     }
     let part_path = PathBuf::from(format!("{}.part", item.local_file_path));
 
+    let is_duboku = item.show_id == "duboku" || item.episode_id.starts_with("dbku_");
+    let is_kubb = item.show_id == "kubb" || item.episode_id.starts_with("kubb_");
+
+    let (stream_url, referer, is_hls) = if is_duboku {
+        let resolved = resolve_duboku_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_kubb {
+        let resolved = resolve_kubb_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else {
+        let resolved = resolve_stream_url_cached(&item.part_url, false).await?;
+        (resolved, "https://srgoideas.com/".to_string(), false)
+    };
+
+    if is_hls || stream_url.to_lowercase().contains(".m3u8") {
+        if dest_path.extension().and_then(|e| e.to_str()) != Some("ts") {
+            let mut ts_path = dest_path.clone();
+            ts_path.set_extension("ts");
+            dest_path = ts_path;
+            let new_local_str = dest_path.to_string_lossy().to_string();
+            item.local_file_path = new_local_str.clone();
+            update_item_state(items, store_path, download_id, |entry| {
+                entry.local_file_path = new_local_str;
+            });
+        }
+        return download_hls_to_ts(
+            app,
+            items,
+            store_path,
+            download_id,
+            &stream_url,
+            &referer,
+            &dest_path,
+            &part_path,
+            &token,
+        )
+        .await;
+    }
+
     let existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
-    let stream_url = resolve_stream_url_cached(&item.part_url, false).await?;
     let client = http_client()?;
 
     let mut req = client
         .get(&stream_url)
-        .header(reqwest::header::REFERER, "https://srgoideas.com/");
+        .header(reqwest::header::REFERER, &referer);
     if existing_len > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
     }
 
     let mut res = req.send().await.map_err(|e| format!("連線失敗: {}", e))?;
     if matches!(res.status().as_u16(), 403 | 404 | 410) {
-        let refreshed = resolve_stream_url_cached(&item.part_url, true).await?;
+        let refreshed = if is_duboku {
+            resolve_duboku_play(item.part_url.clone()).await?.stream_url
+        } else if is_kubb {
+            resolve_kubb_play(item.part_url.clone()).await?.stream_url
+        } else {
+            resolve_stream_url_cached(&item.part_url, true).await?
+        };
         let mut retry_req = client
             .get(&refreshed)
-            .header(reqwest::header::REFERER, "https://srgoideas.com/");
+            .header(reqwest::header::REFERER, &referer);
         if existing_len > 0 {
             retry_req = retry_req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
         }
@@ -447,13 +645,25 @@ pub fn enqueue_episode_downloads(
                 continue;
             }
             let id = make_download_id(&episode.id, idx);
-            let filename = build_download_filename(
+            let raw_filename = build_download_filename(
                 &show_name,
                 &episode.date,
                 &episode.title,
                 idx,
                 &part.label,
             );
+            let filename = if episode.show_id == "duboku"
+                || episode.show_id == "kubb"
+                || episode.id.starts_with("dbku_")
+                || episode.id.starts_with("kubb_")
+            {
+                raw_filename
+                    .strip_suffix(".mp4")
+                    .map(|s| format!("{}.ts", s))
+                    .unwrap_or(raw_filename)
+            } else {
+                raw_filename
+            };
             let local_path = PathBuf::from(&download_dir)
                 .join(&filename)
                 .to_string_lossy()
@@ -588,6 +798,7 @@ pub fn delete_downloaded_file(
             let removed = guard.remove(pos);
             let _ = fs::remove_file(&removed.local_file_path);
             let _ = fs::remove_file(format!("{}.part", removed.local_file_path));
+            let _ = fs::remove_file(format!("{}.m3u8", removed.local_file_path));
         }
         persist_downloads(&downloads.store_path, &guard);
     }
@@ -652,6 +863,7 @@ pub fn delete_all_downloads(
         for removed in guard.drain(..) {
             let _ = fs::remove_file(&removed.local_file_path);
             let _ = fs::remove_file(format!("{}.part", removed.local_file_path));
+            let _ = fs::remove_file(format!("{}.m3u8", removed.local_file_path));
         }
         persist_downloads(&downloads.store_path, &guard);
     }

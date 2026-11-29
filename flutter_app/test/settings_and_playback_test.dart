@@ -208,18 +208,21 @@ void main() {
       await tester.pumpAndSettle();
       expect(settingsManager.backgroundPlay, isFalse);
 
-      // Default homepage selector renders all 3 pages and updates SettingsManager
+      // Default homepage selector renders all 4 pages and updates SettingsManager
       await tester.ensureVisible(find.byKey(const ValueKey('default_home_kubb')));
       await tester.pumpAndSettle();
       expect(find.text('預設首頁 (Default Homepage)'), findsOneWidget);
       expect(find.byKey(const ValueKey('default_home_tv')), findsOneWidget);
       expect(find.byKey(const ValueKey('default_home_duboku')), findsOneWidget);
       expect(find.byKey(const ValueKey('default_home_kubb')), findsOneWidget);
+      expect(find.byKey(const ValueKey('default_home_xiaobao')), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('default_home_kubb')));
       await tester.pumpAndSettle();
       expect(settingsManager.defaultHomePage, DefaultHomePage.kubb);
 
+      await tester.ensureVisible(find.byKey(const ValueKey('default_home_duboku')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('default_home_duboku')));
       await tester.pumpAndSettle();
       expect(settingsManager.defaultHomePage, DefaultHomePage.duboku);

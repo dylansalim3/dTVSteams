@@ -27,10 +27,23 @@ export interface WebThemePair {
   dark: WebThemePalette;
 }
 
+export type DefaultHomePage = "tv" | "duboku" | "kubb";
+
+export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
+  id: DefaultHomePage;
+  label: string;
+  description: string;
+}> = [
+  { id: "tv", label: "台灣綜藝", description: "綜藝玩很大等經典頻道" },
+  { id: "duboku", label: "獨播庫", description: "Duboku 華語影劇港劇" },
+  { id: "kubb", label: "酷播", description: "Kubb TV 全能影視庫" },
+];
+
 export interface WebSettingsState {
   themeId: string;
   brightness: ThemeBrightness;
   autoPlayNext: boolean;
+  defaultHomePage: DefaultHomePage;
 }
 
 export const WEB_SETTINGS_STORAGE_KEY = "dtv_web_settings";
@@ -40,6 +53,7 @@ const DEFAULT_WEB_SETTINGS: WebSettingsState = {
   themeId: DEFAULT_THEME_ID,
   brightness: "dark",
   autoPlayNext: true,
+  defaultHomePage: "tv",
 };
 
 function parseHexRgb(hex: string): [number, number, number] {
@@ -989,10 +1003,15 @@ export function readWebSettings(): WebSettingsState {
     const parsed = JSON.parse(raw) as Partial<WebSettingsState>;
     const brightness: ThemeBrightness = parsed.brightness === "light" ? "light" : "dark";
     const resolvedTheme = getThemeById(parsed.themeId, brightness).id;
+    const defaultHomePage: DefaultHomePage =
+      parsed.defaultHomePage === "duboku" || parsed.defaultHomePage === "kubb"
+        ? parsed.defaultHomePage
+        : "tv";
     return {
       themeId: resolvedTheme,
       brightness,
       autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : true,
+      defaultHomePage,
     };
   } catch {
     return { ...DEFAULT_WEB_SETTINGS };

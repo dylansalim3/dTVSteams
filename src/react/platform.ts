@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, UnlistenFn } from "@tauri-apps/api/event";
 import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
 import { EpisodeItem, EpisodePart } from "./channels.js";
+import { DefaultHomePage } from "./themes.js";
 
 export type DesktopDownloadStatus =
   | "idle"
@@ -35,6 +36,89 @@ export interface DesktopSettings {
   brightness: "dark" | "light";
   autoPlayNext: boolean;
   keepScreenAwake?: boolean;
+  defaultHomePage?: DefaultHomePage;
+}
+
+export interface PortalVodItem {
+  id: string;
+  key?: string;
+  title: string;
+  detailUrl: string;
+  posterUrl: string;
+  score: string;
+  status: string;
+  actors: string;
+  director: string;
+  categoryName: string;
+  region: string;
+  year: string;
+  lang?: string;
+  cid?: string;
+  overview: string;
+}
+
+export interface PortalHomeSection {
+  title: string;
+  typeId: string | number | null;
+  items: PortalVodItem[];
+}
+
+export interface PortalFilterOption {
+  label: string;
+  value: string;
+}
+
+export interface PortalFilterGroup {
+  title: string;
+  key: string;
+  options: PortalFilterOption[];
+}
+
+export interface PortalPageResult {
+  items: PortalVodItem[];
+  currentPage: number;
+  totalPages: number;
+  totalCount?: number | null;
+  filterGroups?: PortalFilterGroup[];
+}
+
+export interface PortalEpisodeLink {
+  label: string;
+  playPath: string;
+  sid?: string;
+  nid?: string;
+  updateDate?: string;
+}
+
+export interface PortalSourceGroup {
+  name: string;
+  videoKey?: string;
+  episodes: PortalEpisodeLink[];
+}
+
+export interface PortalVodDetail {
+  id: string;
+  title: string;
+  posterUrl: string;
+  score: string;
+  categoryName: string;
+  region: string;
+  year: string;
+  updatedAt: string;
+  actors: string;
+  director: string;
+  overview: string;
+  lang?: string;
+  cid?: string;
+  sourceGroups: PortalSourceGroup[];
+  relatedTitle: string;
+  relatedItems: PortalVodItem[];
+}
+
+export interface PortalPlayResult {
+  streamUrl: string;
+  referer: string;
+  isHls: boolean;
 }
 
 export interface DesktopHistoryEntry {
@@ -107,17 +191,21 @@ export async function ensureDesktopMediaPort(): Promise<number> {
   return 0;
 }
 
-/** Builds a playback URL for Tauri desktop (local completed MP4 or Rust proxy stream). */
+/** Builds a playback URL for Tauri desktop (local completed MP4/TS or Rust proxy stream). */
 export function buildDesktopMediaUrl(
   port: number,
   part?: EpisodePart,
   options?: {
     localDownloadId?: string;
+    localFilePath?: string;
     forceRefresh?: boolean;
   },
 ): string | null {
   if (!isTauri() || !port || port <= 0) return null;
   if (options?.localDownloadId) {
+    if (options.localFilePath?.toLowerCase().endsWith(".ts")) {
+      return `http://127.0.0.1:${port}/local-hls?id=${encodeURIComponent(options.localDownloadId)}`;
+    }
     return `http://127.0.0.1:${port}/local?id=${encodeURIComponent(options.localDownloadId)}`;
   }
   if (!part) return null;
@@ -128,6 +216,84 @@ export function buildDesktopMediaUrl(
   }
   if (options?.forceRefresh) params.set("refresh", "true");
   return `http://127.0.0.1:${port}/stream?${params.toString()}`;
+}
+
+export function buildDesktopHlsProxyUrl(
+  port: number,
+  streamUrl: string,
+  referer: string,
+): string {
+  return `http://127.0.0.1:${port}/hls?url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`;
+}
+
+export async function desktopFetchDubokuHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_duboku_home");
+}
+
+export async function desktopFetchDubokuUpdates(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_duboku_updates");
+}
+
+export async function desktopFetchDubokuCategory(params: {
+  typeId: number;
+  page?: number;
+  area?: string;
+  by?: string;
+  subClass?: string;
+  lang?: string;
+  letter?: string;
+  year?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_duboku_category", params);
+}
+
+export async function desktopSearchDuboku(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_duboku", { query, page });
+}
+
+export async function desktopFetchDubokuDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_duboku_detail", { id });
+}
+
+export async function desktopResolveDubokuPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_duboku_play", { path });
+}
+
+export async function desktopFetchKubbHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_kubb_home");
+}
+
+export async function desktopFetchKubbConditions(): Promise<PortalFilterGroup[]> {
+  return invoke<PortalFilterGroup[]>("fetch_kubb_conditions");
+}
+
+export async function desktopFetchKubbCategory(params: {
+  cid: string;
+  page?: number;
+  by?: string;
+  region?: string;
+  language?: string;
+  year?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_kubb_category", params);
+}
+
+export async function desktopSearchKubb(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_kubb", { query, page });
+}
+
+export async function desktopFetchKubbDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_kubb_detail", { id });
+}
+
+export async function desktopResolveKubbPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_kubb_play", { path });
 }
 
 export async function desktopFetchChannelPage(

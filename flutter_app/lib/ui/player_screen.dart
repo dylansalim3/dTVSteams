@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import '../catalog/parser.dart';
 import '../kubb/kubb_service.dart';
+import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/pip_manager.dart';
@@ -764,6 +765,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           if (kubbStream != null && kubbStream.isNotEmpty) {
             targetStreamUrl = kubbStream;
           }
+        } else if (part.url.contains('xiaobaotv.tv/movie/play/')) {
+          final xbStream = await XiaobaoService().fetchPlayStreamUrl(part.url);
+          if (xbStream != null && xbStream.isNotEmpty) {
+            targetStreamUrl = xbStream;
+          }
         } else {
           final res = await http.get(
             Uri.parse(part.url),
@@ -810,6 +816,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final isKubb = (part?.url.contains('kubb.tv') ?? false) ||
           targetStreamUrl.contains('kubb.tv') ||
           widget.episode.showId == 'kubb';
+      final isXiaobao = (part?.url.contains('xiaobaotv.tv') ?? false) ||
+          targetStreamUrl.contains('xiaobaotv.tv') ||
+          widget.episode.showId == 'xiaobao';
       final isDbkk = (part?.url.contains('dbkk.cc') ?? false) ||
           targetStreamUrl.contains('dbkk.cc');
       final isDuboku = isDbkk ||
@@ -818,9 +827,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           (part?.url.contains('dbku.tv') ?? false);
       final referer = isKubb
           ? 'https://www.kubb.tv/'
-          : (isDbkk
-              ? 'https://www.dbkk.cc/'
-              : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'));
+          : (isXiaobao
+              ? 'https://www.xiaobaotv.tv/'
+              : (isDbkk
+                  ? 'https://www.dbkk.cc/'
+                  : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')));
       final controller = VideoPlayerController.networkUrl(
         uri,
         httpHeaders: {
