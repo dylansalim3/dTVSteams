@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.0](https://github.com/dylansalim3/dTVSteams/compare/v1.5.0...v1.6.0) (2026-11-29)
+
+
+### Features
+
+* **flutter_app:** integrate Duboku catalog, HLS downloader, and scoped library ([d8ac42c](https://github.com/dylansalim3/dTVSteams/commit/d8ac42c0289a2b3f7bb884bfe5927b9a81e79950))
+
 ## [1.5.0](https://github.com/dylansalim3/dTVSteams/compare/v1.4.1...v1.5.0) (2026-11-28)
 
 
