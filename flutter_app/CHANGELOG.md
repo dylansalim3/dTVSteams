@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.6.2](https://github.com/dylansalim3/dTVSteams/compare/v1.6.1...v1.6.2) (2026-11-29)
+
+
+### Bug Fixes
+
+* **duboku:** add dbkk.cc source for full HK drama catalog and 玫瑰战争 ([9f34ade](https://github.com/dylansalim3/dTVSteams/commit/9f34ade4961c66e6bbaaf51f1938d467bf2d67be))
+
 ## [1.6.1](https://github.com/dylansalim3/dTVSteams/compare/v1.6.0...v1.6.1) (2026-11-29)
 
 
