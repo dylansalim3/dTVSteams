@@ -66,6 +66,7 @@ import {
   triggerBrowserDownload,
 } from "./download.js";
 import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
+import { AppDownloadPage } from "./AppDownloadPage.js";
 import { PortalBrowser, PortalVodNavigationTarget } from "./PortalBrowser.js";
 import { TripleCircleDownloadButton } from "./TripleCircleDownloadButton.js";
 import {
@@ -320,6 +321,11 @@ function App() {
   const [isInstallingStartupUpdate, setIsInstallingStartupUpdate] = useState<boolean>(false);
   const [startupUpdatePct, setStartupUpdatePct] = useState<number | null>(null);
   const [isDesktopSettingsOpen, setIsDesktopSettingsOpen] = useState(false);
+  const [isDownloadCenterOpen, setIsDownloadCenterOpen] = useState<boolean>(() => {
+    if (typeof window === "undefined") return false;
+    const p = new URLSearchParams(window.location.search).get("page");
+    return p === "apps" || p === "downloads";
+  });
   const [isTheaterOpen, setIsTheaterOpen] = useState(false);
   const [downloadToastNotice, setDownloadToastNotice] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
@@ -374,6 +380,42 @@ function App() {
 
   const updateWebSettings = (patch: Partial<WebSettingsState>) => {
     setWebSettings((prev) => ({ ...prev, ...patch }));
+  };
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handlePopState = () => {
+      const p = new URLSearchParams(window.location.search).get("page");
+      setIsDownloadCenterOpen(p === "apps" || p === "downloads");
+    };
+    window.addEventListener("popstate", handlePopState);
+    return () => window.removeEventListener("popstate", handlePopState);
+  }, []);
+
+  const openDownloadCenterPage = () => {
+    setIsDownloadCenterOpen(true);
+    setIsTheaterOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("page", "apps");
+      window.history.pushState({ page: "apps" }, "", url.toString());
+    } catch {
+      // ignore history errors in sandboxed frames
+    }
+    if (typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
+  const closeDownloadCenterPage = () => {
+    setIsDownloadCenterOpen(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete("page");
+      window.history.replaceState({}, "", url.toString());
+    } catch {
+      // ignore
+    }
   };
 
   const loadChannelPage = async (
@@ -1123,6 +1165,7 @@ function App() {
 
   const handleNavigateToSource = (target: SourceNavigationTarget) => {
     hasManuallySwitchedPortalRef.current = true;
+    setIsDownloadCenterOpen(false);
     if (target.source === "duboku" || target.source === "kubb" || target.source === "xiaobao") {
       setActivePortal(target.source);
       setPendingVodTarget({
@@ -1262,24 +1305,47 @@ function App() {
               />
 
               {!desktopRuntime ? (
-                <IconButton
-                  size="small"
-                  icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
-                  aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                  title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                  onClick={() =>
-                    updateWebSettings({
-                      themeId: "boardui",
-                      brightness: webSettings.brightness === "dark" ? "light" : "dark",
-                    })
-                  }
-                />
+                <>
+                  {isDesktop ? (
+                    <Button
+                      variant="secondary"
+                      size="small"
+                      leadingIcon={RiDownloadCloud2Line}
+                      aria-label="下載各平台 App 與安裝教學"
+                      onClick={openDownloadCenterPage}
+                    >
+                      下載 App
+                    </Button>
+                  ) : (
+                    <IconButton
+                      size="small"
+                      icon={RiDownloadCloud2Line}
+                      aria-label="下載各平台 App 與安裝教學"
+                      title="下載 App（iOS SideStore / Android TV / 桌面版）"
+                      onClick={openDownloadCenterPage}
+                    />
+                  )}
+                  <IconButton
+                    size="small"
+                    icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
+                    aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                    title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                    onClick={() =>
+                      updateWebSettings({
+                        themeId: "boardui",
+                        brightness: webSettings.brightness === "dark" ? "light" : "dark",
+                      })
+                    }
+                  />
+                </>
               ) : null}
             </div>
           </div>
         </header>
 
-        {activePortal === "duboku" || activePortal === "kubb" || activePortal === "xiaobao" ? (
+        {isDownloadCenterOpen && !desktopRuntime ? (
+          <AppDownloadPage onBack={closeDownloadCenterPage} />
+        ) : activePortal === "duboku" || activePortal === "kubb" || activePortal === "xiaobao" ? (
           <main className="min-h-[60vh]">
             <PortalBrowser
               key={activePortal}
@@ -2299,6 +2365,7 @@ function App() {
                       type="button"
                       onClick={() => {
                         hasManuallySwitchedPortalRef.current = true;
+                        setIsDownloadCenterOpen(false);
                         setActivePortal(portal.id);
                         setIsChannelModalOpen(false);
                       }}
@@ -2345,6 +2412,7 @@ function App() {
                       type="button"
                       onClick={() => {
                         hasManuallySwitchedPortalRef.current = true;
+                        setIsDownloadCenterOpen(false);
                         setActivePortal("tv");
                         handleSelectChannel(ch);
                       }}
@@ -2829,6 +2897,7 @@ function App() {
           sleepTimerMode={sleepTimerMode}
           sleepRemainingSeconds={sleepRemainingSeconds}
           onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
+          onOpenDownloadCenter={openDownloadCenterPage}
         />
       </div>
     </DirectionProvider>

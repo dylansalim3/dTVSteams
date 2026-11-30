@@ -52,6 +52,7 @@ export interface DesktopSettingsModalProps {
   sleepTimerMode?: SleepTimerMode;
   sleepRemainingSeconds?: number;
   onOpenSleepTimer?: () => void;
+  onOpenDownloadCenter?: () => void;
   isDesktopRuntime?: boolean;
 }
 
@@ -67,6 +68,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   sleepTimerMode = "off",
   sleepRemainingSeconds = 0,
   onOpenSleepTimer,
+  onOpenDownloadCenter,
   isDesktopRuntime = true,
 }) => {
   const [storageInfo, setStorageInfo] = useState<DesktopStorageInfo | null>(null);
@@ -574,6 +576,32 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
             </div>
           </section>
           </>) : null}
+
+          {!isDesktopRuntime && onOpenDownloadCenter ? (
+            <section className="flex flex-col gap-2 rounded-2xl border border-accent-500/35 bg-background-primary-default p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-2-medium text-text-primary">
+                    安裝手機、電視盒與桌面版 App
+                  </div>
+                  <p className="text-caption-1-regular text-text-secondary">
+                    下載 Android 手機 / 電視盒專用 APK、iOS 未簽章 IPA（含 SideStore / AltStore 安裝步驟）與桌面版安裝檔。
+                  </p>
+                </div>
+                <Button
+                  variant="primary"
+                  size="small"
+                  leadingIcon={RiDownloadCloud2Line}
+                  onClick={() => {
+                    onClose();
+                    onOpenDownloadCenter();
+                  }}
+                >
+                  開啟下載與教學頁
+                </Button>
+              </div>
+            </section>
+          ) : null}
         </div>
       </div>
     </dialog>

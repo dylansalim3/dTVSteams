@@ -659,4 +659,81 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     window.matchMedia = originalMatchMedia;
   });
+
+  it("opens dedicated cross-platform Download & Setup Center from Web header with SideStore-prioritized iOS guide, Android TV/Phone APKs, and Desktop installers", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("api.github.com/repos/dylansalim3/dTVSteams/releases/latest")) {
+          return new Response(
+            JSON.stringify({
+              tag_name: "v1.14.0",
+              published_at: "2026-11-30T01:45:00Z",
+              html_url: "https://github.com/dylansalim3/dTVSteams/releases/tag/v1.14.0",
+              assets: [
+                {
+                  name: "dTVSteams-tv-release.apk",
+                  size: 58502534,
+                  browser_download_url: "https://github.com/dylansalim3/dTVSteams/releases/download/v1.14.0/dTVSteams-tv-release.apk",
+                },
+                {
+                  name: "dTVSteams-release.apk",
+                  size: 58509558,
+                  browser_download_url: "https://github.com/dylansalim3/dTVSteams/releases/download/v1.14.0/dTVSteams-release.apk",
+                },
+                {
+                  name: "dTVSteams-ios-unsigned.ipa",
+                  size: 42000000,
+                  browser_download_url: "https://github.com/dylansalim3/dTVSteams/releases/download/v1.14.0/dTVSteams-ios-unsigned.ipa",
+                },
+                {
+                  name: "dTVSteams_1.14.0_x64-setup.exe",
+                  size: 28000000,
+                  browser_download_url: "https://github.com/dylansalim3/dTVSteams/releases/download/v1.14.0/dTVSteams_1.14.0_x64-setup.exe",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Click Web header button to navigate to separate Download & Setup page
+    fireEvent.click(screen.getByRole("button", { name: "下載各平台 App 與安裝教學" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("下載 dTVSteams 到您的裝置")).toBeTruthy();
+      expect(screen.getByText("最新版本 v1.14.0")).toBeTruthy();
+    });
+    expect(window.location.search).toContain("page=apps");
+
+    // Verify iOS tab prioritizes SideStore first, then AltStore, and explains iPhone + iPad dual-Apple-ID setup
+    fireEvent.click(screen.getByRole("radio", { name: /iOS/ }));
+    expect(screen.getByText(/方法一（首選）：使用 SideStore/)).toBeTruthy();
+    expect(screen.getByText(/方法二：使用 AltStore/)).toBeTruthy();
+    expect(screen.getByText(/同時擁有 iPhone \+ iPad 必看/)).toBeTruthy();
+    expect(screen.getByRole("link", { name: /下載 iOS \.ipa/ })).toBeTruthy();
+
+    // Verify Android tab offers both TV Box APK & Mobile APK
+    fireEvent.click(screen.getByRole("radio", { name: /Android/ }));
+    expect(screen.getByRole("link", { name: "下載 Android TV APK" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "下載 Android 手機 APK" })).toBeTruthy();
+
+    // Verify Desktop tab lists GitHub desktop installer asset
+    fireEvent.click(screen.getByRole("radio", { name: /桌面版/ }));
+    expect(screen.getByText("dTVSteams_1.14.0_x64-setup.exe")).toBeTruthy();
+
+    // Back button returns cleanly to episode catalog
+    fireEvent.click(screen.getByRole("button", { name: "返回節目清單" }));
+    expect(screen.queryByText("下載 dTVSteams 到您的裝置")).toBeNull();
+    expect(window.location.search).not.toContain("page=apps");
+  });
 });

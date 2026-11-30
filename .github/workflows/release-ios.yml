@@ -1,0 +1,95 @@
+name: Build & Attach iOS Unsigned IPA
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach the iOS IPA to (defaults to latest release)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios-unsigned-ipa:
+    name: Build iOS Unsigned IPA (Sideload)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: |
+          cd flutter_app
+          flutter pub get
+
+      - name: Build Unsigned iOS App
+        run: |
+          cd flutter_app
+          flutter build ios --release --no-codesign
+
+      - name: Package Unsigned IPA
+        id: prep
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag || '' }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || echo "")
+          fi
+          VERSION="${TAG#v}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(grep -E '^version:' flutter_app/pubspec.yaml | head -n1 | sed -E 's/version:[[:space:]]*([^+[:space:]]+).*/\1/')
+            TAG="v${VERSION}"
+          fi
+          echo "tag=$TAG" >> $GITHUB_OUTPUT
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+          APP_DIR="flutter_app/build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_DIR" ]; then
+            echo "::error::Built Runner.app not found at $APP_DIR"
+            exit 1
+          fi
+
+          OUT_DIR="flutter_app/build/ios/ipa-out"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR/Payload"
+          cp -R "$APP_DIR" "$OUT_DIR/Payload/Runner.app"
+          cd "$OUT_DIR"
+          zip -qry "dTVSteams-v${VERSION}-ios-unsigned.ipa" Payload
+          cp "dTVSteams-v${VERSION}-ios-unsigned.ipa" "dTVSteams-ios-unsigned.ipa"
+          shasum -a 256 dTVSteams-*.ipa > ios-checksums-sha256.txt
+          cat ios-checksums-sha256.txt
+
+      - name: Upload Unsigned IPA to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.prep.outputs.tag }}"
+          OUT_DIR="flutter_app/build/ios/ipa-out"
+          echo "Uploading iOS unsigned IPA to GitHub Release tag: $TAG"
+          gh release upload "$TAG" \
+            "$OUT_DIR/dTVSteams-v${{ steps.prep.outputs.version }}-ios-unsigned.ipa" \
+            "$OUT_DIR/dTVSteams-ios-unsigned.ipa" \
+            "$OUT_DIR/ios-checksums-sha256.txt" \
+            --clobber
+
+      - name: Upload IPA Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dTVSteams-v${{ steps.prep.outputs.version }}-ios-unsigned-ipa
+          path: |
+            flutter_app/build/ios/ipa-out/dTVSteams-*.ipa
+            flutter_app/build/ios/ipa-out/ios-checksums-sha256.txt
+          retention-days: 30
