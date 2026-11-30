@@ -74,12 +74,10 @@ android {
     productFlavors {
         create("mobile") {
             dimension = "device"
-            resValue("string", "app_name", "dTVSteams")
         }
         create("tv") {
             dimension = "device"
             applicationIdSuffix = ".tv"
-            resValue("string", "app_name", "dTVSteams TV")
         }
     }
 
