@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 /// Android Phone / iPhone so TV-only ergonomics (overscan margins, TV feed
 /// layout) apply automatically on TVs while keeping mobile untouched.
 class DeviceProfile extends ChangeNotifier {
+  static const bool isTvFlavor = bool.fromEnvironment('FLUTTER_TV_APP');
   static const MethodChannel _channel = MethodChannel('com.dtvsteams.dtvsteams/playback');
   static final DeviceProfile _instance = DeviceProfile._internal();
 
@@ -16,7 +17,7 @@ class DeviceProfile extends ChangeNotifier {
   bool _isTvDevice = false;
   bool? _testTvOverride;
 
-  bool get isTvDevice => _testTvOverride ?? _isTvDevice;
+  bool get isTvDevice => _testTvOverride ?? (isTvFlavor || _isTvDevice);
 
   @visibleForTesting
   void setTvOverrideForTest(bool? value) {

@@ -6,6 +6,7 @@ import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/main.dart';
 import 'package:dtvsteams/services/tv_mode_service.dart';
+import 'package:dtvsteams/services/update_manager.dart';
 import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/media_library_row.dart';
 
@@ -205,15 +206,33 @@ void main() {
     expect(tappedRow, false);
   });
 
-  test('AndroidManifest configures Leanback TV banner asset and non-touchscreen compatibility', () {
-    final manifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
-    expect(manifest, contains('android:banner="@drawable/tv_banner"'));
-    expect(manifest, contains('android.software.leanback'));
-    expect(manifest, contains('android.hardware.touchscreen" android:required="false"'));
-    expect(manifest, contains('android.intent.category.LEANBACK_LAUNCHER'));
+  test('Android Gradle flavors, manifests, TV banner asset, and OTA asset matching for mobile vs tv APKs', () {
+    final gradle = File('android/app/build.gradle.kts').readAsStringSync();
+    expect(gradle, contains('create("mobile")'));
+    expect(gradle, contains('create("tv")'));
+    expect(gradle, contains('applicationIdSuffix = ".tv"'));
+
+    final mainManifest = File('android/app/src/main/AndroidManifest.xml').readAsStringSync();
+    expect(mainManifest, contains('android:label="@string/app_name"'));
+    expect(mainManifest, isNot(contains('LEANBACK_LAUNCHER')));
+
+    final tvManifest = File('android/app/src/tv/AndroidManifest.xml').readAsStringSync();
+    expect(tvManifest, contains('android:banner="@drawable/tv_banner"'));
+    expect(tvManifest, contains('android.software.leanback'));
+    expect(tvManifest, contains('android.hardware.touchscreen" android:required="false"'));
+    expect(tvManifest, contains('android.intent.category.LEANBACK_LAUNCHER'));
 
     final bannerFile = File('android/app/src/main/res/drawable-xhdpi/tv_banner.png');
     expect(bannerFile.existsSync(), true);
     expect(bannerFile.lengthSync(), greaterThan(1000));
+
+    final mockAssets = [
+      {'name': 'dTVSteams-v1.14.0.apk', 'browser_download_url': 'https://example.com/mobile-ver.apk', 'size': 50000000},
+      {'name': 'dTVSteams-release.apk', 'browser_download_url': 'https://example.com/mobile-release.apk', 'size': 50000000},
+      {'name': 'dTVSteams-tv-v1.14.0.apk', 'browser_download_url': 'https://example.com/tv-ver.apk', 'size': 50100000},
+      {'name': 'dTVSteams-tv-release.apk', 'browser_download_url': 'https://example.com/tv-release.apk', 'size': 50100000},
+    ];
+    expect(UpdateManager.selectReleaseApkAsset(mockAssets, isTv: false).$1, 'https://example.com/mobile-release.apk');
+    expect(UpdateManager.selectReleaseApkAsset(mockAssets, isTv: true).$1, 'https://example.com/tv-release.apk');
   });
 }

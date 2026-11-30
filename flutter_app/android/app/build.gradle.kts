@@ -70,6 +70,19 @@ android {
         versionName = flutter.versionName
     }
 
+    flavorDimensions += "device"
+    productFlavors {
+        create("mobile") {
+            dimension = "device"
+            resValue("string", "app_name", "dTVSteams")
+        }
+        create("tv") {
+            dimension = "device"
+            applicationIdSuffix = ".tv"
+            resValue("string", "app_name", "dTVSteams TV")
+        }
+    }
+
     signingConfigs {
         if (hasReleaseSigning) {
             create("release") {

@@ -85,25 +85,31 @@ jobs:
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > flutter_app/android/release-keystore.jks
           echo "ANDROID_KEYSTORE_PATH=release-keystore.jks" >> $GITHUB_ENV
 
-      - name: Build Android Release APK
+      - name: Build Android Release APKs (Mobile + TV)
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           cd flutter_app
-          flutter build apk --release
+          flutter build apk --release --flavor mobile --dart-define=FLUTTER_TV_APP=false
+          flutter build apk --release --flavor tv --dart-define=FLUTTER_TV_APP=true
 
-      - name: Verify Release APK Signature
+      - name: Verify Release APK Signatures
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            CERT_INFO=$("$APKSIGNER" verify --print-certs flutter_app/build/app/outputs/flutter-apk/app-release.apk)
-            echo "$CERT_INFO"
-            if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
-              echo "::error::Release APK is unexpectedly signed with an ephemeral Android Debug key!"
-              exit 1
-            fi
+            for APK in \
+              flutter_app/build/app/outputs/flutter-apk/app-mobile-release.apk \
+              flutter_app/build/app/outputs/flutter-apk/app-tv-release.apk; do
+              CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK")
+              echo "=== $APK ==="
+              echo "$CERT_INFO"
+              if echo "$CERT_INFO" | grep -q "CN=Android Debug"; then
+                echo "::error::Release APK $APK is unexpectedly signed with an ephemeral Android Debug key!"
+                exit 1
+              fi
+            done
           fi
 
       - name: Prepare Release Artifacts & Checksums
@@ -126,13 +132,17 @@ jobs:
 
           OUTPUT_DIR="flutter_app/build/app/outputs/flutter-apk"
           cd "$OUTPUT_DIR"
-          
-          # Copy to branded and versioned naming
-          cp app-release.apk "dTVSteams-v${VERSION}.apk"
-          cp app-release.apk "dTVSteams-release.apk"
-          
+
+          # Mobile APKs
+          cp app-mobile-release.apk "dTVSteams-v${VERSION}.apk"
+          cp app-mobile-release.apk "dTVSteams-release.apk"
+
+          # Dedicated Android TV APKs
+          cp app-tv-release.apk "dTVSteams-tv-v${VERSION}.apk"
+          cp app-tv-release.apk "dTVSteams-tv-release.apk"
+
           # Compute SHA-256 Checksums
-          sha256sum dTVSteams-*.apk app-release.apk > checksums-sha256.txt
+          sha256sum dTVSteams-*.apk app-mobile-release.apk app-tv-release.apk > checksums-sha256.txt
           echo "Generated Checksums:"
           cat checksums-sha256.txt
 
@@ -143,10 +153,12 @@ jobs:
           TAG="${{ steps.prep.outputs.tag }}"
           OUTPUT_DIR="flutter_app/build/app/outputs/flutter-apk"
           
-          echo "Attaching APKs to GitHub Release tag: $TAG"
+          echo "Attaching Mobile & TV APKs to GitHub Release tag: $TAG"
           gh release upload "$TAG" \
             "$OUTPUT_DIR/dTVSteams-v${{ steps.prep.outputs.version }}.apk" \
             "$OUTPUT_DIR/dTVSteams-release.apk" \
+            "$OUTPUT_DIR/dTVSteams-tv-v${{ steps.prep.outputs.version }}.apk" \
+            "$OUTPUT_DIR/dTVSteams-tv-release.apk" \
             "$OUTPUT_DIR/checksums-sha256.txt" \
             --clobber
 

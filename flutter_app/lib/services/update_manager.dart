@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
+import 'tv_mode_service.dart';
 
 /// Representation of remote release information parsed from GitHub Releases
 class AppUpdateInfo {
@@ -227,27 +228,13 @@ class UpdateManager extends ChangeNotifier {
           ? DateTime.tryParse(publishedAtStr) ?? DateTime.now()
           : DateTime.now();
 
-      // Find APK download asset
-      String apkUrl = '';
-      int apkSize = 0;
-      final assets = data['assets'] as List<dynamic>? ?? [];
-      for (final asset in assets) {
-        final name = asset['name'] as String? ?? '';
-        final downloadUrl = asset['browser_download_url'] as String? ?? '';
-        final size = (asset['size'] as num?)?.toInt() ?? 0;
-
-        if (name.endsWith('.apk')) {
-          if (name == 'dTVSteams-release.apk' || name.contains('release')) {
-            apkUrl = downloadUrl;
-            apkSize = size;
-            break;
-          }
-          if (apkUrl.isEmpty) {
-            apkUrl = downloadUrl;
-            apkSize = size;
-          }
-        }
-      }
+      // Find APK download asset (matching TV vs Mobile flavor when both exist)
+      final picked = selectReleaseApkAsset(
+        data['assets'] as List<dynamic>? ?? [],
+        isTv: DeviceProfile().isTvDevice,
+      );
+      final String apkUrl = picked.$1;
+      final int apkSize = picked.$2;
 
       final hasUpdate = isNewerVersion(cleanTag, currentVer);
 
@@ -482,6 +469,68 @@ class UpdateManager extends ChangeNotifier {
     }
 
     return false;
+  }
+
+  /// Selects the appropriate release APK URL & size for either the dedicated
+  /// Android TV build (`dTVSteams-tv-release.apk`) or Mobile build (`dTVSteams-release.apk`).
+  static (String, int) selectReleaseApkAsset(
+    List<dynamic> assets, {
+    required bool isTv,
+  }) {
+    String fallbackUrl = '';
+    int fallbackSize = 0;
+
+    final apkAssets = <({String name, String url, int size})>[];
+    for (final raw in assets) {
+      if (raw is! Map) continue;
+      final name = raw['name'] as String? ?? '';
+      if (!name.toLowerCase().endsWith('.apk')) continue;
+      apkAssets.add((
+        name: name,
+        url: raw['browser_download_url'] as String? ?? '',
+        size: (raw['size'] as num?)?.toInt() ?? 0,
+      ));
+    }
+
+    if (isTv) {
+      for (final asset in apkAssets) {
+        if (asset.name == 'dTVSteams-tv-release.apk') {
+          return (asset.url, asset.size);
+        }
+      }
+      for (final asset in apkAssets) {
+        if (asset.name.toLowerCase().contains('-tv')) {
+          return (asset.url, asset.size);
+        }
+      }
+    }
+
+    for (final asset in apkAssets) {
+      final lower = asset.name.toLowerCase();
+      if (lower.contains('-tv')) continue;
+      if (asset.name == 'dTVSteams-release.apk') {
+        return (asset.url, asset.size);
+      }
+      if (lower.contains('release') && fallbackUrl.isEmpty) {
+        fallbackUrl = asset.url;
+        fallbackSize = asset.size;
+      }
+    }
+
+    if (fallbackUrl.isNotEmpty) {
+      return (fallbackUrl, fallbackSize);
+    }
+
+    for (final asset in apkAssets) {
+      if (!asset.name.toLowerCase().contains('-tv')) {
+        return (asset.url, asset.size);
+      }
+    }
+
+    if (apkAssets.isNotEmpty) {
+      return (apkAssets.first.url, apkAssets.first.size);
+    }
+    return ('', 0);
   }
 
   static String _cleanVersion(String v) {

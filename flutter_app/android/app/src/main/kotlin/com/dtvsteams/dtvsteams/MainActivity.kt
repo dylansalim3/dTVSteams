@@ -308,7 +308,8 @@ class MainActivity : FlutterActivity() {
                     val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
                     val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
                     val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-                    result.success(isTvMode || (hasLeanback && !hasTouch))
+                    val isTvFlavor = packageName.endsWith(".tv")
+                    result.success(isTvFlavor || isTvMode || (hasLeanback && !hasTouch))
                 }
                 else -> result.notImplemented()
             }
