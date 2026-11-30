@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/dylansalim3/dTVSteams/compare/v1.12.0...v1.13.0) (2026-11-30)
+
+
+### Features
+
+* **android,tv:** add Android TV detection, launcher banner, picture-first grid, and D-pad focus ([403753f](https://github.com/dylansalim3/dTVSteams/commit/403753f0dfb8185e029aa1d7ff5916891e25b90c))
+
 ## [1.12.0](https://github.com/dylansalim3/dTVSteams/compare/v1.11.0...v1.12.0) (2026-11-29)
 
 
