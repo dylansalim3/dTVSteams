@@ -277,22 +277,32 @@ Future<int?> showDeleteDownloadsSheet({
                                   ? '${it.episodeTitle} · ${it.partLabel}'
                                   : it.partLabel;
 
-                              return Padding(
-                                padding: const EdgeInsets.only(bottom: 6),
-                                child: Material(
-                                  color: AppColors.surfaceSecondary,
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(AppRadius.control),
-                                    side: BorderSide(
-                                      color: checked
-                                          ? AppColors.accent
-                                          : AppColors.borderSubtle,
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 6),
+                                  child: Material(
+                                    color: AppColors.surfaceSecondary,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(AppRadius.control),
+                                      side: BorderSide(
+                                        color: checked
+                                            ? AppColors.accent
+                                            : AppColors.borderSubtle,
+                                      ),
                                     ),
-                                  ),
-                                  clipBehavior: Clip.antiAlias,
-                                  child: ListTile(
-                                    dense: true,
-                                    onTap: () {
+                                    clipBehavior: Clip.antiAlias,
+                                    child: ListTile(
+                                      dense: true,
+                                      focusColor: AppColors.accent.withValues(alpha: 0.28),
+                                      onFocusChange: (focused) {
+                                        if (focused && Scrollable.maybeOf(context) != null) {
+                                          Scrollable.ensureVisible(
+                                            context,
+                                            alignment: 0.35,
+                                            duration: const Duration(milliseconds: 140),
+                                          );
+                                        }
+                                      },
+                                      onTap: () {
                                       setSheetState(() {
                                         if (checked) {
                                           selectedKeys.remove(k);

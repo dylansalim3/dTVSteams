@@ -49,7 +49,7 @@ MediaSourceKind detectMediaSource({
 
 /// Shared collapsible source section used across Downloads, Bookmarks, and History
 /// so items from the 4 sources stay separated even when sharing titles.
-class MediaSourceSection extends StatelessWidget {
+class MediaSourceSection extends StatefulWidget {
   final MediaSourceKind source;
   final int itemCount;
   final bool expanded;
@@ -66,8 +66,17 @@ class MediaSourceSection extends StatelessWidget {
   });
 
   @override
+  State<MediaSourceSection> createState() => _MediaSourceSectionState();
+}
+
+class _MediaSourceSectionState extends State<MediaSourceSection> {
+  bool _isFocused = false;
+
+  @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
+    final source = widget.source;
+    final expanded = widget.expanded;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -76,8 +85,24 @@ class MediaSourceSection extends StatelessWidget {
           color: AppColors.surfaceSecondary,
           child: InkWell(
             key: Key('source_section_${source.name}'),
-            onTap: onToggle,
-            child: Padding(
+            onTap: widget.onToggle,
+            onFocusChange: (focused) {
+              setState(() => _isFocused = focused);
+              if (focused && Scrollable.maybeOf(context) != null) {
+                Scrollable.ensureVisible(
+                  context,
+                  alignment: 0.3,
+                  duration: const Duration(milliseconds: 140),
+                );
+              }
+            },
+            child: AnimatedContainer(
+              duration: AppDurations.focus,
+              decoration: BoxDecoration(
+                border: _isFocused
+                    ? Border.all(color: AppColors.accent, width: 2)
+                    : null,
+              ),
               padding: const EdgeInsets.symmetric(
                 horizontal: AppSpacing.lg,
                 vertical: AppSpacing.md,
@@ -100,7 +125,7 @@ class MediaSourceSection extends StatelessWidget {
                       border: Border.all(color: AppColors.borderSubtle),
                     ),
                     child: Text(
-                      '$itemCount',
+                      '${widget.itemCount}',
                       style: AppType.caption1Semibold.copyWith(
                         color: AppColors.textSecondary,
                         fontFeatures: AppType.tabular,
@@ -119,7 +144,7 @@ class MediaSourceSection extends StatelessWidget {
           ),
         ),
         Divider(color: AppColors.borderSeparator, height: 1),
-        if (expanded) ...children,
+        if (expanded) ...widget.children,
       ],
     );
   }
@@ -127,7 +152,7 @@ class MediaSourceSection extends StatelessWidget {
 
 /// Shared Netflix-inspired clean media list row used across Downloads,
 /// Downloaded Show Episodes, Bookmarks (Favorites), and Watch History.
-class MediaLibraryRow extends StatelessWidget {
+class MediaLibraryRow extends StatefulWidget {
   final String title;
   final String? sourceLabel;
   final String? metaTrailing;
@@ -160,17 +185,45 @@ class MediaLibraryRow extends StatelessWidget {
   });
 
   @override
+  State<MediaLibraryRow> createState() => _MediaLibraryRowState();
+}
+
+class _MediaLibraryRowState extends State<MediaLibraryRow> {
+  bool _isFocused = false;
+
+  @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final hasImage = thumbnailUrl.isNotEmpty;
-    final clampedProgress = progress?.clamp(0.0, 1.0);
+    final hasImage = widget.thumbnailUrl.isNotEmpty;
+    final clampedProgress = widget.progress?.clamp(0.0, 1.0);
+    final bottomThumbnailBadge = widget.bottomThumbnailBadge;
+    final topLeftBadge = widget.topLeftBadge;
+    final sourceLabel = widget.sourceLabel;
+    final metaTrailing = widget.metaTrailing;
 
     return Material(
       color: Colors.transparent,
       child: InkWell(
-        onTap: onTap,
-        onLongPress: onLongPress,
-        child: Padding(
+        onTap: widget.onTap,
+        onLongPress: widget.onLongPress,
+        onFocusChange: (focused) {
+          setState(() => _isFocused = focused);
+          if (focused && Scrollable.maybeOf(context) != null) {
+            Scrollable.ensureVisible(
+              context,
+              alignment: 0.35,
+              duration: const Duration(milliseconds: 140),
+            );
+          }
+        },
+        child: AnimatedContainer(
+          duration: AppDurations.focus,
+          decoration: _isFocused
+              ? BoxDecoration(
+                  color: AppColors.accentSoft.withValues(alpha: 0.35),
+                  border: Border.all(color: AppColors.accent, width: 2),
+                )
+              : null,
           padding: const EdgeInsets.symmetric(
             horizontal: AppSpacing.lg,
             vertical: AppSpacing.sm + 2,
@@ -190,7 +243,7 @@ class MediaLibraryRow extends StatelessWidget {
                     children: [
                       if (hasImage)
                         Image.network(
-                          thumbnailUrl,
+                          widget.thumbnailUrl,
                           fit: BoxFit.cover,
                           loadingBuilder: (ctx, child, loadingProgress) {
                             if (loadingProgress == null) return child;
@@ -200,7 +253,7 @@ class MediaLibraryRow extends StatelessWidget {
                         )
                       else
                         _buildFallbackThumb(),
-                      if (topLeftBadge != null && topLeftBadge!.isNotEmpty)
+                      if (topLeftBadge != null && topLeftBadge.isNotEmpty)
                         Positioned(
                           top: 4,
                           left: 4,
@@ -214,7 +267,7 @@ class MediaLibraryRow extends StatelessWidget {
                               ),
                             ),
                             child: Text(
-                              topLeftBadge!,
+                              topLeftBadge,
                               style: TextStyle(
                                 color: AppColors.success,
                                 fontSize: 9.5,
@@ -223,9 +276,9 @@ class MediaLibraryRow extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (centerThumbnailOverlay != null)
-                        Center(child: centerThumbnailOverlay!),
-                      if (bottomThumbnailBadge != null && bottomThumbnailBadge!.isNotEmpty)
+                      if (widget.centerThumbnailOverlay != null)
+                        Center(child: widget.centerThumbnailOverlay!),
+                      if (bottomThumbnailBadge != null && bottomThumbnailBadge.isNotEmpty)
                         Positioned(
                           left: 0,
                           right: 0,
@@ -234,13 +287,13 @@ class MediaLibraryRow extends StatelessWidget {
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                               decoration: BoxDecoration(
-                                color: bottomThumbnailBadgeColor ?? AppColors.accent,
+                                color: widget.bottomThumbnailBadgeColor ?? AppColors.accent,
                                 borderRadius: const BorderRadius.vertical(
                                   top: Radius.circular(4),
                                 ),
                               ),
                               child: Text(
-                                bottomThumbnailBadge!,
+                                bottomThumbnailBadge,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
@@ -278,14 +331,14 @@ class MediaLibraryRow extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if ((sourceLabel != null && sourceLabel!.isNotEmpty) ||
-                        (metaTrailing != null && metaTrailing!.isNotEmpty)) ...[
+                    if ((sourceLabel != null && sourceLabel.isNotEmpty) ||
+                        (metaTrailing != null && metaTrailing.isNotEmpty)) ...[
                       Row(
                         children: [
-                          if (sourceLabel != null && sourceLabel!.isNotEmpty)
+                          if (sourceLabel != null && sourceLabel.isNotEmpty)
                             Flexible(
                               child: Text(
-                                sourceLabel!,
+                                sourceLabel,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppType.caption1Semibold.copyWith(
@@ -294,12 +347,12 @@ class MediaLibraryRow extends StatelessWidget {
                                 ),
                               ),
                             ),
-                          if (metaTrailing != null && metaTrailing!.isNotEmpty) ...[
-                            if (sourceLabel != null && sourceLabel!.isNotEmpty)
+                          if (metaTrailing != null && metaTrailing.isNotEmpty) ...[
+                            if (sourceLabel != null && sourceLabel.isNotEmpty)
                               const SizedBox(width: 6),
                             Flexible(
                               child: Text(
-                                metaTrailing!,
+                                metaTrailing,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: AppType.caption2Medium.copyWith(
@@ -314,7 +367,7 @@ class MediaLibraryRow extends StatelessWidget {
                       const SizedBox(height: 2),
                     ],
                     Text(
-                      title,
+                      widget.title,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: AppType.bodyMedium.copyWith(
@@ -322,10 +375,10 @@ class MediaLibraryRow extends StatelessWidget {
                         height: 1.25,
                       ),
                     ),
-                    if (subtitle.isNotEmpty) ...[
+                    if (widget.subtitle.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       Text(
-                        subtitle,
+                        widget.subtitle,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: AppType.caption1Regular.copyWith(
@@ -337,9 +390,9 @@ class MediaLibraryRow extends StatelessWidget {
                   ],
                 ),
               ),
-              if (trailing != null) ...[
+              if (widget.trailing != null) ...[
                 const SizedBox(width: AppSpacing.sm),
-                trailing!,
+                widget.trailing!,
               ],
             ],
           ),

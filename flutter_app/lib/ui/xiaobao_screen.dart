@@ -1255,9 +1255,10 @@ class _XiaobaoPosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    return TvFocusableButton(
+      focusScale: 1.03,
       borderRadius: BorderRadius.circular(AppRadius.control),
-      onTap: onTap,
+      onPressed: onTap,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

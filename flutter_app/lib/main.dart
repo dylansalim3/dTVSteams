@@ -9,6 +9,7 @@ import 'services/favorites_manager.dart';
 import 'services/pip_manager.dart';
 import 'services/playback_history_manager.dart';
 import 'services/settings_manager.dart';
+import 'services/tv_mode_service.dart';
 import 'services/update_manager.dart';
 import 'ui/about_update_dialog.dart';
 import 'ui/app_tokens.dart';
@@ -24,7 +25,10 @@ export 'ui/episode_card.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await SettingsManager().init();
+  await Future.wait([
+    SettingsManager().init(),
+    DeviceProfile().init(),
+  ]);
   AppSystemUi.restoreNormalChrome();
   runApp(const DTVSteamsApp());
 }
@@ -51,6 +55,8 @@ class DTVSteamsApp extends StatelessWidget {
               canvasColor: AppColors.canvas,
               cardColor: AppColors.cardBg,
               primaryColor: AppColors.accent,
+              focusColor: AppColors.accent.withValues(alpha: 0.24),
+              hoverColor: AppColors.accent.withValues(alpha: 0.10),
               dividerColor: AppColors.borderSeparator,
               colorScheme: ColorScheme(
                 brightness: AppColors.brightness,
@@ -112,6 +118,7 @@ class _HomeScreenState extends State<HomeScreen> {
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
   final UpdateManager _updateManager = UpdateManager();
   final FavoritesManager _favoritesManager = FavoritesManager();
+  final DeviceProfile _deviceProfile = DeviceProfile();
 
   @override
   void initState() {
@@ -122,6 +129,8 @@ class _HomeScreenState extends State<HomeScreen> {
         orElse: () => ShowChannels.defaultChannel,
       );
     }
+    _deviceProfile.addListener(_onDownloadUpdate);
+    _deviceProfile.init();
     _downloadManager.addListener(_onDownloadUpdate);
     _downloadManager.init();
     _historyManager.addListener(_onDownloadUpdate);
@@ -186,6 +195,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   void dispose() {
+    _deviceProfile.removeListener(_onDownloadUpdate);
     _downloadManager.removeListener(_onDownloadUpdate);
     _historyManager.removeListener(_onDownloadUpdate);
     _updateManager.removeListener(_onDownloadUpdate);
@@ -593,10 +603,12 @@ class _HomeScreenState extends State<HomeScreen> {
       value: AppSystemUi.normalOverlayStyle,
       child: Scaffold(
         body: SafeArea(
-          child: RefreshIndicator(
-            color: AppColors.accent,
-            onRefresh: () => refreshCatalog(),
-            child: CustomScrollView(
+          child: Padding(
+            padding: DeviceProfile.tvOverscanPadding(context),
+            child: RefreshIndicator(
+              color: AppColors.accent,
+              onRefresh: () => refreshCatalog(),
+              child: CustomScrollView(
               controller: _scrollController,
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -810,9 +822,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
-                    InkWell(
+                    TvFocusableButton(
                       borderRadius: BorderRadius.circular(AppRadius.control),
-                      onTap: () {
+                      onPressed: () {
                         setState(() {
                           isSortAscending = !isSortAscending;
                         });
@@ -975,7 +987,46 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               )
-            else
+            else if (DeviceProfile.isWideOrTv(context)) ...[
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.lg,
+                  AppSpacing.xs,
+                  AppSpacing.lg,
+                  AppSpacing.md,
+                ),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: DeviceProfile.gridColumns(
+                      MediaQuery.sizeOf(context).width,
+                      isTv: _deviceProfile.isTvDevice,
+                    ),
+                    crossAxisSpacing: AppSpacing.md,
+                    mainAxisSpacing: AppSpacing.md,
+                    childAspectRatio: 0.98,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (context, idx) {
+                      final ep = currentDisplayEpisodes[idx];
+                      return TvPictureEpisodeCard(
+                        episode: ep,
+                        onPlayTapped: () => _openPlayer(ep, 0),
+                        onPartTapped: (partIdx) => _openPlayer(ep, partIdx),
+                      );
+                    },
+                    childCount: currentDisplayEpisodes.length,
+                  ),
+                ),
+              ),
+              SliverToBoxAdapter(
+                child: GooglePaginationBar(
+                  currentPage: currentPage,
+                  totalPages: totalPages,
+                  isLoading: isLoadingPage,
+                  onPageSelected: goToPage,
+                ),
+              ),
+            ] else
               SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, idx) {
@@ -1001,6 +1052,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
           ],
         ),
+      ),
       ),
       ),
     ),

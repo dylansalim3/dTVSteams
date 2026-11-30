@@ -10,6 +10,10 @@ import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
+import 'tv_focus.dart';
+
+export 'tv_episode_grid_card.dart';
+export 'tv_focus.dart';
 
 /// Segmented Single-Border Circular Progress Download Icon (3-piece pie border)
 /// Slice 1 (Top-Right): Part 1
@@ -918,69 +922,6 @@ void showDownloadSelectionSheet(
       );
     },
   );
-}
-
-/// D-Pad focusable button for Android TV and controller navigation
-class TvFocusableButton extends StatefulWidget {
-  final Widget child;
-  final VoidCallback onPressed;
-  final bool autofocus;
-
-  const TvFocusableButton({
-    super.key,
-    required this.child,
-    required this.onPressed,
-    this.autofocus = false,
-  });
-
-  @override
-  State<TvFocusableButton> createState() => _TvFocusableButtonState();
-}
-
-class _TvFocusableButtonState extends State<TvFocusableButton> {
-  bool _isFocused = false;
-
-  @override
-  Widget build(BuildContext context) {
-    AppColors.watch(context);
-    return Focus(
-      autofocus: widget.autofocus,
-      onFocusChange: (focused) => setState(() => _isFocused = focused),
-      onKeyEvent: (node, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.select ||
-                event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.numpadEnter ||
-                event.logicalKey == LogicalKeyboardKey.space ||
-                event.logicalKey == LogicalKeyboardKey.gameButtonA)) {
-          widget.onPressed();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
-        child: AnimatedContainer(
-          duration: AppDurations.focus,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.card),
-            boxShadow: _isFocused
-                ? [
-                    BoxShadow(
-                      color: AppColors.accent.withValues(alpha: 0.5),
-                      blurRadius: 8,
-                      spreadRadius: 2,
-                    ),
-                  ]
-                : null,
-          ),
-          transform: _isFocused ? Matrix4.diagonal3Values(1.05, 1.05, 1.0) : Matrix4.identity(),
-          child: widget.child,
-        ),
-      ),
-    );
-  }
 }
 
 /// Unified YouTube-Style Episode Card

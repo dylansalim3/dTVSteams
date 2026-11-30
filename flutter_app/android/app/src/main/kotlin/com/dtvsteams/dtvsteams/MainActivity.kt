@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -301,6 +302,13 @@ class MainActivity : FlutterActivity() {
                 "getScreenBrightness" -> {
                     val b = window.attributes.screenBrightness.toDouble()
                     result.success(if (b < 0) 0.5 else b)
+                }
+                "isAndroidTv" -> {
+                    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+                    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+                    val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+                    val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+                    result.success(isTvMode || (hasLeanback && !hasTouch))
                 }
                 else -> result.notImplemented()
             }

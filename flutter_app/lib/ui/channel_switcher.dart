@@ -272,21 +272,21 @@ Future<void> showUnifiedChannelPicker({
                           final isSelected = ch.id == activeId;
                           return Padding(
                             padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                            child: Material(
-                              color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
+                            child: TvFocusableButton(
+                              autofocus: isSelected,
+                              focusScale: 1.02,
                               borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                                onTap: () {
-                                  Navigator.pop(ctx);
-                                  onSelectShow(ch);
-                                },
-                                child: Container(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                onSelectShow(ch);
+                              },
+                              child: Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: AppSpacing.lg,
                                     vertical: AppSpacing.md,
                                   ),
                                   decoration: BoxDecoration(
+                                    color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
                                     borderRadius: BorderRadius.circular(AppRadius.control + 2),
                                     border: Border.all(
                                       color: isSelected ? AppColors.accent : AppColors.borderSubtle,
@@ -360,8 +360,7 @@ Future<void> showUnifiedChannelPicker({
                                   ),
                                 ),
                               ),
-                            ),
-                          );
+                            );
                         }).toList(),
                       ),
                     ),
@@ -394,25 +393,25 @@ class _PortalChannelCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
+    return TvFocusableButton(
+      autofocus: isSelected,
+      focusScale: 1.02,
       borderRadius: BorderRadius.circular(AppRadius.control + 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.control + 2),
-        onTap: onTap,
-        child: Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm + 2,
+      onPressed: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm + 2,
+        ),
+        decoration: BoxDecoration(
+          color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
+          borderRadius: BorderRadius.circular(AppRadius.control + 2),
+          border: Border.all(
+            color: isSelected ? AppColors.accent : AppColors.borderSubtle,
+            width: isSelected ? 1.5 : 1,
           ),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.control + 2),
-            border: Border.all(
-              color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-              width: isSelected ? 1.5 : 1,
-            ),
-          ),
-          child: Row(
+        ),
+        child: Row(
             children: [
               Container(
                 width: 34,
@@ -458,7 +457,6 @@ class _PortalChannelCard extends StatelessWidget {
             ],
           ),
         ),
-      ),
     );
   }
 }
