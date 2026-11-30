@@ -12,7 +12,9 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{http_client, resolve_stream_url_cached, show_meta, CatalogEpisode};
-use crate::portals::{parse_hls_playlist, resolve_duboku_play, resolve_kubb_play};
+use crate::portals::{
+    parse_hls_playlist, resolve_duboku_play, resolve_kubb_play, resolve_xiaobao_play,
+};
 use crate::settings::SettingsState;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -427,12 +429,16 @@ async fn run_download_loop(
 
     let is_duboku = item.show_id == "duboku" || item.episode_id.starts_with("dbku_");
     let is_kubb = item.show_id == "kubb" || item.episode_id.starts_with("kubb_");
+    let is_xiaobao = item.show_id == "xiaobao" || item.episode_id.starts_with("xbtv_");
 
     let (stream_url, referer, is_hls) = if is_duboku {
         let resolved = resolve_duboku_play(item.part_url.clone()).await?;
         (resolved.stream_url, resolved.referer, resolved.is_hls)
     } else if is_kubb {
         let resolved = resolve_kubb_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_xiaobao {
+        let resolved = resolve_xiaobao_play(item.part_url.clone()).await?;
         (resolved.stream_url, resolved.referer, resolved.is_hls)
     } else {
         let resolved = resolve_stream_url_cached(&item.part_url, false).await?;
@@ -480,6 +486,8 @@ async fn run_download_loop(
             resolve_duboku_play(item.part_url.clone()).await?.stream_url
         } else if is_kubb {
             resolve_kubb_play(item.part_url.clone()).await?.stream_url
+        } else if is_xiaobao {
+            resolve_xiaobao_play(item.part_url.clone()).await?.stream_url
         } else {
             resolve_stream_url_cached(&item.part_url, true).await?
         };
@@ -654,8 +662,10 @@ pub fn enqueue_episode_downloads(
             );
             let filename = if episode.show_id == "duboku"
                 || episode.show_id == "kubb"
+                || episode.show_id == "xiaobao"
                 || episode.id.starts_with("dbku_")
                 || episode.id.starts_with("kubb_")
+                || episode.id.starts_with("xbtv_")
             {
                 raw_filename
                     .strip_suffix(".mp4")

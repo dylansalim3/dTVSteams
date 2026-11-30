@@ -16,18 +16,14 @@ import {
   RiFilmLine,
   RiFireLine,
   RiFolderMusicLine,
-  RiFolderOpenLine,
-  RiHardDrive2Line,
   RiHeartFill,
   RiHeartLine,
   RiHistoryLine,
   RiInformationLine,
   RiMapPinLine,
   RiMoonLine,
-  RiPauseFill,
   RiPlayFill,
   RiRefreshLine,
-  RiRestartLine,
   RiSunLine,
   RiTimerLine,
   RiTv2Line,
@@ -70,8 +66,23 @@ import {
   triggerBrowserDownload,
 } from "./download.js";
 import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
-import { PortalBrowser } from "./PortalBrowser.js";
+import { PortalBrowser, PortalVodNavigationTarget } from "./PortalBrowser.js";
 import { TripleCircleDownloadButton } from "./TripleCircleDownloadButton.js";
+import {
+  SourceNavigationTarget,
+  UnifiedLibraryModal,
+  UnifiedLibraryTab,
+} from "./UnifiedLibraryModal.js";
+import {
+  PORTAL_STORAGE_KEYS,
+  UnifiedFavoriteEntry,
+  UnifiedHistoryEntry,
+  collectUnifiedFavorites,
+  collectUnifiedHistory,
+  extractPortalIdFromEpisodeId,
+  resolveEpisodePictureUrl,
+  useIsDesktopViewport,
+} from "./mediaLibrary.js";
 import {
   DesktopDownloadItem,
   DesktopStorageInfo,
@@ -204,45 +215,38 @@ function formatSeconds(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
 }
 
-function formatRelativeHistoryDate(timestamp: number): string {
-  if (!timestamp || Number.isNaN(timestamp)) return "";
-  const dt = new Date(timestamp);
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const recStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
-  const diffDays = Math.round((todayStart - recStart) / 86400000);
-  const hhmm = `${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}`;
-
-  if (diffDays <= 0) return `今天 ${hhmm}`;
-  if (diffDays === 1) return `昨天 ${hhmm}`;
-  if (diffDays < 7) return `${diffDays} 天前`;
-  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+interface EpisodePictureImgProps {
+  episode: EpisodeItem;
+  alt: string;
 }
 
-function groupHistoryEntries(entries: HistoryEntry[]): Array<{ label: string; items: HistoryEntry[] }> {
-  const now = new Date();
-  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const buckets: Record<string, HistoryEntry[]> = {
-    今天: [],
-    昨天: [],
-    本週: [],
-    更早: [],
-  };
+const EpisodePictureImg: React.FC<EpisodePictureImgProps> = ({ episode, alt }) => {
+  const imgRef = useRef<HTMLImageElement>(null);
+  const fallbackSrc = useMemo(() => resolveEpisodePictureUrl(episode), [episode]);
 
-  for (const rec of entries) {
-    const dt = new Date(rec.updatedAt || Date.now());
-    const recStart = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
-    const diffDays = Math.round((todayStart - recStart) / 86400000);
-    if (diffDays <= 0) buckets["今天"].push(rec);
-    else if (diffDays === 1) buckets["昨天"].push(rec);
-    else if (diffDays < 7) buckets["本週"].push(rec);
-    else buckets["更早"].push(rec);
-  }
+  useEffect(() => {
+    const el = imgRef.current;
+    const win = window as unknown as {
+      DTVFrameThumbs?: {
+        attach?: (episodeId: string, imgEl: HTMLImageElement, partOneStreamUrl?: string) => void;
+      };
+    };
+    const partOneStream = episode.parts?.[0]?.streamUrl || "";
+    if (el && win.DTVFrameThumbs?.attach && partOneStream && !partOneStream.includes("sample-part")) {
+      win.DTVFrameThumbs.attach(episode.id, el, partOneStream);
+    }
+  }, [episode]);
 
-  return (["今天", "昨天", "本週", "更早"] as const)
-    .map((label) => ({ label, items: buckets[label] }))
-    .filter((g) => g.items.length > 0);
-}
+  return (
+    <img
+      ref={imgRef}
+      src={fallbackSrc}
+      alt={alt}
+      referrerPolicy="no-referrer"
+      className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+    />
+  );
+};
 
 function resolveStreamUrl(
   part?: EpisodePart,
@@ -299,12 +303,14 @@ function buildFallbackEpisodeFromUrl(epId: string): EpisodeItem {
 
 function App() {
   const desktopRuntime = isTauri();
+  const isDesktop = useIsDesktopViewport();
   const [webSettings, setWebSettings] = useState<WebSettingsState>(() => readWebSettings());
   const [activePortal, setActivePortal] = useState<DefaultHomePage>(
     () => readWebSettings().defaultHomePage || "tv",
   );
   const hasManuallySwitchedPortalRef = useRef<boolean>(false);
-  const [portalLibrarySignal, setPortalLibrarySignal] = useState<number>(0);
+  const [pendingVodTarget, setPendingVodTarget] = useState<PortalVodNavigationTarget | null>(null);
+  const [userDataRevision, setUserDataRevision] = useState<number>(0);
   const [portalRefreshSignal, setPortalRefreshSignal] = useState<number>(0);
   const [desktopMediaPort, setDesktopMediaPort] = useState<number>(0);
   const [desktopDownloads, setDesktopDownloads] = useState<DesktopDownloadItem[]>([]);
@@ -348,7 +354,9 @@ function App() {
   const [streamRetryLevel, setStreamRetryLevel] = useState(0);
   const [isChannelModalOpen, setIsChannelModalOpen] = useState(false);
   const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
-  const [libraryTab, setLibraryTab] = useState<"favorites" | "history" | "downloads">("favorites");
+  const [libraryTab, setLibraryTab] = useState<UnifiedLibraryTab>(
+    desktopRuntime ? "downloads" : "favorites",
+  );
   const [downloadTargetEp, setDownloadTargetEp] = useState<EpisodeItem | null>(null);
   const [resolvedDownloadUrls, setResolvedDownloadUrls] = useState<Record<number, string>>({});
   const [partResolveStates, setPartResolveStates] = useState<Record<number, "idle" | "resolving" | "ready" | "error">>({});
@@ -547,7 +555,9 @@ function App() {
         }
         if (s.themeId && (s.brightness === "dark" || s.brightness === "light")) {
           const nextHome: DefaultHomePage =
-            s.defaultHomePage === "duboku" || s.defaultHomePage === "kubb"
+            s.defaultHomePage === "duboku" ||
+            s.defaultHomePage === "kubb" ||
+            s.defaultHomePage === "xiaobao"
               ? s.defaultHomePage
               : "tv";
           setWebSettings((prev) => ({
@@ -1004,12 +1014,153 @@ function App() {
     void loadChannelPage(currentChannel, targetPage);
   };
 
+  const lookupPosterForEpisode = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const ep of episodes) {
+      if (ep.poster && ep.poster !== "./media/thumb-default.svg") {
+        map.set(ep.id, ep.poster);
+      }
+    }
+    for (const fav of favorites) {
+      if (fav.poster && fav.poster !== "./media/thumb-default.svg" && !map.has(fav.id)) {
+        map.set(fav.id, fav.poster);
+      }
+    }
+    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+      try {
+        const cfg = PORTAL_STORAGE_KEYS[portal];
+        const rawFav = localStorage.getItem(cfg.fav);
+        if (rawFav) {
+          const list = JSON.parse(rawFav) as Array<{ id?: string; posterUrl?: string }>;
+          for (const item of list) {
+            if (item?.id && item.posterUrl) {
+              const pid = item.id.startsWith(cfg.prefix) ? item.id : `${cfg.prefix}${item.id}`;
+              map.set(pid, item.posterUrl);
+              map.set(item.id, item.posterUrl);
+            }
+          }
+        }
+      } catch {}
+    }
+    return (episodeId: string) => map.get(episodeId) || "";
+  }, [episodes, favorites, userDataRevision]);
+
+  const unifiedFavorites = useMemo(
+    () => collectUnifiedFavorites(favorites),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [favorites, userDataRevision, isLibraryModalOpen],
+  );
+
+  const unifiedHistory = useMemo(
+    () => collectUnifiedHistory(historyEntries, lookupPosterForEpisode),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [historyEntries, lookupPosterForEpisode, userDataRevision, isLibraryModalOpen],
+  );
+
+  const handleRemoveUnifiedFavorite = (entry: UnifiedFavoriteEntry) => {
+    if (entry.source === "tv") {
+      const next = favorites.filter((f) => f.id !== entry.id);
+      setFavorites(next);
+      writeFavorites(next);
+      if (desktopRuntime) {
+        void desktopSaveFavorites(next).catch(() => {});
+      }
+    } else {
+      const cfg = PORTAL_STORAGE_KEYS[entry.source];
+      try {
+        const raw = localStorage.getItem(cfg.fav);
+        const list = raw ? (JSON.parse(raw) as Array<{ id: string }>) : [];
+        const rawId = extractPortalIdFromEpisodeId(entry.id);
+        const next = list.filter((x) => x.id !== entry.id && x.id !== rawId);
+        localStorage.setItem(cfg.fav, JSON.stringify(next));
+      } catch {}
+    }
+    setUserDataRevision((n) => n + 1);
+  };
+
+  const handleClearAllUnifiedFavorites = () => {
+    handleClearAllFavorites();
+    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+      try {
+        localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].fav);
+      } catch {}
+    }
+    setUserDataRevision((n) => n + 1);
+  };
+
+  const handleRemoveUnifiedHistory = (entry: UnifiedHistoryEntry) => {
+    if (entry.source === "tv") {
+      clearStoredResume(entry.episodeId);
+      setHistoryEntries(readHistoryList());
+      if (desktopRuntime) {
+        void desktopRemoveHistory(entry.episodeId).catch(() => {});
+      }
+    } else {
+      const cfg = PORTAL_STORAGE_KEYS[entry.source];
+      try {
+        const raw = localStorage.getItem(cfg.resume);
+        const map = raw ? JSON.parse(raw) : {};
+        delete map[entry.episodeId];
+        localStorage.setItem(cfg.resume, JSON.stringify(map));
+      } catch {}
+    }
+    setUserDataRevision((n) => n + 1);
+  };
+
+  const handleClearAllUnifiedHistory = () => {
+    clearAllStoredResumes();
+    setHistoryEntries([]);
+    if (desktopRuntime) {
+      void desktopClearHistory().catch(() => {});
+    }
+    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+      try {
+        localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].resume);
+      } catch {}
+    }
+    setUserDataRevision((n) => n + 1);
+  };
+
+  const handleNavigateToSource = (target: SourceNavigationTarget) => {
+    hasManuallySwitchedPortalRef.current = true;
+    if (target.source === "duboku" || target.source === "kubb" || target.source === "xiaobao") {
+      setActivePortal(target.source);
+      setPendingVodTarget({
+        vodId: extractPortalIdFromEpisodeId(target.episodeId),
+        partIndex: target.partIndex,
+        seq: Date.now() + Math.random(),
+      });
+      return;
+    }
+
+    setActivePortal("tv");
+    const existing = episodes.find((e) => e.id === target.episodeId);
+    if (!existing) {
+      const reconstructed = buildFallbackEpisodeFromUrl(target.episodeId);
+      if (target.title) reconstructed.title = target.title;
+      setEpisodes((prev) =>
+        prev.some((e) => e.id === target.episodeId) ? prev : [reconstructed, ...prev],
+      );
+    }
+    setSelectedEpId(target.episodeId);
+    setPartIndex(Math.max(0, target.partIndex || 0));
+    if (desktopRuntime) setIsTheaterOpen(true);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const activeDownloadCount = desktopDownloads.filter((d) => d.status === "downloading").length;
+
   return (
     <DirectionProvider locale="zh-Hant">
       <div className="min-h-screen bg-background-full text-text-primary">
         {/* Mobile-Mirrored Top App Bar */}
         <header className="sticky top-0 z-30 border-b border-separator-border bg-background-secondary-default/95 backdrop-blur-md">
-          <div className="mx-auto flex h-14 max-w-3xl items-center justify-between gap-2 px-3">
+          <div
+            className={cx(
+              "mx-auto flex h-14 items-center justify-between gap-2",
+              isDesktop ? "max-w-7xl px-5" : "max-w-3xl px-3",
+            )}
+          >
             {/* Left: dTV badge + STEAMS + Channel Switcher Pill */}
             <div className="flex min-w-0 items-center gap-2">
               <a
@@ -1038,38 +1189,46 @@ function App() {
                     ? "🎬"
                     : activePortal === "kubb"
                       ? "🎥"
-                      : currentChannel.emoji}
+                      : activePortal === "xiaobao"
+                        ? "🍿"
+                        : currentChannel.emoji}
                 </span>
                 <span className="truncate text-caption-1-semibold text-text-primary">
                   {activePortal === "duboku"
                     ? "獨播庫"
                     : activePortal === "kubb"
                       ? "酷播"
-                      : currentChannel.name}
+                      : activePortal === "xiaobao"
+                        ? "小寶影院"
+                        : currentChannel.name}
                 </span>
                 <RiArrowDownSLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden="true" />
               </button>
             </div>
 
-            {/* Right Header Cluster (No Share Button, Settings on both Desktop & Web) */}
+            {/* Right Header Cluster (No Share Button, Unified 4-Source Library, Settings on both Desktop & Web) */}
             <div className="flex shrink-0 items-center gap-1">
-              <IconButton
-                size="small"
-                icon={RiFolderMusicLine}
-                aria-label="我的收藏與觀看紀錄"
-                title={desktopRuntime ? "下載庫與收藏" : "收藏與觀看紀錄"}
-                onClick={() => {
-                  if (activePortal !== "tv") {
-                    setPortalLibrarySignal((n) => n + 1);
-                    return;
-                  }
-                  setHistoryEntries(readHistoryList());
-                  if (desktopRuntime) {
-                    setLibraryTab("downloads");
-                  }
-                  setIsLibraryModalOpen(true);
-                }}
-              />
+              <div className="relative">
+                <IconButton
+                  size="small"
+                  icon={RiFolderMusicLine}
+                  aria-label="我的收藏與觀看紀錄"
+                  title={desktopRuntime ? "下載庫與收藏" : "收藏與觀看紀錄"}
+                  onClick={() => {
+                    setHistoryEntries(readHistoryList());
+                    setUserDataRevision((n) => n + 1);
+                    if (desktopRuntime) {
+                      setLibraryTab("downloads");
+                    }
+                    setIsLibraryModalOpen(true);
+                  }}
+                />
+                {desktopRuntime && activeDownloadCount > 0 ? (
+                  <span className="pointer-events-none absolute -top-0.5 -end-0.5 flex min-w-4 items-center justify-center rounded-full bg-accent-500 px-1 text-[9.5px] font-bold leading-4 tabular-nums text-[var(--color-text-on-accent)]">
+                    {activeDownloadCount > 99 ? "99+" : activeDownloadCount}
+                  </span>
+                ) : null}
+              </div>
 
               <IconButton
                 size="small"
@@ -1120,7 +1279,7 @@ function App() {
           </div>
         </header>
 
-        {activePortal === "duboku" || activePortal === "kubb" ? (
+        {activePortal === "duboku" || activePortal === "kubb" || activePortal === "xiaobao" ? (
           <main className="min-h-[60vh]">
             <PortalBrowser
               key={activePortal}
@@ -1136,12 +1295,18 @@ function App() {
               onSelectSleepTimerMode={handleSelectSleepTimerMode}
               onOpenSettings={() => setIsDesktopSettingsOpen(true)}
               onConfirmAction={setConfirmDialog}
-              openLibrarySignal={portalLibrarySignal}
+              onUserDataChanged={() => setUserDataRevision((n) => n + 1)}
+              pendingVodTarget={pendingVodTarget}
               refreshSignal={portalRefreshSignal}
             />
           </main>
         ) : (
-        <main className="mx-auto flex max-w-3xl flex-col gap-3 px-3 py-3 pb-10">
+        <main
+          className={cx(
+            "mx-auto flex flex-col gap-3 pb-10",
+            isDesktop ? "max-w-7xl px-5 py-4" : "max-w-3xl px-3 py-3",
+          )}
+        >
           {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
           <div
             className="flex flex-col gap-2"
@@ -1560,21 +1725,35 @@ function App() {
               ) : null}
             </div>
 
-            {/* 1-by-1 Vertical Mobile Feed Cards */}
+            {/* Responsive Feed: Mobile = 1-by-1 Flutter parity; Desktop = Picture-First Grid */}
             {isInitialLoading ? (
-              <div className="flex flex-col gap-2.5">
-                {Array.from({ length: 5 }).map((_, idx) => (
+              <div
+                className={cx(
+                  isDesktop
+                    ? "grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4"
+                    : "flex flex-col gap-2.5",
+                )}
+              >
+                {Array.from({ length: isDesktop ? 8 : 5 }).map((_, idx) => (
                   <div
                     key={idx}
                     className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3"
                   >
-                    <div className="flex items-start gap-3">
-                      <Skeleton className="size-9 rounded-full" />
-                      <div className="flex-1 space-y-2">
+                    {isDesktop ? (
+                      <>
+                        <Skeleton className="aspect-video w-full rounded-xl" />
                         <Skeleton shape="text" className="h-4 w-4/5" />
                         <Skeleton shape="text" className="h-3 w-1/2" />
+                      </>
+                    ) : (
+                      <div className="flex items-start gap-3">
+                        <Skeleton className="size-9 rounded-full" />
+                        <div className="flex-1 space-y-2">
+                          <Skeleton shape="text" className="h-4 w-4/5" />
+                          <Skeleton shape="text" className="h-3 w-1/2" />
+                        </div>
                       </div>
-                    </div>
+                    )}
                     <div className="flex gap-2">
                       <Skeleton className="h-7 w-16 rounded-lg" />
                       <Skeleton className="h-7 w-16 rounded-lg" />
@@ -1611,7 +1790,13 @@ function App() {
                 ) : null}
               </div>
             ) : (
-              <div className="flex flex-col gap-2.5">
+              <div
+                className={cx(
+                  isDesktop
+                    ? "grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4"
+                    : "flex flex-col gap-2.5",
+                )}
+              >
                 {filteredEpisodes.map((ep, idx) => {
                   const showMeta = detectShowChannel(ep);
                   const displayTitle = stripShowNameFromTitle(ep.title, showMeta.name);
@@ -1646,6 +1831,248 @@ function App() {
                     epPartsList.length > 0 &&
                     downloadedPartsCount === epPartsList.length;
 
+                  const handleOpenCard = () => {
+                    const smartPart =
+                      resume &&
+                      !resume.completed &&
+                      resume.partIndex >= 0 &&
+                      resume.partIndex < (ep.parts?.length || 1)
+                        ? resume.partIndex
+                        : 0;
+                    setSelectedEpId(ep.id);
+                    setPartIndex(smartPart);
+                    if (desktopRuntime) setIsTheaterOpen(true);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  };
+
+                  const partChipsBlock = (
+                    <div className="flex flex-wrap gap-1.5">
+                      {(ep.parts || []).map((part, pIdx) => {
+                        const isPlayingPart =
+                          isSelected && safePartIndex === pIdx && (!desktopRuntime || isTheaterOpen);
+                        const dlItem = desktopRuntime
+                          ? desktopDownloads.find(
+                              (d) =>
+                                d.episodeId === ep.id &&
+                                (d.partIndex === pIdx || d.partLabel === part.label),
+                            )
+                          : undefined;
+                        const isPartDown = dlItem?.status === "completed";
+                        const isPartDl = dlItem?.status === "downloading";
+                        const isPartFailed = dlItem?.status === "failed";
+                        const partDlPct =
+                          dlItem && dlItem.totalBytes > 0
+                            ? Math.min(
+                                100,
+                                Math.round((dlItem.downloadedBytes / dlItem.totalBytes) * 100),
+                              )
+                            : 0;
+                        const partResumeMatch =
+                          resume && resume.partIndex === pIdx ? resume : null;
+                        const isPartWatched = Boolean(partResumeMatch?.completed);
+                        const inProgressPct =
+                          partResumeMatch && !partResumeMatch.completed && partResumeMatch.percentage > 5
+                            ? partResumeMatch.percentage
+                            : 0;
+
+                        let chipText = part.label;
+                        if (isPartDown) chipText = `${part.label} (已下載)`;
+                        else if (isPartDl) chipText = `${part.label} ${partDlPct}%`;
+                        else if (isPartFailed) chipText = `${part.label} (失敗)`;
+                        else if (isPartWatched) chipText = `${part.label} ✓`;
+                        else if (inProgressPct > 0) chipText = `${part.label} (${inProgressPct}%)`;
+
+                        return (
+                          <div key={part.label + pIdx} className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setSelectedEpId(ep.id);
+                                setPartIndex(pIdx);
+                                if (desktopRuntime) setIsTheaterOpen(true);
+                                window.scrollTo({ top: 0, behavior: "smooth" });
+                              }}
+                              className={cx(
+                                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums transition-colors",
+                                isPlayingPart
+                                  ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                                  : isPartFailed
+                                    ? "border-border-error-default bg-background-primary-default text-text-error-primary"
+                                    : isPartDown
+                                      ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
+                                      : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+                              )}
+                            >
+                              {isPartDown ? (
+                                <RiCheckLine className="size-3" aria-hidden="true" />
+                              ) : isPartFailed ? (
+                                <RiErrorWarningLine className="size-3" aria-hidden="true" />
+                              ) : (
+                                <RiPlayFill className="size-3" aria-hidden="true" />
+                              )}
+                              <span>{chipText}</span>
+                            </button>
+                            {desktopRuntime && dlItem ? (
+                              <button
+                                type="button"
+                                aria-label={`刪除 ${ep.title} ${part.label} 離線檔案`}
+                                title={`刪除 ${part.label}`}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  const fn =
+                                    dlItem.status === "completed"
+                                      ? desktopDeleteDownload
+                                      : desktopCancelDownload;
+                                  setConfirmDialog({
+                                    title: "刪除此分段離線檔案？",
+                                    message: `確定要刪除「${ep.title} - ${part.label}」嗎？`,
+                                    confirmLabel: "刪除",
+                                    onConfirm: () => {
+                                      void fn(dlItem.id).then(setDesktopDownloads);
+                                    },
+                                  });
+                                }}
+                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-error-default hover:text-text-error-primary"
+                              >
+                                <RiDeleteBin6Line className="size-3.5" aria-hidden="true" />
+                              </button>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+
+                  const actionButtonsBlock = (
+                    <div className="flex shrink-0 items-center">
+                      <button
+                        type="button"
+                        aria-label={isFav ? "取消收藏" : "加入收藏"}
+                        title={isFav ? "已收藏" : "加入收藏"}
+                        className="flex size-9 cursor-pointer items-center justify-center rounded-full"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleFavorite(ep);
+                        }}
+                      >
+                        <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
+                          {isFav ? (
+                            <RiHeartFill className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                          ) : (
+                            <RiHeartLine className="size-4" aria-hidden="true" />
+                          )}
+                        </span>
+                      </button>
+
+                      <TripleCircleDownloadButton
+                        episode={ep}
+                        downloads={desktopRuntime ? desktopDownloads : []}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDownloadTargetEp(ep);
+                        }}
+                      />
+                    </div>
+                  );
+
+                  if (isDesktop) {
+                    return (
+                      <article
+                        key={ep.id + idx}
+                        onClick={handleOpenCard}
+                        className={cx(
+                          "group flex cursor-pointer flex-col gap-2.5 rounded-2xl border bg-background-secondary-default p-2.5 shadow-card transition-colors",
+                          isSelected
+                            ? "border-accent-500"
+                            : "border-separator-border hover:border-border-button-hover",
+                        )}
+                      >
+                        {/* Picture-First 16:9 Thumbnail */}
+                        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
+                          <EpisodePictureImg episode={ep} alt={displayTitle} />
+                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
+                          <span className="absolute top-2 start-2 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-text-primary backdrop-blur-xs">
+                            {showMeta.emoji} {showMeta.name}
+                          </span>
+                          <div className="absolute top-2 end-2 flex items-center gap-1">
+                            {isCompleted ? (
+                              <Chip variant="caption" color="lime">
+                                ✓ 已看完
+                              </Chip>
+                            ) : null}
+                            {isEpOffline ? (
+                              <Chip variant="caption" color="cyan">
+                                已離線
+                              </Chip>
+                            ) : downloadedPartsCount > 0 ? (
+                              <Chip variant="caption" color="cyan" className="tabular-nums">
+                                已載 {downloadedPartsCount}/{epPartsList.length}
+                              </Chip>
+                            ) : null}
+                          </div>
+                          {ep.date ? (
+                            <span className="absolute bottom-2 end-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                              {ep.date}
+                            </span>
+                          ) : null}
+                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+                            <span className="flex size-11 items-center justify-center rounded-full bg-accent-500 text-[var(--color-text-on-accent)] shadow-lg">
+                              <RiPlayFill className="size-6" aria-hidden="true" />
+                            </span>
+                          </div>
+                          {resume && resume.percentage > 2 ? (
+                            <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
+                              <div
+                                className="h-full bg-accent-500"
+                                style={{ width: `${resume.percentage}%` }}
+                              />
+                            </div>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0 flex-1">
+                            <h3
+                              title={ep.title}
+                              className="line-clamp-2 text-body-2-medium font-bold text-text-primary"
+                            >
+                              {displayTitle}
+                            </h3>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                              {location ? (
+                                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+                                  <RiMapPinLine className="size-3" aria-hidden="true" />
+                                  {location}
+                                </span>
+                              ) : null}
+                              {ep.duration ? (
+                                <span className="text-[11px] tabular-nums text-text-tertiary">
+                                  {ep.duration}
+                                </span>
+                              ) : null}
+                              {failedPartsCount > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setDownloadTargetEp(ep);
+                                  }}
+                                  className="cursor-pointer rounded-md border border-border-error-default bg-background-primary-default px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-text-error-primary"
+                                >
+                                  下載失敗 {failedPartsCount} • 點擊重試
+                                </button>
+                              ) : null}
+                            </div>
+                          </div>
+                          {actionButtonsBlock}
+                        </div>
+
+                        {partChipsBlock}
+                      </article>
+                    );
+                  }
+
                   return (
                     <article
                       key={ep.id + idx}
@@ -1655,21 +2082,9 @@ function App() {
                           ? "border-accent-500"
                           : "border-separator-border hover:border-border-button-hover",
                       )}
-                      onClick={() => {
-                        const smartPart =
-                          resume &&
-                          !resume.completed &&
-                          resume.partIndex >= 0 &&
-                          resume.partIndex < (ep.parts?.length || 1)
-                            ? resume.partIndex
-                            : 0;
-                        setSelectedEpId(ep.id);
-                        setPartIndex(smartPart);
-                        if (desktopRuntime) setIsTheaterOpen(true);
-                        window.scrollTo({ top: 0, behavior: "smooth" });
-                      }}
+                      onClick={handleOpenCard}
                     >
-                      {/* Top Row: Play Indicator + Metadata + Favorite, Share & Download Actions */}
+                      {/* Mobile Flutter Parity: Top Row Play Indicator + Metadata + Favorite & Download Actions */}
                       <div className="flex items-start gap-2.5">
                         <span
                           aria-hidden="true"
@@ -1739,138 +2154,10 @@ function App() {
                           </div>
                         </div>
 
-                        {/* Trailing Action Cluster (Favorite + Card Share on Desktop + Segmented Download Progress) */}
-                        <div className="flex shrink-0 items-center">
-                          <button
-                            type="button"
-                            aria-label={isFav ? "取消收藏" : "加入收藏"}
-                            title={isFav ? "已收藏" : "加入收藏"}
-                            className="flex size-10 cursor-pointer items-center justify-center rounded-full"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleFavorite(ep);
-                            }}
-                          >
-                            <span className="flex size-9 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
-                              {isFav ? (
-                                <RiHeartFill className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                              ) : (
-                                <RiHeartLine className="size-4" aria-hidden="true" />
-                              )}
-                            </span>
-                          </button>
-
-                          <TripleCircleDownloadButton
-                            episode={ep}
-                            downloads={desktopRuntime ? desktopDownloads : []}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setDownloadTargetEp(ep);
-                            }}
-                          />
-                        </div>
+                        {actionButtonsBlock}
                       </div>
 
-                      {/* Part Selector Chips (Part 1, Part 2, Part 3 + Download/Progress Status) */}
-                      <div className="flex flex-wrap gap-2">
-                        {(ep.parts || []).map((part, pIdx) => {
-                          const isPlayingPart =
-                            isSelected && safePartIndex === pIdx && (!desktopRuntime || isTheaterOpen);
-                          const dlItem = desktopRuntime
-                            ? desktopDownloads.find(
-                                (d) =>
-                                  d.episodeId === ep.id &&
-                                  (d.partIndex === pIdx || d.partLabel === part.label),
-                              )
-                            : undefined;
-                          const isPartDown = dlItem?.status === "completed";
-                          const isPartDl = dlItem?.status === "downloading";
-                          const isPartFailed = dlItem?.status === "failed";
-                          const partDlPct =
-                            dlItem && dlItem.totalBytes > 0
-                              ? Math.min(
-                                  100,
-                                  Math.round((dlItem.downloadedBytes / dlItem.totalBytes) * 100),
-                                )
-                              : 0;
-                          const partResumeMatch =
-                            resume && resume.partIndex === pIdx ? resume : null;
-                          const isPartWatched = Boolean(partResumeMatch?.completed);
-                          const inProgressPct =
-                            partResumeMatch && !partResumeMatch.completed && partResumeMatch.percentage > 5
-                              ? partResumeMatch.percentage
-                              : 0;
-
-                          let chipText = part.label;
-                          if (isPartDown) chipText = `${part.label} (已下載)`;
-                          else if (isPartDl) chipText = `${part.label} ${partDlPct}%`;
-                          else if (isPartFailed) chipText = `${part.label} (失敗)`;
-                          else if (isPartWatched) chipText = `${part.label} ✓`;
-                          else if (inProgressPct > 0) chipText = `${part.label} (${inProgressPct}%)`;
-
-                          return (
-                            <div
-                              key={part.label + pIdx}
-                              className="inline-flex items-center gap-1"
-                            >
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedEpId(ep.id);
-                                  setPartIndex(pIdx);
-                                  if (desktopRuntime) setIsTheaterOpen(true);
-                                  window.scrollTo({ top: 0, behavior: "smooth" });
-                                }}
-                                className={cx(
-                                  "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition-colors",
-                                  isPlayingPart
-                                    ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                                    : isPartFailed
-                                      ? "border-border-error-default bg-background-primary-default text-text-error-primary"
-                                      : isPartDown
-                                        ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
-                                        : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
-                                )}
-                              >
-                                {isPartDown ? (
-                                  <RiCheckLine className="size-3" aria-hidden="true" />
-                                ) : isPartFailed ? (
-                                  <RiErrorWarningLine className="size-3" aria-hidden="true" />
-                                ) : (
-                                  <RiPlayFill className="size-3" aria-hidden="true" />
-                                )}
-                                <span>{chipText}</span>
-                              </button>
-                              {desktopRuntime && dlItem ? (
-                                <button
-                                  type="button"
-                                  aria-label={`刪除 ${ep.title} ${part.label} 離線檔案`}
-                                  title={`刪除 ${part.label}`}
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    const fn =
-                                      dlItem.status === "completed"
-                                        ? desktopDeleteDownload
-                                        : desktopCancelDownload;
-                                    setConfirmDialog({
-                                      title: "刪除此分段離線檔案？",
-                                      message: `確定要刪除「${ep.title} - ${part.label}」嗎？`,
-                                      confirmLabel: "刪除",
-                                      onConfirm: () => {
-                                        void fn(dlItem.id).then(setDesktopDownloads);
-                                      },
-                                    });
-                                  }}
-                                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-error-default hover:text-text-error-primary"
-                                >
-                                  <RiDeleteBin6Line className="size-3.5" aria-hidden="true" />
-                                </button>
-                              ) : null}
-                            </div>
-                          );
-                        })}
-                      </div>
+                      {partChipsBlock}
 
                       {/* Bottom Progress Bar */}
                       {resume && resume.percentage > 2 ? (
@@ -1940,7 +2227,12 @@ function App() {
 
         {/* Minimal Footer */}
         <footer className="mt-6 border-t border-separator-border bg-background-secondary-default/40">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-3 py-4 text-caption-1-regular text-text-secondary">
+          <div
+            className={cx(
+              "mx-auto flex items-center justify-between gap-3 py-4 text-caption-1-regular text-text-secondary",
+              isDesktop ? "max-w-7xl px-5" : "max-w-3xl px-3",
+            )}
+          >
             <span>dTVSteams</span>
             <span>綜藝影音串流平台</span>
           </div>
@@ -1990,6 +2282,13 @@ function App() {
                       name: "酷播",
                       englishName: "Kubb TV",
                       tagline: "全能影音庫 · 多語雙軌、短劇與紀錄片精選",
+                    },
+                    {
+                      id: "xiaobao" as const,
+                      emoji: "🍿",
+                      name: "小寶影院",
+                      englishName: "Xiaobao TV",
+                      tagline: "港劇 / 影劇 / 多線路免廣告精選",
                     },
                   ] as const
                 ).map((portal) => {
@@ -2083,564 +2382,42 @@ function App() {
           </dialog>
         ) : null}
 
-        {/* Library Modal (Favorites + Watch History, mirrored from DownloadsScreen) */}
-        {isLibraryModalOpen ? (
-          <dialog
-            open
-            aria-modal="true"
-            aria-label="我的收藏與觀看紀錄"
-            className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
-            onClick={() => setIsLibraryModalOpen(false)}
-          >
-            <div
-              className="flex max-h-[82vh] w-full max-w-lg flex-col rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <RiHistoryLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                  <h2 className="text-title-3-semibold text-text-primary">收藏與觀看紀錄</h2>
-                </div>
-                <CloseButton onClick={() => setIsLibraryModalOpen(false)} aria-label="關閉收藏與紀錄視窗" />
-              </div>
-
-              <SegmentedControl
-                aria-label="庫切換"
-                selectedKeys={[libraryTab]}
-                onSelectionChange={(keys) => {
-                  const k = Array.from(keys)[0] as "favorites" | "history" | "downloads";
-                  if (k) setLibraryTab(k);
-                }}
-                className="mb-4 w-full"
-              >
-                <SegmentedControlItem id="favorites" className="flex-1">
-                  我的收藏 ({favorites.length})
-                </SegmentedControlItem>
-                <SegmentedControlItem id="history" className="flex-1">
-                  觀看紀錄 ({historyEntries.length})
-                </SegmentedControlItem>
-                {desktopRuntime ? (
-                  <SegmentedControlItem id="downloads" className="flex-1">
-                    離線下載 ({desktopDownloads.length})
-                  </SegmentedControlItem>
-                ) : null}
-              </SegmentedControl>
-
-              <div className="flex-1 overflow-y-auto pr-1">
-                {libraryTab === "downloads" && desktopRuntime ? (
-                  (() => {
-                    const completedItems = desktopDownloads.filter((d) => d.status === "completed");
-                    const activeItems = desktopDownloads.filter((d) => d.status === "downloading");
-                    const totalOfflineBytes = desktopDownloads.reduce(
-                      (sum, item) =>
-                        sum +
-                        (item.status === "completed"
-                          ? item.totalBytes || item.downloadedBytes
-                          : item.downloadedBytes),
-                      0,
-                    );
-                    const groupedMap = new Map<
-                      string,
-                      {
-                        episodeId: string;
-                        episodeTitle: string;
-                        showName: string;
-                        items: DesktopDownloadItem[];
-                      }
-                    >();
-                    desktopDownloads.forEach((item) => {
-                      const existingGroup = groupedMap.get(item.episodeId);
-                      if (existingGroup) {
-                        existingGroup.items.push(item);
-                      } else {
-                        groupedMap.set(item.episodeId, {
-                          episodeId: item.episodeId,
-                          episodeTitle: item.episodeTitle,
-                          showName: item.showName,
-                          items: [item],
-                        });
-                      }
-                    });
-                    const groupedEpisodes = Array.from(groupedMap.values());
-                    groupedEpisodes.forEach((g) => {
-                      g.items.sort((a, b) => a.partIndex - b.partIndex);
-                    });
-
-                    return (
-                      <div className="flex flex-col gap-3">
-                        {/* Storage Summary Card */}
-                        <div className="flex flex-col gap-2 rounded-2xl border border-separator-border bg-background-primary-default p-3">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-body-2-medium text-text-primary">
-                              <RiHardDrive2Line
-                                className="size-4 text-[var(--color-accent-foreground)]"
-                                aria-hidden="true"
-                              />
-                              <span>本機離線空間</span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {desktopStorageInfo?.isUsingCustomDir ? (
-                                <Button
-                                  variant="secondary"
-                                  size="xs"
-                                  leadingIcon={RiRestartLine}
-                                  onClick={() => {
-                                    void desktopResetDownloadDir().then(() => {
-                                      void desktopGetStorageInfo()
-                                        .then(setDesktopStorageInfo)
-                                        .catch(() => {});
-                                    });
-                                  }}
-                                >
-                                  還原預設
-                                </Button>
-                              ) : null}
-                              <Button
-                                variant="secondary"
-                                size="xs"
-                                onClick={() => {
-                                  void desktopPickDownloadDir().then((updated) => {
-                                    if (updated) {
-                                      void desktopGetStorageInfo()
-                                        .then(setDesktopStorageInfo)
-                                        .catch(() => {});
-                                    }
-                                  });
-                                }}
-                              >
-                                更換資料夾
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                size="xs"
-                                leadingIcon={RiFolderOpenLine}
-                                onClick={() => void desktopOpenDownloadsFolder()}
-                              >
-                                開啟資料夾
-                              </Button>
-                            </div>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption-1-regular tabular-nums text-text-secondary">
-                            <span>已佔用 {formatBytesCompact(totalOfflineBytes)}</span>
-                            <span>
-                              共 {groupedEpisodes.length} 部節目（已完成 {completedItems.length}{" "}
-                              段）
-                            </span>
-                            {desktopStorageInfo ? (
-                              <span>
-                                磁碟可用 {formatBytesCompact(desktopStorageInfo.availableBytes)}
-                              </span>
-                            ) : null}
-                          </div>
-                          {desktopStorageInfo?.downloadDir ? (
-                            <p className="truncate font-mono text-[11px] text-text-tertiary">
-                              {desktopStorageInfo.downloadDir}
-                            </p>
-                          ) : null}
-                        </div>
-
-                        {/* Bulk Actions */}
-                        {desktopDownloads.length > 0 ? (
-                          <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            {activeItems.length > 0 ? (
-                              <Button
-                                variant="secondary"
-                                size="xs"
-                                leadingIcon={RiPauseFill}
-                                onClick={() =>
-                                  void desktopPauseAllDownloads().then(setDesktopDownloads)
-                                }
-                              >
-                                全部暫停
-                              </Button>
-                            ) : null}
-                            <Button
-                              variant="secondary"
-                              size="xs"
-                              leadingIcon={RiDeleteBin6Line}
-                              onClick={() =>
-                                setConfirmDialog({
-                                  title: "清空所有離線檔案？",
-                                  message: `確定要刪除全部 ${desktopDownloads.length} 個離線下載項目與本機影片檔嗎？此操作無法復原。`,
-                                  confirmLabel: "全部刪除",
-                                  onConfirm: () => {
-                                    void desktopDeleteAllDownloads().then(setDesktopDownloads);
-                                  },
-                                })
-                              }
-                            >
-                              全部刪除
-                            </Button>
-                          </div>
-                        ) : null}
-
-                        {desktopDownloads.length === 0 ? (
-                          <p className="py-10 text-center text-body-2-regular text-text-secondary">
-                            尚無離線下載任務，點擊集數卡片下載鈕即可儲存 MP4 到本機。
-                          </p>
-                        ) : (
-                          groupedEpisodes.map((group) => {
-                            const doneCount = group.items.filter(
-                              (i) => i.status === "completed",
-                            ).length;
-                            return (
-                              <div
-                                key={group.episodeId}
-                                className="flex flex-col gap-2 rounded-2xl border border-separator-border bg-background-primary-default p-3"
-                              >
-                                <div className="flex items-start justify-between gap-2">
-                                  <div className="min-w-0 flex-1">
-                                    <div className="line-clamp-1 text-body-2-medium text-text-primary">
-                                      {group.episodeTitle}
-                                    </div>
-                                    <div className="text-caption-1-regular tabular-nums text-text-secondary">
-                                      {group.showName ? `${group.showName} · ` : ""}
-                                      {doneCount}/{group.items.length} 分段已離線
-                                    </div>
-                                  </div>
-                                  <Button
-                                    variant="secondary"
-                                    size="xs"
-                                    leadingIcon={RiDeleteBin6Line}
-                                    aria-label={`刪除整集 ${group.episodeTitle}`}
-                                    onClick={() => {
-                                      setConfirmDialog({
-                                        title: "刪除整集離線檔案？",
-                                        message: `確定要刪除「${group.episodeTitle}」的全部 ${group.items.length} 個分段嗎？`,
-                                        confirmLabel: "刪除整集",
-                                        onConfirm: () => {
-                                          void Promise.all(
-                                            group.items.map((gi) =>
-                                              (gi.status === "completed"
-                                                ? desktopDeleteDownload
-                                                : desktopCancelDownload)(gi.id),
-                                            ),
-                                          ).then((results) => {
-                                            const latest = results[results.length - 1];
-                                            if (latest) setDesktopDownloads(latest);
-                                          });
-                                        },
-                                      });
-                                    }}
-                                  >
-                                    刪除整集
-                                  </Button>
-                                </div>
-
-                                <div className="flex flex-col gap-2 border-t border-separator-border pt-2">
-                                  {group.items.map((item) => {
-                                    const pct =
-                                      item.totalBytes > 0
-                                        ? Math.min(
-                                            100,
-                                            Math.round(
-                                              (item.downloadedBytes / item.totalBytes) * 100,
-                                            ),
-                                          )
-                                        : 0;
-                                    const speedStr =
-                                      item.status === "downloading"
-                                        ? formatSpeedCompact(item.speedBytesPerSec)
-                                        : "";
-                                    const etaStr =
-                                      item.status === "downloading"
-                                        ? formatDownloadEta(
-                                            item.totalBytes,
-                                            item.downloadedBytes,
-                                            item.speedBytesPerSec,
-                                          )
-                                        : "";
-
-                                    return (
-                                      <div
-                                        key={item.id}
-                                        className="flex flex-col gap-1.5 rounded-xl border border-separator-border bg-background-secondary-default p-2.5"
-                                      >
-                                        <div className="flex items-center justify-between gap-2">
-                                          <div className="min-w-0 flex-1">
-                                            <div className="text-caption-1-semibold text-text-primary">
-                                              {item.partLabel}
-                                            </div>
-                                            <div className="text-caption-1-regular tabular-nums text-text-secondary">
-                                              {item.status === "completed"
-                                                ? `已下載 (${formatBytesCompact(item.totalBytes || item.downloadedBytes)})`
-                                                : item.status === "downloading"
-                                                  ? `下載中 ${pct}% (${formatBytesCompact(item.downloadedBytes)} / ${formatBytesCompact(item.totalBytes)})${speedStr ? ` · ${speedStr}` : ""}${etaStr ? ` · ${etaStr}` : ""}`
-                                                  : item.status === "paused"
-                                                    ? `已暫停 ${pct}%`
-                                                    : item.status === "failed"
-                                                      ? item.error || "下載失敗"
-                                                      : "準備中"}
-                                            </div>
-                                          </div>
-                                          <div className="flex shrink-0 items-center gap-1">
-                                            {item.status === "completed" ? (
-                                              <>
-                                                <Button
-                                                  variant="primary"
-                                                  size="xs"
-                                                  leadingIcon={RiPlayFill}
-                                                  onClick={() => {
-                                                    const exists = episodes.some(
-                                                      (e) => e.id === item.episodeId,
-                                                    );
-                                                    if (!exists) {
-                                                      const reconstructed =
-                                                        buildFallbackEpisodeFromUrl(item.episodeId);
-                                                      reconstructed.title = item.episodeTitle;
-                                                      reconstructed.showName = item.showName;
-                                                      setEpisodes((prev) => [
-                                                        reconstructed,
-                                                        ...prev,
-                                                      ]);
-                                                    }
-                                                    setSelectedEpId(item.episodeId);
-                                                    setPartIndex(item.partIndex);
-                                                    if (desktopRuntime) setIsTheaterOpen(true);
-                                                    setIsLibraryModalOpen(false);
-                                                  }}
-                                                >
-                                                  離線播放
-                                                </Button>
-                                                <IconButton
-                                                  size="small"
-                                                  icon={RiFolderOpenLine}
-                                                  aria-label="在資料夾中顯示檔案"
-                                                  title="在資料夾中顯示檔案"
-                                                  onClick={() =>
-                                                    void desktopRevealDownloadedFile(item.id)
-                                                  }
-                                                />
-                                              </>
-                                            ) : item.status === "downloading" ? (
-                                              <Button
-                                                variant="secondary"
-                                                size="xs"
-                                                leadingIcon={RiPauseFill}
-                                                onClick={() =>
-                                                  void desktopPauseDownload(item.id).then(
-                                                    setDesktopDownloads,
-                                                  )
-                                                }
-                                              >
-                                                暫停
-                                              </Button>
-                                            ) : (
-                                              <Button
-                                                variant="secondary"
-                                                size="xs"
-                                                leadingIcon={RiPlayFill}
-                                                onClick={() =>
-                                                  void desktopResumeDownload(item.id).then(
-                                                    setDesktopDownloads,
-                                                  )
-                                                }
-                                              >
-                                                {item.status === "failed" ? "重試" : "繼續"}
-                                              </Button>
-                                            )}
-                                            <IconButton
-                                              size="small"
-                                              icon={RiDeleteBin6Line}
-                                              aria-label="移除下載項目"
-                                              onClick={() => {
-                                                const fn =
-                                                  item.status === "completed"
-                                                    ? desktopDeleteDownload
-                                                    : desktopCancelDownload;
-                                                setConfirmDialog({
-                                                  title:
-                                                    item.status === "downloading"
-                                                      ? "取消並刪除下載？"
-                                                      : "刪除離線檔案？",
-                                                  message: `確定要${item.status === "downloading" ? "取消下載並清除暫存" : "刪除"}「${item.episodeTitle} - ${item.partLabel}」嗎？`,
-                                                  confirmLabel:
-                                                    item.status === "downloading" ? "取消下載" : "刪除",
-                                                  onConfirm: () => {
-                                                    void fn(item.id).then(setDesktopDownloads);
-                                                  },
-                                                });
-                                              }}
-                                            />
-                                          </div>
-                                        </div>
-                                        {item.status === "downloading" ||
-                                        item.status === "paused" ? (
-                                          <div className="h-1 w-full overflow-hidden rounded-full bg-separator-border">
-                                            <div
-                                              className="h-full bg-accent-500 transition-all"
-                                              style={{ width: `${pct}%` }}
-                                            />
-                                          </div>
-                                        ) : null}
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
-                    );
-                  })()
-                ) : libraryTab === "favorites" ? (
-                  favorites.length === 0 ? (
-                    <p className="py-10 text-center text-body-2-regular text-text-secondary">
-                      尚未加入任何收藏，點擊節目卡片愛心即可收藏。
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-2">
-                      <div className="flex justify-end">
-                        <Button
-                          variant="secondary"
-                          size="xs"
-                          leadingIcon={RiDeleteBin6Line}
-                          onClick={() => {
-                            if (desktopRuntime) {
-                              setConfirmDialog({
-                                title: "清空所有收藏？",
-                                message: "確定要清空所有收藏的節目嗎？此操作將移除全部收藏項目。",
-                                confirmLabel: "清空收藏",
-                                onConfirm: handleClearAllFavorites,
-                              });
-                            } else {
-                              handleClearAllFavorites();
-                            }
-                          }}
-                        >
-                          清空收藏
-                        </Button>
-                      </div>
-                      {favorites.map((fav) => (
-                        <div
-                          key={fav.id}
-                          className="flex items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-primary-default p-3"
-                        >
-                          <button
-                            type="button"
-                            className="min-w-0 flex-1 cursor-pointer text-left"
-                            onClick={() => {
-                              setSelectedEpId(fav.id);
-                              setPartIndex(0);
-                              if (desktopRuntime) setIsTheaterOpen(true);
-                              setIsLibraryModalOpen(false);
-                            }}
-                          >
-                            <div className="line-clamp-1 text-body-2-medium text-text-primary">
-                              {fav.title}
-                            </div>
-                            <div className="text-caption-1-regular tabular-nums text-text-secondary">
-                              {fav.date}
-                            </div>
-                          </button>
-                          <IconButton
-                            size="small"
-                            icon={RiCloseLine}
-                            aria-label="移除收藏"
-                            onClick={() => handleToggleFavorite(fav)}
-                          />
-                        </div>
-                      ))}
-                    </div>
-                  )
-                ) : historyEntries.length === 0 ? (
-                  <p className="py-10 text-center text-body-2-regular text-text-secondary">
-                    尚無觀看紀錄，開始播放後將自動儲存進度。
-                  </p>
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex justify-end">
-                      <Button
-                        variant="secondary"
-                        size="xs"
-                        leadingIcon={RiDeleteBin6Line}
-                        onClick={() => {
-                          if (desktopRuntime) {
-                            setConfirmDialog({
-                              title: "清空所有歷史紀錄？",
-                              message: "確定要清空所有的觀看紀錄嗎？此操作將清除所有集數的播放進度與暫存時間戳。",
-                              confirmLabel: "確認清空",
-                              onConfirm: () => {
-                                clearAllStoredResumes();
-                                setHistoryEntries([]);
-                                void desktopClearHistory().catch(() => {});
-                              },
-                            });
-                          } else {
-                            clearAllStoredResumes();
-                            setHistoryEntries([]);
-                          }
-                        }}
-                      >
-                        清空紀錄
-                      </Button>
-                    </div>
-                    {groupHistoryEntries(historyEntries).map((group) => (
-                      <div key={group.label} className="flex flex-col gap-1.5 pt-1">
-                        <div className="px-1 text-caption-1-semibold text-[var(--color-accent-foreground)]">
-                          {group.label}
-                        </div>
-                        {group.items.map((rec) => (
-                          <div
-                            key={`${rec.episodeId}:${rec.partIndex}`}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-separator-border bg-background-primary-default p-3"
-                          >
-                            <button
-                              type="button"
-                              className="min-w-0 flex-1 cursor-pointer text-start outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                              onClick={() => {
-                                const existing = episodes.find((e) => e.id === rec.episodeId);
-                                if (!existing) {
-                                  const reconstructed = buildFallbackEpisodeFromUrl(rec.episodeId);
-                                  if (rec.title) reconstructed.title = rec.title;
-                                  if (rec.showName) reconstructed.showName = rec.showName;
-                                  setEpisodes((prev) =>
-                                    prev.some((e) => e.id === rec.episodeId)
-                                      ? prev
-                                      : [reconstructed, ...prev],
-                                  );
-                                }
-                                setSelectedEpId(rec.episodeId);
-                                setPartIndex(Math.max(0, rec.partIndex || 0));
-                                if (desktopRuntime) setIsTheaterOpen(true);
-                                setIsLibraryModalOpen(false);
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                            >
-                              <div className="line-clamp-1 text-body-2-medium text-text-primary">
-                                {rec.title || rec.episodeId}
-                              </div>
-                              <div className="text-caption-1-regular tabular-nums text-text-secondary">
-                                {rec.showName ? `${rec.showName} · ` : ""}
-                                {rec.partLabel || `Part ${rec.partIndex + 1}`} ·{" "}
-                                {formatSeconds(rec.currentTime)} / {formatSeconds(rec.duration)} (
-                                {rec.percentage}%)
-                                {rec.updatedAt ? ` · ${formatRelativeHistoryDate(rec.updatedAt)}` : ""}
-                              </div>
-                            </button>
-                            <IconButton
-                              size="small"
-                              icon={RiCloseLine}
-                              aria-label="移除觀看紀錄"
-                              onClick={() => {
-                                clearStoredResume(rec.episodeId);
-                                setHistoryEntries(readHistoryList());
-                                if (desktopRuntime) {
-                                  void desktopRemoveHistory(rec.episodeId).catch(() => {});
-                                }
-                              }}
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          </dialog>
-        ) : null}
+        {/* Unified 4-Source Collapsible Netflix Library Modal */}
+        <UnifiedLibraryModal
+          open={isLibraryModalOpen}
+          onClose={() => setIsLibraryModalOpen(false)}
+          activeTab={libraryTab}
+          onTabChange={setLibraryTab}
+          desktopRuntime={desktopRuntime}
+          desktopDownloads={desktopDownloads}
+          onDesktopDownloadsChange={setDesktopDownloads}
+          desktopStorageInfo={desktopStorageInfo}
+          onStorageInfoChange={setDesktopStorageInfo}
+          favorites={unifiedFavorites}
+          history={unifiedHistory}
+          lookupPoster={lookupPosterForEpisode}
+          onRemoveFavorite={handleRemoveUnifiedFavorite}
+          onClearAllFavorites={handleClearAllUnifiedFavorites}
+          onRemoveHistory={handleRemoveUnifiedHistory}
+          onClearAllHistory={handleClearAllUnifiedHistory}
+          onNavigateToSource={handleNavigateToSource}
+          onPlayOfflineDownload={(item) => {
+            const exists = episodes.some((e) => e.id === item.episodeId);
+            if (!exists) {
+              const reconstructed = buildFallbackEpisodeFromUrl(item.episodeId);
+              reconstructed.title = item.episodeTitle;
+              reconstructed.showName = item.showName;
+              setEpisodes((prev) => [reconstructed, ...prev]);
+            }
+            setActivePortal("tv");
+            setSelectedEpId(item.episodeId);
+            setPartIndex(item.partIndex);
+            if (desktopRuntime) setIsTheaterOpen(true);
+            setIsLibraryModalOpen(false);
+          }}
+          onConfirmAction={setConfirmDialog}
+          onNotify={(msg) => setStatusMessage(msg)}
+        />
 
         {/* Download Confirmation Modal (prompts multi-part download count & per-part controls) */}
         {downloadTargetEp ? (

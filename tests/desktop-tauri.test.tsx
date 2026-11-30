@@ -190,6 +190,32 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
               ],
             },
           ];
+        case "fetch_xiaobao_home":
+          return [
+            {
+              title: "熱門電影",
+              typeId: 1,
+              items: [
+                {
+                  id: "9981",
+                  title: "小寶測試強檔片",
+                  detailUrl: "https://xiaobaotv.tv/movie/detail/9981.html",
+                  posterUrl: "",
+                  score: "9.1",
+                  status: "HD國語",
+                  actors: "測試演員",
+                  director: "",
+                  categoryName: "電影",
+                  region: "台灣",
+                  year: "2026",
+                  overview: "",
+                },
+              ],
+            },
+          ];
+        case "delete_download":
+        case "cancel_download":
+          return [];
         case "plugin:event|listen":
           return 1;
         default:
@@ -286,14 +312,30 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回集數清單" }));
     expect(screen.queryByLabelText("影片播放器")).toBeNull();
 
-    // Open Library -> Offline Downloads tab -> verify Storage Summary, Reset button, speed, bulk actions & Play completed Part 2
+    // Open Library -> Offline Downloads tab -> verify 4-source collapsible Netflix Library Level 1 -> drill down to Level 2 series episodes -> verify DeleteDownloadsModal & Play completed Part 2
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     expect(screen.getByText("本機離線空間")).toBeTruthy();
-    expect(screen.getByText(/已下載 \(120\.0 MB\)/)).toBeTruthy();
-    expect(screen.getByText(/2\.0 MB\/s/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "還原預設" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "全部暫停" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "全部刪除" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "選擇刪除" })).toBeTruthy();
+    expect(screen.getByText("電視節目")).toBeTruthy();
+    expect(screen.getByText(/2 集 \(1 下載中\)/)).toBeTruthy();
+
+    // Drill down from grouped series card into Level 2 episodes view
+    const seriesTitleBtns = screen.getAllByText(/2026-11-28 宜蘭 桌面版測試特輯/);
+    fireEvent.click(seriesTitleBtns[seriesTitleBtns.length - 1]);
+
+    expect(screen.getByText(/已下載 \(120\.0 MB\)/)).toBeTruthy();
+    expect(screen.getByText(/2\.0 MB\/s/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "查看詳情與更多集數" })).toBeTruthy();
+
+    // Verify DeleteDownloadsModal opens with quick filter pills & closes cleanly
+    fireEvent.click(screen.getByRole("button", { name: "選擇刪除" }));
+    expect(screen.getByText("選擇要刪除的集數")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /僅選下載\/暫停中/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /僅選已下載/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "關閉刪除選擇視窗" }));
 
     fireEvent.click(screen.getByRole("button", { name: "在資料夾中顯示檔案" }));
     expect(
@@ -358,15 +400,23 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "關閉設定視窗" }));
 
-    // Unified left Channel Switcher Pill switches from TV Shows to Duboku while keeping left navbar intact
+    // Unified left Channel Switcher Pill switches from TV Shows to Duboku and XiaobaoTV while keeping left navbar intact
     fireEvent.click(screen.getByRole("button", { name: "切換節目頻道" }));
     expect(screen.getByText("獨播庫")).toBeTruthy();
     expect(screen.getByText("酷播")).toBeTruthy();
+    expect(screen.getByText("小寶影院")).toBeTruthy();
     fireEvent.click(screen.getByText("獨播庫"));
     await waitFor(() => {
       expect(screen.getByText("玫瑰战争")).toBeTruthy();
     });
     expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("獨播庫");
+
+    fireEvent.click(screen.getByRole("button", { name: "切換節目頻道" }));
+    fireEvent.click(screen.getByText("小寶影院"));
+    await waitFor(() => {
+      expect(screen.getByText("小寶測試強檔片")).toBeTruthy();
+    });
+    expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("小寶影院");
   });
 
   it("migrates legacy localStorage favorites, history, and search history into native storage and confirms Clear All Favorites", async () => {

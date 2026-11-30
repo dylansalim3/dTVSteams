@@ -14,6 +14,7 @@ pub const DBKK_BASE: &str = "https://www.dbkk.cc";
 pub const KUBB_WEB_BASE: &str = "https://www.kubb.tv";
 pub const KUBB_M10_BASE: &str = "https://m10.kubb.tv";
 pub const KUBB_RANK_BASE: &str = "https://rankv21.kubb.tv";
+pub const XIAOBAO_BASE: &str = "https://www.xiaobaotv.tv";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -2147,6 +2148,911 @@ pub async fn resolve_kubb_play(path: String) -> Result<PortalPlayResult, String>
     Err("無法解析 Kubb 串流位址".to_string())
 }
 
+// ---------- Xiaobao TV Client & Parsers ----------
+
+pub fn extract_xiaobao_vod_id(input: &str) -> String {
+    let trimmed = input.trim();
+    if let Some(rest) = trimmed.strip_prefix("xbtv_") {
+        if rest.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty() {
+            return rest.to_string();
+        }
+    }
+    if let Some(c) = Regex::new(r"/movie/detail/(\d+)\.html")
+        .ok()
+        .and_then(|r| r.captures(trimmed))
+    {
+        return c[1].to_string();
+    }
+    if let Some(c) = Regex::new(r"/movie/play/(\d+)-\d+-\d+\.html")
+        .ok()
+        .and_then(|r| r.captures(trimmed))
+    {
+        return c[1].to_string();
+    }
+    trimmed.to_string()
+}
+
+fn xiaobao_headers() -> HeaderMap {
+    duboku_headers(&format!("{}/", XIAOBAO_BASE))
+}
+
+fn parse_xiaobao_vod_list_in_root<'a>(
+    items_iter: impl Iterator<Item = ElementRef<'a>>,
+) -> Vec<PortalVodItem> {
+    let sel_thumb = Selector::parse("a.myui-vodlist__thumb").unwrap();
+    let sel_h4_a = Selector::parse("h4.title a").unwrap();
+    let sel_tag = Selector::parse("span.pic-tag span.tag, span.tag").unwrap();
+    let sel_status = Selector::parse("span.pic-text").unwrap();
+    let sel_text = Selector::parse("p.text").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for li in items_iter {
+        let thumb = li.select(&sel_thumb).next();
+        let title_a = li.select(&sel_h4_a).next().or(thumb);
+        let Some(title_a) = title_a else { continue };
+        let href = title_a
+            .value()
+            .attr("href")
+            .or_else(|| thumb.and_then(|t| t.value().attr("href")))
+            .unwrap_or("")
+            .trim();
+        if href.is_empty() || !href.contains("/movie/detail/") {
+            continue;
+        }
+        let id = extract_xiaobao_vod_id(href);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let attr_title = title_a.value().attr("title").unwrap_or("").trim();
+        let raw_title = if !attr_title.is_empty() {
+            attr_title.to_string()
+        } else {
+            elem_text(&title_a)
+        };
+        if raw_title.is_empty() {
+            continue;
+        }
+        let raw_actors = li
+            .select(&sel_text)
+            .next()
+            .map(|e| elem_text(&e))
+            .unwrap_or_default();
+        let actors = raw_actors
+            .strip_prefix("主演：")
+            .unwrap_or(&raw_actors)
+            .trim()
+            .to_string();
+
+        items.push(PortalVodItem {
+            id,
+            key: String::new(),
+            title: raw_title,
+            detail_url: resolve_abs(href, XIAOBAO_BASE),
+            poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
+            score: li
+                .select(&sel_tag)
+                .next()
+                .map(|e| elem_text(&e))
+                .unwrap_or_default(),
+            status: li
+                .select(&sel_status)
+                .next()
+                .map(|e| elem_text(&e))
+                .unwrap_or_default(),
+            actors,
+            director: String::new(),
+            category_name: String::new(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        });
+    }
+    items
+}
+
+fn parse_xiaobao_home_html(html: &str) -> Vec<PortalHomeSection> {
+    let doc = Html::parse_document(html);
+    let sel_panel = Selector::parse(".myui-panel").unwrap();
+    let sel_title = Selector::parse(".myui-panel__head h3.title").unwrap();
+    let sel_more = Selector::parse(".myui-panel__head a.more").unwrap();
+    let sel_li = Selector::parse("ul.myui-vodlist li").unwrap();
+    let re_type = Regex::new(r"/movie/(?:type|show)/(\d+)").unwrap();
+
+    let mut sections = Vec::new();
+    for panel in doc.select(&sel_panel) {
+        let Some(h3) = panel.select(&sel_title).next() else {
+            continue;
+        };
+        let title = elem_text(&h3);
+        if title.is_empty() || title == "友情链接" {
+            continue;
+        }
+        let more_href = panel
+            .select(&sel_more)
+            .next()
+            .and_then(|a| a.value().attr("href"))
+            .unwrap_or("");
+        let type_id = re_type
+            .captures(more_href)
+            .and_then(|c| c[1].parse::<i64>().ok())
+            .map(Value::from);
+        let items = parse_xiaobao_vod_list_in_root(panel.select(&sel_li));
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title,
+                type_id,
+                items,
+            });
+        }
+    }
+    sections
+}
+
+fn parse_xiaobao_updates_html(html: &str) -> Vec<PortalHomeSection> {
+    let doc = Html::parse_document(html);
+    let sel_head = Selector::parse(".myui-panel_hd").unwrap();
+    let sel_title = Selector::parse("h3.title").unwrap();
+    let sel_more = Selector::parse("a.more").unwrap();
+    let sel_body = Selector::parse(".myui-panel_bd").unwrap();
+    let sel_li = Selector::parse("ul.myui-vodlist__media li").unwrap();
+    let sel_thumb = Selector::parse("a.myui-vodlist__thumb").unwrap();
+    let sel_h4_a = Selector::parse("h4.title a").unwrap();
+    let sel_tag = Selector::parse("span.pic-tag span.tag").unwrap();
+    let sel_status = Selector::parse("span.pic-text").unwrap();
+    let sel_p = Selector::parse("p").unwrap();
+    let re_type = Regex::new(r"/movie/(?:type|show)/(\d+)").unwrap();
+
+    let mut sections = Vec::new();
+    for head in doc.select(&sel_head) {
+        let title = head
+            .select(&sel_title)
+            .next()
+            .map(|e| elem_text(&e))
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let more_href = head
+            .select(&sel_more)
+            .next()
+            .and_then(|a| a.value().attr("href"))
+            .unwrap_or("");
+        let type_id = re_type
+            .captures(more_href)
+            .and_then(|c| c[1].parse::<i64>().ok())
+            .map(Value::from);
+
+        let Some(parent_el) = head.parent().and_then(ElementRef::wrap) else {
+            continue;
+        };
+        let Some(body) = parent_el.select(&sel_body).next() else {
+            continue;
+        };
+        let mut items = Vec::new();
+        let mut seen = HashSet::new();
+        for li in body.select(&sel_li) {
+            let thumb = li.select(&sel_thumb).next();
+            let title_a = li.select(&sel_h4_a).next().or(thumb);
+            let Some(title_a) = title_a else { continue };
+            let href = title_a
+                .value()
+                .attr("href")
+                .or_else(|| thumb.and_then(|t| t.value().attr("href")))
+                .unwrap_or("")
+                .trim();
+            if href.is_empty() || !href.contains("/movie/detail/") {
+                continue;
+            }
+            let id = extract_xiaobao_vod_id(href);
+            if !seen.insert(id.clone()) {
+                continue;
+            }
+            let item_title = {
+                let t = elem_text(&title_a);
+                if t.is_empty() {
+                    thumb
+                        .and_then(|x| x.value().attr("title"))
+                        .unwrap_or("")
+                        .trim()
+                        .to_string()
+                } else {
+                    t
+                }
+            };
+            if item_title.is_empty() {
+                continue;
+            }
+            let mut actors = String::new();
+            let mut cat = String::new();
+            let mut region = String::new();
+            for p in li.select(&sel_p) {
+                let text = elem_text(&p);
+                if let Some(v) = text.strip_prefix("主演：") {
+                    actors = v.trim().to_string();
+                } else if text.contains("类型：") || text.contains("分类：") {
+                    if let Some(c) = Regex::new(r"(?:类型|分类)：\s*([^，\s]+)")
+                        .ok()
+                        .and_then(|r| r.captures(&text))
+                    {
+                        cat = c[1].trim().to_string();
+                    }
+                    if let Some(c) = Regex::new(r"地区：\s*(\S+)")
+                        .ok()
+                        .and_then(|r| r.captures(&text))
+                    {
+                        region = c[1].trim().to_string();
+                    }
+                }
+            }
+            items.push(PortalVodItem {
+                id,
+                key: String::new(),
+                title: item_title,
+                detail_url: resolve_abs(href, XIAOBAO_BASE),
+                poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
+                score: li
+                    .select(&sel_tag)
+                    .next()
+                    .map(|e| elem_text(&e))
+                    .unwrap_or_default(),
+                status: li
+                    .select(&sel_status)
+                    .next()
+                    .map(|e| elem_text(&e))
+                    .unwrap_or_default(),
+                actors,
+                director: String::new(),
+                category_name: cat,
+                region,
+                year: String::new(),
+                lang: String::new(),
+                cid: String::new(),
+                overview: String::new(),
+            });
+        }
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title,
+                type_id,
+                items,
+            });
+        }
+    }
+    sections
+}
+
+fn parse_xiaobao_filter_groups(doc: &Html) -> Vec<PortalFilterGroup> {
+    let sel_ul = Selector::parse("ul.myui-screen__list").unwrap();
+    let sel_a = Selector::parse("li a").unwrap();
+    let mut groups = Vec::new();
+    for ul in doc.select(&sel_ul) {
+        let anchors: Vec<_> = ul.select(&sel_a).collect();
+        if anchors.len() < 2 {
+            continue;
+        }
+        let title = elem_text(&anchors[0]);
+        let key = match title.as_str() {
+            "类型" => "type",
+            "地区" => "area",
+            "年份" => "year",
+            "字母" => "letter",
+            "排序" => "by",
+            _ => continue,
+        };
+        let mut options = Vec::new();
+        for a in anchors.iter().skip(1) {
+            let label = elem_text(a);
+            let href = a.value().attr("href").unwrap_or("").trim();
+            if label.is_empty() || href.is_empty() {
+                continue;
+            }
+            if label == "全部" || label == "时间" {
+                options.push(PortalFilterOption {
+                    label,
+                    value: String::new(),
+                });
+                continue;
+            }
+            let val = if key == "type" {
+                Regex::new(r"/movie/show/(\d+)")
+                    .ok()
+                    .and_then(|r| r.captures(href))
+                    .map(|c| c[1].to_string())
+            } else {
+                Regex::new(&format!(r"/{}/([^/]+?)(?:/|\.html)", key))
+                    .ok()
+                    .and_then(|r| r.captures(href))
+                    .map(|c| {
+                        urlencoding::decode(&c[1])
+                            .map(|s| s.into_owned())
+                            .unwrap_or_else(|_| c[1].to_string())
+                    })
+            }
+            .unwrap_or_else(|| label.clone());
+            options.push(PortalFilterOption { label, value: val });
+        }
+        if !options.is_empty() {
+            groups.push(PortalFilterGroup {
+                title,
+                key: key.to_string(),
+                options,
+            });
+        }
+    }
+    groups
+}
+
+fn parse_xiaobao_pagination(doc: &Html, current_page: u32) -> (u32, u32) {
+    let mut parsed_curr = current_page;
+    let mut total_pages = current_page;
+    let sel_xs = Selector::parse("ul.myui-page li.visible-xs a").unwrap();
+    if let Some(xs) = doc.select(&sel_xs).next() {
+        let text = elem_text(&xs);
+        if let Some(c) = Regex::new(r"^(\d+)\s*/\s*(\d+)$")
+            .ok()
+            .and_then(|r| r.captures(&text))
+        {
+            parsed_curr = c[1].parse().unwrap_or(parsed_curr);
+            total_pages = c[2].parse().unwrap_or(total_pages);
+        }
+    } else {
+        let sel_a = Selector::parse("ul.myui-page li a").unwrap();
+        let re_page = Regex::new(r"/page/(\d+)").unwrap();
+        for a in doc.select(&sel_a) {
+            if let Some(href) = a.value().attr("href") {
+                if let Some(c) = re_page.captures(href) {
+                    if let Ok(p) = c[1].parse::<u32>() {
+                        if p > total_pages {
+                            total_pages = p;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    (parsed_curr, total_pages.max(parsed_curr))
+}
+
+fn parse_xiaobao_category_html(html: &str, current_page: u32) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_li = Selector::parse("ul.myui-vodlist li").unwrap();
+    let items = parse_xiaobao_vod_list_in_root(doc.select(&sel_li));
+    let filter_groups = parse_xiaobao_filter_groups(&doc);
+    let (curr, total) = parse_xiaobao_pagination(&doc, current_page);
+    PortalPageResult {
+        items,
+        current_page: curr,
+        total_pages: total,
+        total_count: None,
+        filter_groups,
+    }
+}
+
+fn parse_xiaobao_search_html(html: &str, current_page: u32) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_li = Selector::parse("ul.myui-vodlist__media li").unwrap();
+    let sel_thumb = Selector::parse("a.myui-vodlist__thumb").unwrap();
+    let sel_h4_a = Selector::parse("h4.title a").unwrap();
+    let sel_tag = Selector::parse("span.tag").unwrap();
+    let sel_status = Selector::parse("span.pic-text").unwrap();
+    let sel_p = Selector::parse("div.detail p").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for li in doc.select(&sel_li) {
+        let thumb = li.select(&sel_thumb).next();
+        let title_a = li.select(&sel_h4_a).next().or(thumb);
+        let Some(title_a) = title_a else { continue };
+        let href = title_a
+            .value()
+            .attr("href")
+            .or_else(|| thumb.and_then(|t| t.value().attr("href")))
+            .unwrap_or("")
+            .trim();
+        if href.is_empty() || !href.contains("/movie/detail/") {
+            continue;
+        }
+        let id = extract_xiaobao_vod_id(href);
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+        let raw_title = {
+            let t = elem_text(&title_a);
+            if t.is_empty() {
+                thumb
+                    .and_then(|x| x.value().attr("title"))
+                    .unwrap_or("")
+                    .trim()
+                    .to_string()
+            } else {
+                t
+            }
+        };
+        if raw_title.is_empty() {
+            continue;
+        }
+        let (mut director, mut actors, mut cat, mut region, mut year, mut overview) = (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+        );
+        for p in li.select(&sel_p) {
+            let text = elem_text(&p);
+            if let Some(v) = text.strip_prefix("导演：") {
+                director = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("主演：") {
+                actors = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("简介：") {
+                overview = Regex::new(r"详情\s*>?\s*$")
+                    .map(|re| re.replace(v.trim(), "").trim().to_string())
+                    .unwrap_or_else(|_| v.trim().to_string());
+            } else if text.contains("分类：") {
+                if let Some(c) = Regex::new(r"分类：\s*([^\s地区年份]+)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    cat = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"地区：\s*([^\s年份]+)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    region = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"年份：\s*(\S+)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    year = c[1].trim().to_string();
+                }
+            }
+        }
+        items.push(PortalVodItem {
+            id,
+            key: String::new(),
+            title: raw_title,
+            detail_url: resolve_abs(href, XIAOBAO_BASE),
+            poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
+            score: li
+                .select(&sel_tag)
+                .next()
+                .map(|e| elem_text(&e))
+                .unwrap_or_default(),
+            status: li
+                .select(&sel_status)
+                .next()
+                .map(|e| elem_text(&e))
+                .unwrap_or_default(),
+            actors,
+            director,
+            category_name: cat,
+            region,
+            year,
+            lang: String::new(),
+            cid: String::new(),
+            overview,
+        });
+    }
+    let (curr, total) = parse_xiaobao_pagination(&doc, current_page);
+    PortalPageResult {
+        items,
+        current_page: curr,
+        total_pages: total,
+        total_count: None,
+        filter_groups: Vec::new(),
+    }
+}
+
+fn parse_xiaobao_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
+    let doc = Html::parse_document(html);
+    let detail_root = doc
+        .select(&Selector::parse("div.myui-content__detail").unwrap())
+        .next();
+    let thumb_root = doc
+        .select(&Selector::parse("div.myui-content__thumb").unwrap())
+        .next();
+
+    let title = detail_root
+        .and_then(|d| d.select(&Selector::parse("h1.title").unwrap()).next())
+        .or_else(|| doc.select(&Selector::parse("h1.title").unwrap()).next())
+        .map(|e| elem_text(&e))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "未知影片".to_string());
+
+    let poster_url = thumb_root
+        .and_then(|t| {
+            let img = t.select(&Selector::parse("img").unwrap()).next();
+            let u = extract_poster_el(img, XIAOBAO_BASE);
+            if !u.is_empty() {
+                Some(u)
+            } else {
+                let a = t
+                    .select(&Selector::parse("a.myui-vodlist__thumb").unwrap())
+                    .next();
+                let u2 = extract_poster_el(a, XIAOBAO_BASE);
+                if u2.is_empty() { None } else { Some(u2) }
+            }
+        })
+        .unwrap_or_default();
+
+    let score = detail_root
+        .and_then(|d| d.select(&Selector::parse("span.branch").unwrap()).next())
+        .map(|e| elem_text(&e))
+        .unwrap_or_default();
+
+    let (
+        mut cat,
+        mut region,
+        mut year,
+        mut updated_at,
+        mut actors,
+        mut director,
+        mut short_overview,
+    ) = (
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    );
+    if let Some(d) = detail_root {
+        for p in d.select(&Selector::parse("p.data").unwrap()) {
+            let text = elem_text(&p);
+            if text.contains("分类：") {
+                if let Some(c) = Regex::new(r"分类：\s*([^\s地区年份]+)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    cat = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"地区：\s*(.+?)(?=\s+年份：|$)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    region = c[1].trim().to_string();
+                }
+                if let Some(c) = Regex::new(r"年份：\s*(\S+)")
+                    .ok()
+                    .and_then(|r| r.captures(&text))
+                {
+                    year = c[1].trim().to_string();
+                }
+            } else if let Some(v) = text.strip_prefix("更新：") {
+                updated_at = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("主演：") {
+                actors = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("导演：") {
+                director = v.trim().to_string();
+            } else if let Some(v) = text.strip_prefix("简介：") {
+                short_overview = Regex::new(r"详情\s*>?\s*$")
+                    .map(|re| re.replace(v.trim(), "").trim().to_string())
+                    .unwrap_or_else(|_| v.trim().to_string());
+            }
+        }
+    }
+
+    let full_desc = doc
+        .select(&Selector::parse("#desc .data, #desc .sketch").unwrap())
+        .next()
+        .map(|e| elem_text(&e))
+        .unwrap_or_default();
+
+    let sel_panel = Selector::parse(".myui-panel, .myui-panel-box").unwrap();
+    let sel_head_title = Selector::parse(".myui-panel__head h3.title").unwrap();
+    let sel_list = Selector::parse("ul.myui-content__list").unwrap();
+    let sel_li_a = Selector::parse("li a").unwrap();
+    let re_xb_play = Regex::new(r"/movie/play/\d+-(\d+)-(\d+)\.html").unwrap();
+
+    let mut source_groups = Vec::new();
+    let mut seen_play_sets = HashSet::new();
+    for panel in doc.select(&sel_panel) {
+        let heading = panel
+            .select(&sel_head_title)
+            .next()
+            .map(|e| elem_text(&e))
+            .unwrap_or_default();
+        for list in panel.select(&sel_list) {
+            let mut eps = Vec::new();
+            let mut seen_eps = HashSet::new();
+            for a in list.select(&sel_li_a) {
+                let href = a.value().attr("href").unwrap_or("").trim();
+                let label = elem_text(&a);
+                if href.is_empty() || label.is_empty() {
+                    continue;
+                }
+                if let Some(c) = re_xb_play.captures(href) {
+                    if seen_eps.insert(href.to_string()) {
+                        eps.push(PortalEpisodeLink {
+                            label,
+                            play_path: href.to_string(),
+                            sid: c[1].to_string(),
+                            nid: c[2].to_string(),
+                            update_date: String::new(),
+                        });
+                    }
+                }
+            }
+            if eps.is_empty() {
+                continue;
+            }
+            let sig = eps
+                .iter()
+                .map(|e| e.play_path.as_str())
+                .collect::<Vec<_>>()
+                .join(",");
+            if !seen_play_sets.insert(sig) {
+                continue;
+            }
+            let name = if heading.is_empty() {
+                format!("播放線路 {}", source_groups.len() + 1)
+            } else {
+                heading.clone()
+            };
+            source_groups.push(PortalSourceGroup {
+                name,
+                video_key: String::new(),
+                episodes: eps,
+            });
+        }
+    }
+
+    let mut related_title = String::new();
+    let mut related_items = Vec::new();
+    let mut seen_related = HashSet::new();
+    seen_related.insert(fallback_id.to_string());
+    let sel_vod_li = Selector::parse("ul.myui-vodlist li").unwrap();
+    for panel in doc.select(&sel_panel) {
+        let heading = panel
+            .select(&sel_head_title)
+            .next()
+            .map(|e| elem_text(&e))
+            .unwrap_or_default();
+        if heading.is_empty()
+            || heading == "剧情简介"
+            || heading == "影片评论"
+            || panel.select(&sel_list).next().is_some()
+        {
+            continue;
+        }
+        let candidates: Vec<PortalVodItem> = parse_xiaobao_vod_list_in_root(panel.select(&sel_vod_li))
+            .into_iter()
+            .filter(|c| seen_related.insert(c.id.clone()))
+            .collect();
+        if !candidates.is_empty() {
+            related_title = heading;
+            related_items = candidates;
+            break;
+        }
+    }
+
+    PortalVodDetail {
+        id: fallback_id.to_string(),
+        title,
+        poster_url,
+        score,
+        category_name: cat,
+        region,
+        year,
+        updated_at,
+        actors,
+        director,
+        overview: if full_desc.is_empty() {
+            short_overview
+        } else {
+            full_desc
+        },
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title,
+        related_items,
+    }
+}
+
+pub fn parse_xiaobao_play_stream_url(html: &str) -> Option<String> {
+    let re = Regex::new(r"var\s+player_(?:aaaa|data)\s*=\s*(\{[\s\S]*?\})\s*;?\s*</script>")
+        .ok()
+        .and_then(|r| r.captures(html))
+        .or_else(|| {
+            Regex::new(r"var\s+player_(?:aaaa|data)\s*=\s*(\{[^\n\r]+\})")
+                .ok()
+                .and_then(|r| r.captures(html))
+        })?;
+    let val: Value = serde_json::from_str(&re[1]).ok()?;
+    let raw_url = val.get("url")?.as_str()?;
+    let encrypt = val
+        .get("encrypt")
+        .and_then(|v| {
+            v.as_i64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+        .unwrap_or(0);
+    let out = decode_player_url(raw_url, encrypt);
+    if out.is_empty() { None } else { Some(out) }
+}
+
+#[tauri::command]
+pub async fn fetch_xiaobao_home() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!("{}/", XIAOBAO_BASE))
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao home error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao home HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_xiaobao_home_html(&body))
+}
+
+#[tauri::command]
+pub async fn fetch_xiaobao_updates() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(format!("{}/label/new.html", XIAOBAO_BASE))
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao updates error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao updates HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_xiaobao_updates_html(&body))
+}
+
+#[tauri::command]
+pub async fn fetch_xiaobao_category(
+    type_id: u32,
+    page: Option<u32>,
+    sub_type: Option<String>,
+    area: Option<String>,
+    year: Option<String>,
+    letter: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let effective_id = sub_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| type_id.to_string());
+    let mut segments = vec![format!("{}/movie/show/{}", XIAOBAO_BASE, effective_id)];
+    if let Some(v) = area.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        segments.push(format!("area/{}", urlencoding::encode(v)));
+    }
+    if let Some(v) = year.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        segments.push(format!("year/{}", urlencoding::encode(v)));
+    }
+    if let Some(v) = letter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        segments.push(format!("letter/{}", urlencoding::encode(v)));
+    }
+    if let Some(v) = by.as_deref().map(str::trim).filter(|s| !s.is_empty() && *s != "time") {
+        segments.push(format!("by/{}", urlencoding::encode(v)));
+    }
+    if safe_page > 1 {
+        segments.push(format!("page/{}", safe_page));
+    }
+    let url = format!("{}.html", segments.join("/"));
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao category error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao category HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_xiaobao_category_html(&body, safe_page))
+}
+
+#[tauri::command]
+pub async fn search_xiaobao(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: None,
+            filter_groups: Vec::new(),
+        });
+    }
+    let url = if safe_page <= 1 {
+        format!("{}/search.html?wd={}", XIAOBAO_BASE, urlencoding::encode(trimmed))
+    } else {
+        format!(
+            "{}/search/page/{}/wd/{}.html",
+            XIAOBAO_BASE,
+            safe_page,
+            urlencoding::encode(trimmed)
+        )
+    };
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao search error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao search HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_xiaobao_search_html(&body, safe_page))
+}
+
+#[tauri::command]
+pub async fn fetch_xiaobao_detail(id: String) -> Result<PortalVodDetail, String> {
+    let trimmed = id.trim();
+    let clean_id = extract_xiaobao_vod_id(trimmed);
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.starts_with('/') {
+        format!("{}{}", XIAOBAO_BASE, trimmed)
+    } else {
+        format!("{}/movie/detail/{}.html", XIAOBAO_BASE, clean_id)
+    };
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao detail error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao detail HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_xiaobao_detail_html(&body, &clean_id))
+}
+
+#[tauri::command]
+pub async fn resolve_xiaobao_play(path: String) -> Result<PortalPlayResult, String> {
+    let trimmed = path.trim();
+    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+        trimmed.to_string()
+    } else if trimmed.starts_with('/') {
+        format!("{}{}", XIAOBAO_BASE, trimmed)
+    } else {
+        format!("{}/movie/play/{}.html", XIAOBAO_BASE, trimmed)
+    };
+    let referer = format!("{}/", XIAOBAO_BASE);
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(xiaobao_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Xiaobao play error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xiaobao play HTTP {}", res.status()));
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    let stream_url =
+        parse_xiaobao_play_stream_url(&html).ok_or_else(|| "無法解析小寶影院串流位址".to_string())?;
+    let is_hls = stream_url.to_lowercase().contains(".m3u8");
+    Ok(PortalPlayResult {
+        stream_url,
+        referer,
+        is_hls,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2215,5 +3121,49 @@ mod tests {
         assert_eq!(minfo.target_duration, 6);
         assert_eq!(minfo.segments.len(), 2);
         assert_eq!(minfo.segments[0].url, "https://cdn.example.com/hd/seg0.ts");
+    }
+
+    #[test]
+    fn parses_xiaobao_vod_ids_detail_and_play_streams() {
+        assert_eq!(extract_xiaobao_vod_id("xbtv_45210"), "45210");
+        assert_eq!(
+            extract_xiaobao_vod_id("https://xiaobaotv.tv/movie/detail/45210.html"),
+            "45210"
+        );
+        assert_eq!(
+            extract_xiaobao_vod_id("https://xiaobaotv.tv/movie/play/45210-1-2.html"),
+            "45210"
+        );
+
+        let home_html = r#"
+        <div class="myui-panel">
+          <div class="myui-panel__head">
+            <a class="more" href="/movie/type/2.html">更多</a>
+            <h3 class="title">熱門連續劇</h3>
+          </div>
+          <ul class="myui-vodlist">
+            <li>
+              <a class="myui-vodlist__thumb" href="/movie/detail/45210.html" title="光明之路" data-original="/upload/vod/poster.jpg">
+                <span class="pic-tag"><span class="tag">9.2</span></span>
+                <span class="pic-text">更新至12集</span>
+              </a>
+              <h4 class="title"><a href="/movie/detail/45210.html">光明之路</a></h4>
+              <p class="text">主演：張三,李四</p>
+            </li>
+          </ul>
+        </div>"#;
+        let sections = parse_xiaobao_home_html(home_html);
+        assert_eq!(sections.len(), 1);
+        assert_eq!(sections[0].type_id, Some(json!(2)));
+        assert_eq!(sections[0].items.len(), 1);
+        assert_eq!(sections[0].items[0].id, "45210");
+        assert_eq!(sections[0].items[0].title, "光明之路");
+        assert_eq!(sections[0].items[0].poster_url, "https://www.xiaobaotv.tv/upload/vod/poster.jpg");
+
+        let play_html = r#"<script>var player_aaaa={"url":"https%3A%2F%2Fcdn.xiaobao.test%2Fhls%2Fmaster.m3u8","encrypt":1}</script>"#;
+        assert_eq!(
+            parse_xiaobao_play_stream_url(play_html).as_deref(),
+            Some("https://cdn.xiaobao.test/hls/master.m3u8")
+        );
     }
 }

@@ -84,6 +84,7 @@ export interface VideoJs10ResumeRecord {
   title?: string;
   showName?: string;
   partLabel?: string;
+  posterUrl?: string;
 }
 
 export interface VideoJs10PlayerProps {
@@ -569,6 +570,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         title: resolvedTitle,
         showName,
         partLabel: resolvedPartLabel,
+        posterUrl: poster && poster !== "./media/thumb-default.svg" ? poster : undefined,
       };
       saveStoredResume(record, storageKey);
       onSaveHistoryEntry?.(record);
@@ -582,6 +584,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     resolvedTitle,
     showName,
     resolvedPartLabel,
+    poster,
     skipIntroDismissed,
     clearStallWatchdog,
     sleepTimerMode,
@@ -609,6 +612,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         title: resolvedTitle,
         showName,
         partLabel: resolvedPartLabel,
+        posterUrl: poster && poster !== "./media/thumb-default.svg" ? poster : undefined,
       };
       saveStoredResume(record, storageKey);
       onSaveHistoryEntry?.(record);
@@ -634,6 +638,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     resolvedTitle,
     showName,
     resolvedPartLabel,
+    poster,
     sleepTimerMode,
     isLastPart,
     autoPlayCancelledForPart,

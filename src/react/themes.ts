@@ -27,7 +27,7 @@ export interface WebThemePair {
   dark: WebThemePalette;
 }
 
-export type DefaultHomePage = "tv" | "duboku" | "kubb";
+export type DefaultHomePage = "tv" | "duboku" | "kubb" | "xiaobao";
 
 export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   id: DefaultHomePage;
@@ -37,6 +37,7 @@ export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   { id: "tv", label: "台灣綜藝", description: "綜藝玩很大等經典頻道" },
   { id: "duboku", label: "獨播庫", description: "Duboku 華語影劇港劇" },
   { id: "kubb", label: "酷播", description: "Kubb TV 全能影視庫" },
+  { id: "xiaobao", label: "小寶影院", description: "Xiaobao 多線路免廣告影劇" },
 ];
 
 export interface WebSettingsState {
@@ -1004,7 +1005,9 @@ export function readWebSettings(): WebSettingsState {
     const brightness: ThemeBrightness = parsed.brightness === "light" ? "light" : "dark";
     const resolvedTheme = getThemeById(parsed.themeId, brightness).id;
     const defaultHomePage: DefaultHomePage =
-      parsed.defaultHomePage === "duboku" || parsed.defaultHomePage === "kubb"
+      parsed.defaultHomePage === "duboku" ||
+      parsed.defaultHomePage === "kubb" ||
+      parsed.defaultHomePage === "xiaobao"
         ? parsed.defaultHomePage
         : "tv";
     return {

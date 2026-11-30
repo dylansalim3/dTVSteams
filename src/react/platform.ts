@@ -296,6 +296,41 @@ export async function desktopResolveKubbPlay(path: string): Promise<PortalPlayRe
   return invoke<PortalPlayResult>("resolve_kubb_play", { path });
 }
 
+export async function desktopFetchXiaobaoHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_xiaobao_home");
+}
+
+export async function desktopFetchXiaobaoUpdates(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_xiaobao_updates");
+}
+
+export async function desktopFetchXiaobaoCategory(params: {
+  typeId: number;
+  page?: number;
+  subType?: string;
+  area?: string;
+  year?: string;
+  letter?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_xiaobao_category", params);
+}
+
+export async function desktopSearchXiaobao(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_xiaobao", { query, page });
+}
+
+export async function desktopFetchXiaobaoDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_xiaobao_detail", { id });
+}
+
+export async function desktopResolveXiaobaoPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_xiaobao_play", { path });
+}
+
 export async function desktopFetchChannelPage(
   showId: string,
   page: number,

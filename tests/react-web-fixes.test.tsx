@@ -214,10 +214,11 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(video?.getAttribute("src")).toContain(encodeURIComponent(`${STALE_EPISODE.id}2/`));
     });
 
-    // Open Library modal -> History tab -> verify grouped date header & relative timestamp & delete
+    // Open Library modal -> History tab -> verify 4-source collapsible section, relative timestamp & clear
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));
-    expect(screen.getByText("今天")).toBeTruthy();
+    expect(screen.getByText("電視節目")).toBeTruthy();
+    expect(screen.getByText(/今天 \d\d:\d\d/)).toBeTruthy();
     expect(screen.getAllByText(STALE_EPISODE.title).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: "清空紀錄" }));
@@ -483,8 +484,9 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));
-    expect(screen.getByText("昨天")).toBeTruthy();
-    expect(screen.getByText("更早")).toBeTruthy();
+    expect(screen.getByText("電視節目")).toBeTruthy();
+    expect(screen.getByText(/昨天 \d\d:\d\d/)).toBeTruthy();
+    expect(screen.getAllByText(STALE_EPISODE.title).length).toBeGreaterThanOrEqual(1);
 
     fireEvent.click(screen.getByRole("button", { name: "關閉收藏與紀錄視窗" }));
 
@@ -493,5 +495,168 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(screen.getByText("預設啟動首頁")).toBeTruthy();
     fireEvent.click(screen.getByRole("radio", { name: /獨播庫/ }));
     expect(readWebSettings().defaultHomePage).toBe("duboku");
+  });
+
+  it("renders picture-first grid on Desktop (>=768px), Flutter 1-by-1 feed on Mobile (<768px), and 4-source collapsible Library with click-to-source-detail navigation", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/duboku?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "cc_888",
+              title: "港劇詳情測試",
+              detailUrl: "https://www.dbkk.cc/detail/888",
+              posterUrl: "https://cdn.example.com/poster-888.jpg",
+              score: "9.0",
+              status: "全20集",
+              actors: "測試演員",
+              director: "",
+              categoryName: "港劇",
+              region: "香港",
+              year: "2026",
+              overview: "測試劇情簡介",
+              sourceGroups: [
+                {
+                  name: "主線",
+                  episodes: [{ label: "第01集", playPath: "/play/888-1-1" }],
+                },
+              ],
+              relatedTitle: "",
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/duboku")) {
+        return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // Seed unified multi-source favorites across TV, Duboku, Kubb, and Xiaobao
+    localStorage.setItem(
+      "dtv_favorites",
+      JSON.stringify([LIVE_EPISODES[0]]),
+    );
+    localStorage.setItem(
+      "dtv_duboku_favorites",
+      JSON.stringify([
+        {
+          id: "cc_888",
+          title: "港劇詳情測試",
+          detailUrl: "https://www.dbkk.cc/detail/888",
+          posterUrl: "https://cdn.example.com/poster-888.jpg",
+          score: "9.0",
+          status: "全20集",
+          actors: "",
+          director: "",
+          categoryName: "港劇",
+          region: "香港",
+          year: "2026",
+          overview: "",
+        },
+      ]),
+    );
+    localStorage.setItem(
+      "dtv_kubb_favorites",
+      JSON.stringify([
+        {
+          id: "5984",
+          title: "酷播動作片",
+          detailUrl: "https://www.kubb.tv/play/5984",
+          posterUrl: "https://cdn.example.com/kubb-5984.jpg",
+          score: "8.5",
+          status: "HD",
+          actors: "",
+          director: "",
+          categoryName: "電影",
+          region: "美國",
+          year: "2026",
+          overview: "",
+        },
+      ]),
+    );
+    localStorage.setItem(
+      "dtv_xiaobao_favorites",
+      JSON.stringify([
+        {
+          id: "45210",
+          title: "小寶懸疑劇",
+          detailUrl: "https://xiaobaotv.tv/movie/detail/45210.html",
+          posterUrl: "https://cdn.example.com/xb-45210.jpg",
+          score: "9.3",
+          status: "更新至12集",
+          actors: "",
+          director: "",
+          categoryName: "連續劇",
+          region: "台灣",
+          year: "2026",
+          overview: "",
+        },
+      ]),
+    );
+
+    // 1. Desktop viewport (>= 768px): picture-first 16:9 thumbnail cards in grid
+    const originalMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: query.includes("min-width: 768px"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    const { container: desktopContainer } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+    // Desktop picture-first grid renders aspect-video <img> thumbnails (explicit height/aspect-video & grid container)
+    expect(desktopContainer.querySelector("div.grid img")).toBeTruthy();
+
+    // Open Library -> Favorites tab -> verify all 4 collapsible source sections appear
+    fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
+    fireEvent.click(screen.getByRole("radio", { name: /我的收藏/ }));
+    expect(screen.getByText("電視節目")).toBeTruthy();
+    expect(screen.getByText("獨播庫")).toBeTruthy();
+    expect(screen.getByText("酷播")).toBeTruthy();
+    expect(screen.getByText("小寶影院")).toBeTruthy();
+
+    // Click Duboku favorite -> navigates straight to Duboku source detail
+    fireEvent.click(screen.getByText("港劇詳情測試"));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([url]) => String(url).includes("/api/duboku?action=detail&id=cc_888")),
+      ).toBe(true);
+      expect(screen.getByText("第01集")).toBeTruthy();
+    });
+    cleanup();
+
+    // 2. Mobile viewport (< 768px): Flutter 1-column YouTubeEpisodeCard layout (no desktop multi-col grid)
+    window.matchMedia = vi.fn((query: string) => ({
+      matches: !query.includes("min-width: 768px"),
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })) as unknown as typeof window.matchMedia;
+
+    const { container: mobileContainer } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+    // Mobile renders 1-column vertical flex feed (YouTubeEpisodeCard), not desktop multi-col grid
+    expect(mobileContainer.querySelector("div.grid.grid-cols-1.gap-4")).toBeNull();
+
+    window.matchMedia = originalMatchMedia;
   });
 });

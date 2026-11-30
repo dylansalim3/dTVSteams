@@ -278,7 +278,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                   選擇打開應用程式時預設進入的影音首頁
                 </div>
               </div>
-              <div className="grid grid-cols-3 gap-1.5" role="radiogroup" aria-label="預設啟動首頁">
+              <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4" role="radiogroup" aria-label="預設啟動首頁">
                 {DEFAULT_HOME_PAGE_OPTIONS.map((opt) => {
                   const selected = (webSettings.defaultHomePage || "tv") === opt.id;
                   return (

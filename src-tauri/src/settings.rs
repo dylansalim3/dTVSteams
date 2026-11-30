@@ -19,6 +19,7 @@ fn normalize_home_page(val: &str) -> String {
     match val.trim() {
         "duboku" => "duboku".to_string(),
         "kubb" => "kubb".to_string(),
+        "xiaobao" => "xiaobao".to_string(),
         _ => "tv".to_string(),
     }
 }
