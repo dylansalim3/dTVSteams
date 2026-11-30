@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.14.0](https://github.com/dylansalim3/dTVSteams/compare/v1.13.0...v1.14.0) (2026-11-30)
+
+
+### Features
+
+* **android,ci:** split dedicated Android TV APK flavor and publish separate TV & mobile APKs ([32ba578](https://github.com/dylansalim3/dTVSteams/commit/32ba578c572a5e8929c906425c66619a570fd885))
+
 ## [1.13.0](https://github.com/dylansalim3/dTVSteams/compare/v1.12.0...v1.13.0) (2026-11-30)
 
 
