@@ -3,9 +3,11 @@ import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
 import '../catalog/show_channel.dart';
 import '../services/favorites_manager.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'media_library_row.dart';
+import 'tv_focus.dart';
 
 class FavoritesScreen extends StatefulWidget {
   const FavoritesScreen({super.key});
@@ -77,16 +79,20 @@ class _FavoritesScreenState extends State<FavoritesScreen> {
         ),
         actions: [
           if (favorites.isNotEmpty)
-            IconButton(
+            TvFocusableIconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
               tooltip: '清空所有收藏',
               onPressed: () => FavoritesBody.confirmClearAll(context, _favoritesManager),
             ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: const SafeArea(
+      body: SafeArea(
         top: false,
-        child: FavoritesBody(),
+        child: Padding(
+          padding: DeviceProfile.tvOverscanPadding(context),
+          child: const FavoritesBody(),
+        ),
       ),
     ),
     );
@@ -270,21 +276,27 @@ class _FavoritesBodyState extends State<FavoritesBody> {
                 ),
               ),
               const SizedBox(height: AppSpacing.lg),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: AppColors.accent,
-                  foregroundColor: AppColors.onAccent,
-                  elevation: 0,
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-                  minimumSize: const Size(0, 44),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                ),
-                icon: const Icon(Icons.explore_outlined, size: 18),
-                label: Text(
-                  isScoped ? '返回瀏覽$scopedName' : '瀏覽節目清單',
-                  style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
-                ),
+              TvFocusableButton(
+                borderRadius: BorderRadius.circular(AppRadius.control),
                 onPressed: () => Navigator.of(context).pop(),
+                child: ExcludeFocus(
+                  child: ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: AppColors.onAccent,
+                      elevation: 0,
+                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+                      minimumSize: const Size(0, 44),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                    ),
+                    icon: const Icon(Icons.explore_outlined, size: 18),
+                    label: Text(
+                      isScoped ? '返回瀏覽$scopedName' : '瀏覽節目清單',
+                      style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
+                    ),
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                ),
               ),
             ],
           ),

@@ -6,6 +6,7 @@ import '../duboku/duboku_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
+import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
 import 'app_tokens.dart';
@@ -539,14 +540,17 @@ class _DubokuScreenState extends State<DubokuScreen> {
 
     return Scaffold(
       body: SafeArea(
-        child: Column(
-          children: [
-            _buildTopBar(),
-            if (_showSearchBar) _buildSearchBar(),
-            _buildNavStrip(),
-            if (_mode == _DubokuBrowseMode.category) _buildSortAndFilterBar(),
-            Expanded(child: _buildBody()),
-          ],
+        child: Padding(
+          padding: DeviceProfile.tvOverscanPadding(context),
+          child: Column(
+            children: [
+              _buildTopBar(),
+              if (_showSearchBar) _buildSearchBar(),
+              _buildNavStrip(),
+              if (_mode == _DubokuBrowseMode.category) _buildSortAndFilterBar(),
+              Expanded(child: _buildBody()),
+            ],
+          ),
         ),
       ),
     );
@@ -601,11 +605,6 @@ class _DubokuScreenState extends State<DubokuScreen> {
           minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
           minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
         );
-        final iconBtnStyle = IconButton.styleFrom(
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: Size.zero,
-        );
 
         return Container(
           decoration: BoxDecoration(
@@ -630,25 +629,20 @@ class _DubokuScreenState extends State<DubokuScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: btnConstraints.minWidth,
-                    height: btnConstraints.minHeight,
-                    child: IconButton(
-                      key: const Key('duboku_search_nav_btn'),
-                      style: iconBtnStyle,
-                      padding: EdgeInsets.zero,
-                      constraints: btnConstraints,
-                      icon: Icon(
-                        _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
-                        size: 20,
-                        color: _showSearchBar || _activeSearchQuery.isNotEmpty
-                            ? AppColors.accentForeground
-                            : AppColors.textSecondary,
-                      ),
-                      tooltip: '搜尋獨播庫',
-                      onPressed: () => setState(() => _showSearchBar = !_showSearchBar),
+                  TvFocusableIconButton(
+                    key: const Key('duboku_search_nav_btn'),
+                    size: btnConstraints.minWidth,
+                    tooltip: '搜尋獨播庫',
+                    icon: Icon(
+                      _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
+                      size: 20,
+                      color: _showSearchBar || _activeSearchQuery.isNotEmpty
+                          ? AppColors.accentForeground
+                          : AppColors.textSecondary,
                     ),
+                    onPressed: () => setState(() => _showSearchBar = !_showSearchBar),
                   ),
+                  const SizedBox(width: 4),
                   ListenableBuilder(
                     listenable: _downloadManager,
                     builder: (context, _) {
@@ -657,24 +651,18 @@ class _DubokuScreenState extends State<DubokuScreen> {
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          SizedBox(
-                            width: btnConstraints.minWidth,
-                            height: btnConstraints.minHeight,
-                            child: IconButton(
-                              key: const Key('duboku_downloads_nav_btn'),
-                              style: iconBtnStyle,
-                              padding: EdgeInsets.zero,
-                              constraints: btnConstraints,
-                              icon: Icon(
-                                Icons.folder_special,
-                                size: 20,
-                                color: (activeCount > 0 || downloadedCount > 0)
-                                    ? AppColors.accentForeground
-                                    : AppColors.textSecondary,
-                              ),
-                              tooltip: '下載庫',
-                              onPressed: () => _openDubokuLibrary(0),
+                          TvFocusableIconButton(
+                            key: const Key('duboku_downloads_nav_btn'),
+                            size: btnConstraints.minWidth,
+                            tooltip: '下載庫',
+                            icon: Icon(
+                              Icons.folder_special,
+                              size: 20,
+                              color: (activeCount > 0 || downloadedCount > 0)
+                                  ? AppColors.accentForeground
+                                  : AppColors.textSecondary,
                             ),
+                            onPressed: () => _openDubokuLibrary(0),
                           ),
                           if (activeCount > 0)
                             Positioned(
@@ -705,29 +693,24 @@ class _DubokuScreenState extends State<DubokuScreen> {
                       );
                     },
                   ),
+                  const SizedBox(width: 4),
                   ListenableBuilder(
                     listenable: _updateManager,
                     builder: (context, _) {
-                      return SizedBox(
-                        width: btnConstraints.minWidth,
-                        height: btnConstraints.minHeight,
-                        child: IconButton(
-                          key: const Key('duboku_settings_nav_btn'),
-                          style: iconBtnStyle,
-                          padding: EdgeInsets.zero,
-                          constraints: btnConstraints,
-                          icon: Icon(
-                            _updateManager.updateAvailable
-                                ? Icons.system_update_alt
-                                : Icons.settings_outlined,
-                            size: 20,
-                            color: _updateManager.updateAvailable
-                                ? AppColors.accentForeground
-                                : AppColors.textSecondary,
-                          ),
-                          tooltip: '設定與關於',
-                          onPressed: () => AboutUpdateDialog.show(context, _updateManager),
+                      return TvFocusableIconButton(
+                        key: const Key('duboku_settings_nav_btn'),
+                        size: btnConstraints.minWidth,
+                        tooltip: '設定與關於',
+                        icon: Icon(
+                          _updateManager.updateAvailable
+                              ? Icons.system_update_alt
+                              : Icons.settings_outlined,
+                          size: 20,
+                          color: _updateManager.updateAvailable
+                              ? AppColors.accentForeground
+                              : AppColors.textSecondary,
                         ),
+                        onPressed: () => AboutUpdateDialog.show(context, _updateManager),
                       );
                     },
                   ),
@@ -760,9 +743,8 @@ class _DubokuScreenState extends State<DubokuScreen> {
                 Icon(Icons.search_rounded, size: 18, color: AppColors.textSecondary),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: TextField(
+                  child: TvFocusableSearchField(
                     controller: _searchController,
-                    autofocus: true,
                     textInputAction: TextInputAction.search,
                     style: AppType.bodyRegular.copyWith(color: AppColors.textPrimary),
                     decoration: InputDecoration(
@@ -778,19 +760,20 @@ class _DubokuScreenState extends State<DubokuScreen> {
                   ),
                 ),
                 if (_searchController.text.isNotEmpty || _activeSearchQuery.isNotEmpty)
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
+                  TvFocusableIconButton(
+                    size: 32,
+                    tooltip: '清除搜尋',
                     icon: Icon(Icons.close_rounded, size: 16, color: AppColors.textSecondary),
                     onPressed: _clearSearch,
                   ),
-                TextButton(
+                TvFocusableButton(
+                  focusScale: 1.04,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                   onPressed: () => _submitSearch(_searchController.text),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.accentForeground,
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                    minimumSize: const Size(0, 32),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 6),
+                    child: Text('搜尋', style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground)),
                   ),
-                  child: Text('搜尋', style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground)),
                 ),
               ],
             ),
@@ -846,28 +829,35 @@ class _DubokuScreenState extends State<DubokuScreen> {
     }) {
       return Padding(
         padding: const EdgeInsets.only(right: 6),
-        child: FilterChip(
-          avatar: Icon(
-            icon,
-            size: 15,
-            color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
-          ),
-          label: Text(
-            label,
-            style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
-              color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+        child: TvFocusableButton(
+          focusScale: 1.04,
+          borderRadius: BorderRadius.circular(AppRadius.badge),
+          onPressed: onTap,
+          child: ExcludeFocus(
+            child: FilterChip(
+              avatar: Icon(
+                icon,
+                size: 15,
+                color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+              ),
+              label: Text(
+                label,
+                style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
+                  color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+                ),
+              ),
+              selected: isSelected,
+              selectedColor: AppColors.accent,
+              backgroundColor: AppColors.surfaceSecondary,
+              showCheckmark: false,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.badge),
+                side: BorderSide(color: isSelected ? AppColors.accent : AppColors.borderSubtle),
+              ),
+              onSelected: (_) => onTap(),
             ),
           ),
-          selected: isSelected,
-          selectedColor: AppColors.accent,
-          backgroundColor: AppColors.surfaceSecondary,
-          showCheckmark: false,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.badge),
-            side: BorderSide(color: isSelected ? AppColors.accent : AppColors.borderSubtle),
-          ),
-          onSelected: (_) => onTap(),
         ),
       );
     }
@@ -1230,55 +1220,68 @@ class _DubokuScreenState extends State<DubokuScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          OutlinedButton.icon(
-            onPressed: _currentPage > 1 ? () => goPage(_currentPage - 1) : null,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textPrimary,
-              side: BorderSide(color: AppColors.borderDefault),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-            ),
-            icon: const Icon(Icons.chevron_left_rounded, size: 18),
-            label: const Text('上一頁'),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Material(
-            color: AppColors.surfaceSecondary,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(AppRadius.control),
-              side: BorderSide(color: AppColors.borderSubtle),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              key: const Key('duboku_page_indicator'),
-              onTap: _totalPages > 1 ? () => _showPageJumpDialog(goPage) : null,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      '$_currentPage / $_totalPages',
-                      style: AppType.caption1Semibold.copyWith(fontFeatures: AppType.tabular),
-                    ),
-                    if (_totalPages > 1) ...[
-                      const SizedBox(width: 4),
-                      Icon(Icons.unfold_more_rounded, size: 14, color: AppColors.textTertiary),
-                    ],
-                  ],
+          TvFocusableButton(
+            enabled: _currentPage > 1,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onPressed: _currentPage > 1 ? () => goPage(_currentPage - 1) : () {},
+            child: ExcludeFocus(
+              child: OutlinedButton.icon(
+                onPressed: _currentPage > 1 ? () => goPage(_currentPage - 1) : null,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: AppColors.borderDefault),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                 ),
+                icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                label: const Text('上一頁'),
               ),
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          OutlinedButton.icon(
-            onPressed: _currentPage < _totalPages ? () => goPage(_currentPage + 1) : null,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textPrimary,
-              side: BorderSide(color: AppColors.borderDefault),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+          TvFocusableButton(
+            key: const Key('duboku_page_indicator'),
+            enabled: _totalPages > 1,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onPressed: _totalPages > 1 ? () => _showPageJumpDialog(goPage) : () {},
+            child: Container(
+              decoration: BoxDecoration(
+                color: AppColors.surfaceSecondary,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(color: AppColors.borderSubtle),
+              ),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$_currentPage / $_totalPages',
+                    style: AppType.caption1Semibold.copyWith(fontFeatures: AppType.tabular),
+                  ),
+                  if (_totalPages > 1) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.unfold_more_rounded, size: 14, color: AppColors.textTertiary),
+                  ],
+                ],
+              ),
             ),
-            icon: const Icon(Icons.chevron_right_rounded, size: 18),
-            label: const Text('下一頁'),
+          ),
+          const SizedBox(width: AppSpacing.md),
+          TvFocusableButton(
+            enabled: _currentPage < _totalPages,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onPressed: _currentPage < _totalPages ? () => goPage(_currentPage + 1) : () {},
+            child: ExcludeFocus(
+              child: OutlinedButton.icon(
+                onPressed: _currentPage < _totalPages ? () => goPage(_currentPage + 1) : null,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: AppColors.borderDefault),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                ),
+                icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                label: const Text('下一頁'),
+              ),
+            ),
           ),
         ],
       ),

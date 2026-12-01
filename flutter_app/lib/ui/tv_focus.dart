@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 
 /// Unified D-pad / Remote / Keyboard + Touch focusable wrapper.
@@ -21,6 +22,8 @@ class TvFocusableButton extends StatefulWidget {
   final bool showFocusBorder;
   final FocusNode? focusNode;
   final bool handleSpaceKey;
+  final bool enabled;
+  final Color? focusColor;
 
   const TvFocusableButton({
     super.key,
@@ -33,6 +36,8 @@ class TvFocusableButton extends StatefulWidget {
     this.showFocusBorder = true,
     this.focusNode,
     this.handleSpaceKey = true,
+    this.enabled = true,
+    this.focusColor,
   });
 
   @override
@@ -65,13 +70,16 @@ class _TvFocusableButtonState extends State<TvFocusableButton> {
   Widget build(BuildContext context) {
     AppColors.watch(context);
     final effectiveRadius = widget.borderRadius ?? BorderRadius.circular(AppRadius.card);
-    final showRing = widget.showFocusBorder && _isFocused;
+    final showRing = widget.enabled && widget.showFocusBorder && _isFocused;
+    final ringColor = widget.focusColor ?? AppColors.accent;
 
     return Focus(
       focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
+      autofocus: widget.enabled && widget.autofocus,
+      canRequestFocus: widget.enabled,
       onFocusChange: _handleFocusChanged,
       onKeyEvent: (node, event) {
+        if (!widget.enabled) return KeyEventResult.ignored;
         if (event is KeyDownEvent) {
           final key = event.logicalKey;
           final isSelect = key == LogicalKeyboardKey.select ||
@@ -95,17 +103,17 @@ class _TvFocusableButtonState extends State<TvFocusableButton> {
       },
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTap: widget.onPressed,
-        onLongPress: widget.onLongPress,
+        onTap: widget.enabled ? widget.onPressed : null,
+        onLongPress: widget.enabled ? widget.onLongPress : null,
         child: AnimatedContainer(
           duration: AppDurations.focus,
           foregroundDecoration: showRing
               ? BoxDecoration(
                   borderRadius: effectiveRadius,
-                  border: Border.all(color: AppColors.accent, width: 2.2),
+                  border: Border.all(color: ringColor, width: 2.2),
                   boxShadow: [
                     BoxShadow(
-                      color: AppColors.accent.withValues(alpha: 0.38),
+                      color: ringColor.withValues(alpha: 0.38),
                       blurRadius: 10,
                       spreadRadius: 1.5,
                     ),
@@ -113,10 +121,229 @@ class _TvFocusableButtonState extends State<TvFocusableButton> {
                 )
               : null,
           transformAlignment: Alignment.center,
-          transform: _isFocused && widget.focusScale != 1.0
+          transform: widget.enabled && _isFocused && widget.focusScale != 1.0
               ? Matrix4.diagonal3Values(widget.focusScale, widget.focusScale, 1.0)
               : Matrix4.identity(),
           child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Single-focus-stop icon button for TV remotes & touch.
+/// Avoids nesting Material `IconButton` inside `TvFocusableButton`.
+class TvFocusableIconButton extends StatelessWidget {
+  final Widget icon;
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final double size;
+  final double focusScale;
+  final BorderRadius? borderRadius;
+  final BoxDecoration? decoration;
+  final Color? focusColor;
+  final bool autofocus;
+  final FocusNode? focusNode;
+
+  const TvFocusableIconButton({
+    super.key,
+    required this.icon,
+    required this.onPressed,
+    this.tooltip,
+    this.size = 40,
+    this.focusScale = 1.06,
+    this.borderRadius,
+    this.decoration,
+    this.focusColor,
+    this.autofocus = false,
+    this.focusNode,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = borderRadius ?? BorderRadius.circular(size / 2);
+    final body = Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: decoration,
+      child: icon,
+    );
+
+    final focusable = TvFocusableButton(
+      focusNode: focusNode,
+      autofocus: autofocus,
+      enabled: onPressed != null,
+      focusScale: focusScale,
+      borderRadius: radius,
+      focusColor: focusColor,
+      onPressed: onPressed ?? () {},
+      child: body,
+    );
+
+    if (tooltip != null && tooltip!.isNotEmpty) {
+      return Semantics(
+        button: true,
+        enabled: onPressed != null,
+        label: tooltip,
+        child: Tooltip(
+          message: tooltip!,
+          child: focusable,
+        ),
+      );
+    }
+
+    return Semantics(
+      button: true,
+      enabled: onPressed != null,
+      child: focusable,
+    );
+  }
+}
+
+/// Search `TextField` guarded on Android TV so D-pad navigation focuses the
+/// search bar without immediately popping up the on-screen keyboard until
+/// the user explicitly presses Select / Enter / taps.
+class TvFocusableSearchField extends StatefulWidget {
+  final TextEditingController controller;
+  final FocusNode? focusNode;
+  final InputDecoration decoration;
+  final TextStyle? style;
+  final ValueChanged<String>? onChanged;
+  final ValueChanged<String>? onSubmitted;
+  final TextInputAction textInputAction;
+  final BorderRadius? borderRadius;
+
+  const TvFocusableSearchField({
+    super.key,
+    required this.controller,
+    required this.decoration,
+    this.focusNode,
+    this.style,
+    this.onChanged,
+    this.onSubmitted,
+    this.textInputAction = TextInputAction.search,
+    this.borderRadius,
+  });
+
+  @override
+  State<TvFocusableSearchField> createState() => _TvFocusableSearchFieldState();
+}
+
+class _TvFocusableSearchFieldState extends State<TvFocusableSearchField> {
+  final FocusNode _wrapperFocusNode = FocusNode();
+  FocusNode? _ownedTextFocusNode;
+  bool _isEditing = false;
+
+  FocusNode get _textFocusNode =>
+      widget.focusNode ?? (_ownedTextFocusNode ??= FocusNode());
+
+  @override
+  void initState() {
+    super.initState();
+    _textFocusNode.addListener(_onTextFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant TvFocusableSearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.focusNode != widget.focusNode) {
+      (oldWidget.focusNode ?? _ownedTextFocusNode)?.removeListener(_onTextFocusChanged);
+      _textFocusNode.addListener(_onTextFocusChanged);
+    }
+  }
+
+  void _onTextFocusChanged() {
+    if (!_textFocusNode.hasFocus && _isEditing && mounted) {
+      setState(() => _isEditing = false);
+    }
+  }
+
+  void _enterEditMode() {
+    if (!DeviceProfile().isTvDevice) return;
+    if (!_isEditing) {
+      setState(() => _isEditing = true);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _textFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _exitEditMode() {
+    if (!_isEditing) return;
+    setState(() => _isEditing = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        _wrapperFocusNode.requestFocus();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _textFocusNode.removeListener(_onTextFocusChanged);
+    _wrapperFocusNode.dispose();
+    _ownedTextFocusNode?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isTv = DeviceProfile().isTvDevice;
+    if (!isTv) {
+      return TextField(
+        controller: widget.controller,
+        focusNode: widget.focusNode,
+        style: widget.style,
+        textInputAction: widget.textInputAction,
+        decoration: widget.decoration,
+        onChanged: widget.onChanged,
+        onSubmitted: widget.onSubmitted,
+      );
+    }
+
+    final textField = Focus(
+      onKeyEvent: (node, event) {
+        if (_isEditing &&
+            event is KeyDownEvent &&
+            (event.logicalKey == LogicalKeyboardKey.escape ||
+                event.logicalKey == LogicalKeyboardKey.goBack)) {
+          _exitEditMode();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: TextField(
+        controller: widget.controller,
+        focusNode: _textFocusNode,
+        readOnly: !_isEditing,
+        canRequestFocus: _isEditing,
+        style: widget.style,
+        textInputAction: widget.textInputAction,
+        decoration: widget.decoration,
+        onChanged: widget.onChanged,
+        onSubmitted: (val) {
+          widget.onSubmitted?.call(val);
+          _exitEditMode();
+        },
+        onTap: _enterEditMode,
+      ),
+    );
+
+    if (_isEditing) {
+      return textField;
+    }
+
+    return TvFocusableButton(
+      focusNode: _wrapperFocusNode,
+      focusScale: 1.01,
+      borderRadius: widget.borderRadius ?? BorderRadius.circular(AppRadius.control),
+      onPressed: _enterEditMode,
+      child: ExcludeFocus(
+        child: IgnorePointer(
+          child: textField,
         ),
       ),
     );

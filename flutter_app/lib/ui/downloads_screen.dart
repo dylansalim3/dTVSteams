@@ -13,6 +13,7 @@ import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 import 'delete_selection_sheet.dart';
 import 'duboku_screen.dart';
@@ -569,7 +570,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         ),
         actions: [
           if (_currentTabIndex == 0) ...[
-            IconButton(
+            TvFocusableIconButton(
               icon: Icon(Icons.drive_file_move_outlined, color: AppColors.textSecondary),
               tooltip: '變更下載儲存位置',
               onPressed: () => StorageLocationHelper.showStoragePickerSheet(
@@ -580,7 +581,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ),
             ),
             if (totalItemCount > 0)
-              IconButton(
+              TvFocusableIconButton(
                 icon: Icon(Icons.delete_sweep, color: AppColors.textSecondary),
                 tooltip: '選擇刪除下載項目',
                 onPressed: () {
@@ -595,7 +596,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                 },
               ),
           ] else if (_currentTabIndex == 1 && favoritesCount > 0) ...[
-            IconButton(
+            TvFocusableIconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
               tooltip: isScoped ? '清空$scopedName收藏' : '清空所有收藏',
               onPressed: () => FavoritesBody.confirmClearAll(
@@ -605,7 +606,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ),
             ),
           ] else if (_currentTabIndex == 2 && historyRecords.isNotEmpty) ...[
-            IconButton(
+            TvFocusableIconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
               tooltip: isScoped ? '清空$scopedName觀看紀錄' : '清空歷史紀錄',
               onPressed: () => HistoryBody.confirmClearAll(
@@ -615,12 +616,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
               ),
             ),
           ],
+          const SizedBox(width: 8),
         ],
       ),
       body: SafeArea(
         top: false,
         bottom: false,
-        child: IndexedStack(
+        child: Padding(
+          padding: DeviceProfile.tvOverscanPadding(context),
+          child: IndexedStack(
         index: _currentTabIndex,
         children: [
           CustomScrollView(
@@ -703,41 +707,63 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
                       if (_manager.isUsingCustomDirectory) ...[
-                        TextButton.icon(
-                          style: TextButton.styleFrom(
-                            foregroundColor: AppColors.textSecondary,
-                            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-                            minimumSize: const Size(0, 44),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                          ),
+                        TvFocusableButton(
+                          borderRadius: BorderRadius.circular(AppRadius.control),
                           onPressed: () => StorageLocationHelper.handleResetStorage(
                             context,
                             onStorageChanged: () {
                               if (mounted) setState(() {});
                             },
                           ),
-                          icon: const Icon(Icons.restore, size: 15),
-                          label: Text('還原預設', style: AppType.caption1Medium),
+                          child: ExcludeFocus(
+                            child: TextButton.icon(
+                              style: TextButton.styleFrom(
+                                foregroundColor: AppColors.textSecondary,
+                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                                minimumSize: const Size(0, 44),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                              ),
+                              onPressed: () => StorageLocationHelper.handleResetStorage(
+                                context,
+                                onStorageChanged: () {
+                                  if (mounted) setState(() {});
+                                },
+                              ),
+                              icon: const Icon(Icons.restore, size: 15),
+                              label: Text('還原預設', style: AppType.caption1Medium),
+                            ),
+                          ),
                         ),
                         const SizedBox(width: AppSpacing.sm),
                       ],
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: AppColors.onAccent,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-                          minimumSize: const Size(0, 44),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                        ),
+                      TvFocusableButton(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
                         onPressed: () => StorageLocationHelper.showStoragePickerSheet(
                           context,
                           onStorageChanged: () {
                             if (mounted) setState(() {});
                           },
                         ),
-                        icon: const Icon(Icons.drive_file_move_outlined, size: 15),
-                        label: Text('變更位置', style: AppType.caption1Semibold.copyWith(color: AppColors.onAccent)),
+                        child: ExcludeFocus(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: AppColors.onAccent,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                            ),
+                            onPressed: () => StorageLocationHelper.showStoragePickerSheet(
+                              context,
+                              onStorageChanged: () {
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                            icon: const Icon(Icons.drive_file_move_outlined, size: 15),
+                            label: Text('變更位置', style: AppType.caption1Semibold.copyWith(color: AppColors.onAccent)),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -847,21 +873,27 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                         ),
                       ),
                       const SizedBox(height: AppSpacing.lg),
-                      ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: AppColors.accent,
-                          foregroundColor: AppColors.onAccent,
-                          elevation: 0,
-                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-                          minimumSize: const Size(0, 44),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                        ),
-                        icon: const Icon(Icons.explore_outlined, size: 18),
-                        label: Text(
-                          isScoped ? '返回瀏覽$scopedName' : '瀏覽節目清單',
-                          style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
-                        ),
+                      TvFocusableButton(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
                         onPressed: () => Navigator.of(context).pop(),
+                        child: ExcludeFocus(
+                          child: ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: AppColors.onAccent,
+                              elevation: 0,
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+                              minimumSize: const Size(0, 44),
+                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                            ),
+                            icon: const Icon(Icons.explore_outlined, size: 18),
+                            label: Text(
+                              isScoped ? '返回瀏覽$scopedName' : '瀏覽節目清單',
+                              style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
+                            ),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                        ),
                       ),
                     ],
                   ),
@@ -918,6 +950,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
             onOpenDetail: _openCatalogDetailFromRecord,
           ),
         ],
+      ),
       ),
       ),
       bottomNavigationBar: Container(

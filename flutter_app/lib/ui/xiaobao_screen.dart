@@ -4,6 +4,7 @@ import '../catalog/parser.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
+import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
 import '../xiaobao/xiaobao_models.dart';
 import '../xiaobao/xiaobao_service.dart';
@@ -566,11 +567,6 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
           minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
           minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
         );
-        final iconBtnStyle = IconButton.styleFrom(
-          padding: EdgeInsets.zero,
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          minimumSize: Size.zero,
-        );
 
         return Container(
           padding: EdgeInsets.symmetric(
@@ -595,30 +591,25 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  SizedBox(
-                    width: btnConstraints.minWidth,
-                    height: btnConstraints.minHeight,
-                    child: IconButton(
-                      key: const Key('xiaobao_search_nav_btn'),
-                      style: iconBtnStyle,
-                      padding: EdgeInsets.zero,
-                      constraints: btnConstraints,
-                      icon: Icon(
-                        _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
-                        size: 20,
-                        color: _showSearchBar ? AppColors.accentForeground : AppColors.textSecondary,
-                      ),
-                      tooltip: '搜尋小寶影院',
-                      onPressed: () {
-                        setState(() {
-                          _showSearchBar = !_showSearchBar;
-                          if (!_showSearchBar && _activeSearchQuery.isNotEmpty) {
-                            _clearSearch();
-                          }
-                        });
-                      },
+                  TvFocusableIconButton(
+                    key: const Key('xiaobao_search_nav_btn'),
+                    size: btnConstraints.minWidth,
+                    tooltip: '搜尋小寶影院',
+                    icon: Icon(
+                      _showSearchBar ? Icons.search_off_rounded : Icons.search_rounded,
+                      size: 20,
+                      color: _showSearchBar ? AppColors.accentForeground : AppColors.textSecondary,
                     ),
+                    onPressed: () {
+                      setState(() {
+                        _showSearchBar = !_showSearchBar;
+                        if (!_showSearchBar && _activeSearchQuery.isNotEmpty) {
+                          _clearSearch();
+                        }
+                      });
+                    },
                   ),
+                  const SizedBox(width: 4),
                   ListenableBuilder(
                     listenable: _downloadManager,
                     builder: (context, _) {
@@ -627,27 +618,21 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
                       return Stack(
                         clipBehavior: Clip.none,
                         children: [
-                          SizedBox(
-                            width: btnConstraints.minWidth,
-                            height: btnConstraints.minHeight,
-                            child: IconButton(
-                              key: const Key('xiaobao_downloads_nav_btn'),
-                              style: iconBtnStyle,
-                              padding: EdgeInsets.zero,
-                              constraints: btnConstraints,
-                              icon: Icon(
-                                Icons.folder_special,
-                                size: 20,
-                                color: (activeCount > 0 || downloadedCount > 0)
-                                    ? AppColors.accentForeground
-                                    : AppColors.textSecondary,
-                              ),
-                              tooltip: '小寶影院媒體庫（下載 / 收藏 / 紀錄）',
-                              onPressed: () => Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => DownloadsScreen(
-                                    xiaobaoService: _service,
-                                  ),
+                          TvFocusableIconButton(
+                            key: const Key('xiaobao_downloads_nav_btn'),
+                            size: btnConstraints.minWidth,
+                            tooltip: '小寶影院媒體庫（下載 / 收藏 / 紀錄）',
+                            icon: Icon(
+                              Icons.folder_special,
+                              size: 20,
+                              color: (activeCount > 0 || downloadedCount > 0)
+                                  ? AppColors.accentForeground
+                                  : AppColors.textSecondary,
+                            ),
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => DownloadsScreen(
+                                  xiaobaoService: _service,
                                 ),
                               ),
                             ),
@@ -681,25 +666,20 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
                       );
                     },
                   ),
+                  const SizedBox(width: 4),
                   ListenableBuilder(
                     listenable: _updateManager,
                     builder: (context, _) {
-                      return SizedBox(
-                        width: btnConstraints.minWidth,
-                        height: btnConstraints.minHeight,
-                        child: IconButton(
-                          key: const Key('xiaobao_settings_nav_btn'),
-                          style: iconBtnStyle,
-                          padding: EdgeInsets.zero,
-                          constraints: btnConstraints,
-                          icon: Icon(
-                            _updateManager.updateAvailable ? Icons.system_update_alt : Icons.settings_outlined,
-                            size: 20,
-                            color: _updateManager.updateAvailable ? AppColors.accentForeground : AppColors.textSecondary,
-                          ),
-                          tooltip: '設定與關於',
-                          onPressed: () => AboutUpdateDialog.show(context, _updateManager),
+                      return TvFocusableIconButton(
+                        key: const Key('xiaobao_settings_nav_btn'),
+                        size: btnConstraints.minWidth,
+                        tooltip: '設定與關於',
+                        icon: Icon(
+                          _updateManager.updateAvailable ? Icons.system_update_alt : Icons.settings_outlined,
+                          size: 20,
+                          color: _updateManager.updateAvailable ? AppColors.accentForeground : AppColors.textSecondary,
                         ),
+                        onPressed: () => AboutUpdateDialog.show(context, _updateManager),
                       );
                     },
                   ),
@@ -720,14 +700,17 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
       child: Scaffold(
         backgroundColor: AppColors.canvas,
         body: SafeArea(
-          child: Column(
-            children: [
-              _buildTopBar(),
-              if (_showSearchBar) _buildSearchBar(),
-              _buildNavStrip(),
-              if (_mode == _XiaobaoBrowseMode.category) _buildSortAndFilterBar(),
-              Expanded(child: _buildBody()),
-            ],
+          child: Padding(
+            padding: DeviceProfile.tvOverscanPadding(context),
+            child: Column(
+              children: [
+                _buildTopBar(),
+                if (_showSearchBar) _buildSearchBar(),
+                _buildNavStrip(),
+                if (_mode == _XiaobaoBrowseMode.category) _buildSortAndFilterBar(),
+                Expanded(child: _buildBody()),
+              ],
+            ),
           ),
         ),
       ),
@@ -754,9 +737,8 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
                 Icon(Icons.search_rounded, size: 18, color: AppColors.textSecondary),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: TextField(
+                  child: TvFocusableSearchField(
                     controller: _searchController,
-                    autofocus: true,
                     textInputAction: TextInputAction.search,
                     style: AppType.bodyRegular.copyWith(color: AppColors.textPrimary),
                     decoration: InputDecoration(
@@ -772,19 +754,20 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
                   ),
                 ),
                 if (_searchController.text.isNotEmpty || _activeSearchQuery.isNotEmpty)
-                  IconButton(
-                    visualDensity: VisualDensity.compact,
+                  TvFocusableIconButton(
+                    size: 32,
+                    tooltip: '清除搜尋',
                     icon: Icon(Icons.close_rounded, size: 16, color: AppColors.textSecondary),
                     onPressed: _clearSearch,
                   ),
-                TextButton(
+                TvFocusableButton(
+                  focusScale: 1.04,
+                  borderRadius: BorderRadius.circular(AppRadius.sm),
                   onPressed: () => _submitSearch(_searchController.text),
-                  style: TextButton.styleFrom(
-                    foregroundColor: AppColors.accentForeground,
-                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                    minimumSize: const Size(0, 32),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 6),
+                    child: Text('搜尋', style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground)),
                   ),
-                  child: Text('搜尋', style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground)),
                 ),
               ],
             ),
@@ -840,28 +823,35 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
     }) {
       return Padding(
         padding: const EdgeInsets.only(right: 6),
-        child: FilterChip(
-          avatar: Icon(
-            icon,
-            size: 15,
-            color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
-          ),
-          label: Text(
-            label,
-            style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
-              color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+        child: TvFocusableButton(
+          focusScale: 1.04,
+          borderRadius: BorderRadius.circular(AppRadius.badge),
+          onPressed: onTap,
+          child: ExcludeFocus(
+            child: FilterChip(
+              avatar: Icon(
+                icon,
+                size: 15,
+                color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+              ),
+              label: Text(
+                label,
+                style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
+                  color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+                ),
+              ),
+              selected: isSelected,
+              selectedColor: AppColors.accent,
+              backgroundColor: AppColors.surfaceSecondary,
+              showCheckmark: false,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.badge),
+                side: BorderSide(color: isSelected ? AppColors.accent : AppColors.borderSubtle),
+              ),
+              onSelected: (_) => onTap(),
             ),
           ),
-          selected: isSelected,
-          selectedColor: AppColors.accent,
-          backgroundColor: AppColors.surfaceSecondary,
-          showCheckmark: false,
-          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.badge),
-            side: BorderSide(color: isSelected ? AppColors.accent : AppColors.borderSubtle),
-          ),
-          onSelected: (_) => onTap(),
         ),
       );
     }
@@ -1192,21 +1182,29 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
-          OutlinedButton.icon(
-            onPressed: _currentPage > 1 ? () => goTo(_currentPage - 1) : null,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textPrimary,
-              side: BorderSide(color: _currentPage > 1 ? AppColors.borderDefault : AppColors.borderSeparator),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+          TvFocusableButton(
+            enabled: _currentPage > 1,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onPressed: _currentPage > 1 ? () => goTo(_currentPage - 1) : () {},
+            child: ExcludeFocus(
+              child: OutlinedButton.icon(
+                onPressed: _currentPage > 1 ? () => goTo(_currentPage - 1) : null,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: _currentPage > 1 ? AppColors.borderDefault : AppColors.borderSeparator),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                ),
+                icon: const Icon(Icons.chevron_left_rounded, size: 18),
+                label: const Text('上一頁'),
+              ),
             ),
-            icon: const Icon(Icons.chevron_left_rounded, size: 18),
-            label: const Text('上一頁'),
           ),
           const SizedBox(width: AppSpacing.md),
-          InkWell(
+          TvFocusableButton(
             key: const Key('xiaobao_page_indicator'),
+            enabled: _totalPages > 1,
             borderRadius: BorderRadius.circular(AppRadius.control),
-            onTap: _totalPages > 1 ? _showPageJumpDialog : null,
+            onPressed: _totalPages > 1 ? _showPageJumpDialog : () {},
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
@@ -1230,16 +1228,23 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
             ),
           ),
           const SizedBox(width: AppSpacing.md),
-          OutlinedButton.icon(
-            onPressed: _currentPage < _totalPages ? () => goTo(_currentPage + 1) : null,
-            iconAlignment: IconAlignment.end,
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppColors.textPrimary,
-              side: BorderSide(color: _currentPage < _totalPages ? AppColors.borderDefault : AppColors.borderSeparator),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+          TvFocusableButton(
+            enabled: _currentPage < _totalPages,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            onPressed: _currentPage < _totalPages ? () => goTo(_currentPage + 1) : () {},
+            child: ExcludeFocus(
+              child: OutlinedButton.icon(
+                onPressed: _currentPage < _totalPages ? () => goTo(_currentPage + 1) : null,
+                iconAlignment: IconAlignment.end,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppColors.textPrimary,
+                  side: BorderSide(color: _currentPage < _totalPages ? AppColors.borderDefault : AppColors.borderSeparator),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                ),
+                icon: const Icon(Icons.chevron_right_rounded, size: 18),
+                label: const Text('下一頁'),
+              ),
             ),
-            icon: const Icon(Icons.chevron_right_rounded, size: 18),
-            label: const Text('下一頁'),
           ),
         ],
       ),

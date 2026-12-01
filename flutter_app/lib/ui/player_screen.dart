@@ -14,10 +14,12 @@ import '../services/playback_bridge.dart';
 import '../services/playback_history_manager.dart';
 import '../services/settings_manager.dart';
 import '../services/sleep_timer_manager.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
 import 'sleep_timer_sheet.dart';
+import 'tv_focus.dart';
 
 enum VideoScaleMode {
   fit, // 適應 (Fit / Contain)
@@ -125,6 +127,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   bool _showStallFallbackHud = false;
   bool _completionCleanupShownForThisPart = false;
   DateTime? _bufferingStartTime;
+
+  // TV remote / D-pad focus nodes
+  final FocusNode _playerSurfaceFocusNode = FocusNode(debugLabel: 'player_surface');
+  final FocusNode _centerPlayPauseFocusNode = FocusNode(debugLabel: 'player_center_play_pause');
+  final FocusNode _osdBackFocusNode = FocusNode(debugLabel: 'player_osd_back');
+  final FocusNode _errorRetryFocusNode = FocusNode(debugLabel: 'player_error_retry');
+  final FocusNode _unlockFocusNode = FocusNode(debugLabel: 'player_unlock');
 
   void _startEntrySkipIntroTimer() {
     if (_hasStartedEntrySkipIntroTimer || _skipIntroDismissedForThisPart) return;
@@ -239,6 +248,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       if (mounted) setState(() => _currentBrightness = b);
     });
     _initPlayerForPart(_currentPartIndex);
+    _focusOsdEntryIfTv();
   }
 
   CatalogEpisode? get _nextEpisode {
@@ -467,7 +477,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   bool get _shouldEnableAutoPip =>
-      mounted && !_isExiting && _isRouteCurrent && !_isAudioOnlyMode;
+      mounted && !_isExiting && _isRouteCurrent && !_isAudioOnlyMode && !DeviceProfile().isTvDevice;
 
   void _syncAutoPip({bool force = false}) {
     final shouldEnable = _shouldEnableAutoPip;
@@ -601,12 +611,41 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
   }
 
+  void _focusOsdEntryIfTv() {
+    if (!DeviceProfile().isTvDevice) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_showOsd || _isScreenLocked) return;
+      if (!_isLoading && _errorMessage == null && _centerPlayPauseFocusNode.context != null) {
+        _centerPlayPauseFocusNode.requestFocus();
+      } else if (_osdBackFocusNode.context != null) {
+        _osdBackFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _focusPlayerSurface() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _playerSurfaceFocusNode.context != null) {
+        _playerSurfaceFocusNode.requestFocus();
+      }
+    });
+  }
+
+  void _dismissOsd() {
+    _osdTimer?.cancel();
+    if (_showOsd) {
+      setState(() => _showOsd = false);
+    }
+    _focusPlayerSurface();
+  }
+
   void _resetOsdTimer() {
     _osdTimer?.cancel();
     if (_showOsd && (_controller?.value.isPlaying ?? false)) {
       _osdTimer = Timer(const Duration(seconds: 4), () {
         if (mounted && (_controller?.value.isPlaying ?? false)) {
           setState(() => _showOsd = false);
+          _focusPlayerSurface();
         }
       });
     }
@@ -623,6 +662,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         _resetOsdTimer();
       }
     });
+    if (_showOsd) {
+      _focusOsdEntryIfTv();
+    } else {
+      _focusPlayerSurface();
+    }
   }
 
   void _lockScreen() {
@@ -656,6 +700,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _showOsd = true;
     });
     _resetOsdTimer();
+    _focusOsdEntryIfTv();
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
         content: Text('🔓 螢幕已解鎖 (Screen Unlocked)'),
@@ -668,8 +713,18 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _showUnlockPrompt() {
     _unlockHintTimer?.cancel();
     setState(() => _showUnlockHint = true);
+    if (DeviceProfile().isTvDevice) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _isScreenLocked && _showUnlockHint && _unlockFocusNode.context != null) {
+          _unlockFocusNode.requestFocus();
+        }
+      });
+    }
     _unlockHintTimer = Timer(const Duration(seconds: 3), () {
-      if (mounted) setState(() => _showUnlockHint = false);
+      if (mounted) {
+        setState(() => _showUnlockHint = false);
+        _focusPlayerSurface();
+      }
     });
   }
 
@@ -1428,6 +1483,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _controller?.pause();
     } catch (_) {}
     _controller?.dispose();
+    _playerSurfaceFocusNode.dispose();
+    _centerPlayPauseFocusNode.dispose();
+    _osdBackFocusNode.dispose();
+    _errorRetryFocusNode.dispose();
+    _unlockFocusNode.dispose();
     super.dispose();
   }
 
@@ -2064,30 +2124,31 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           ),
           const SizedBox(width: 10),
           // Action Buttons
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFFE50914),
-              foregroundColor: Colors.white,
-              elevation: 0,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
+          TvFocusableButton(
+            focusScale: 1.05,
+            borderRadius: BorderRadius.circular(8),
             onPressed: _proceedAutoPlayNext,
-            child: const Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(Icons.play_arrow, size: 16),
-                SizedBox(width: 2),
-                Text('播放', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-              ],
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: const Color(0xFFE50914),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.play_arrow, color: Colors.white, size: 16),
+                  SizedBox(width: 2),
+                  Text('播放', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                ],
+              ),
             ),
           ),
           const SizedBox(width: 4),
-          IconButton(
+          TvFocusableIconButton(
             tooltip: '取消自動播放',
+            size: 32,
             icon: const Icon(Icons.close, color: Colors.white70, size: 20),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
             onPressed: () => _cancelAutoPlayCountdown(permanentForThisPart: true),
           ),
         ],
@@ -2185,6 +2246,118 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     });
   }
 
+  void _exitPlayerFromRemote() {
+    _handleExitPlayer();
+    if (mounted) {
+      Navigator.of(context).maybePop();
+    }
+  }
+
+  KeyEventResult _handlePlayerKeyEvent(
+    FocusNode node,
+    KeyEvent event,
+    VideoPlayerController? controller,
+  ) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final key = event.logicalKey;
+
+    if (key == LogicalKeyboardKey.mediaPlayPause) {
+      _togglePlayPause();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaPlay) {
+      controller?.play();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaPause) {
+      controller?.pause();
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaRewind) {
+      _seekRelative(-10);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.mediaFastForward) {
+      _seekRelative(10);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.escape ||
+        key == LogicalKeyboardKey.goBack ||
+        key == LogicalKeyboardKey.gameButtonB) {
+      if (DeviceProfile().isTvDevice &&
+          _showOsd &&
+          _errorMessage == null &&
+          !_isScreenLocked) {
+        _dismissOsd();
+        return KeyEventResult.handled;
+      }
+      _exitPlayerFromRemote();
+      return KeyEventResult.handled;
+    }
+
+    if (_showOsd) {
+      _resetOsdTimer();
+    }
+
+    if (_isScreenLocked) {
+      if (!_showUnlockHint) {
+        _showUnlockPrompt();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    final isArrow = key == LogicalKeyboardKey.arrowLeft ||
+        key == LogicalKeyboardKey.arrowRight ||
+        key == LogicalKeyboardKey.arrowUp ||
+        key == LogicalKeyboardKey.arrowDown;
+    final isSelect = key == LogicalKeyboardKey.select ||
+        key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter ||
+        key == LogicalKeyboardKey.gameButtonA ||
+        key == LogicalKeyboardKey.space;
+
+    if (!isArrow && !isSelect) {
+      return KeyEventResult.ignored;
+    }
+
+    // When focus is already on a child button/slider/HUD, let Flutter handle
+    // focus traversal and activation directly.
+    if (!_playerSurfaceFocusNode.hasPrimaryFocus) {
+      return KeyEventResult.ignored;
+    }
+
+    // In TV mode while OSD or Error overlay is open, route D-pad into OSD controls
+    // instead of swallowing arrows for blind seeks.
+    if (DeviceProfile().isTvDevice && (_showOsd || _errorMessage != null)) {
+      if (isArrow) {
+        _focusOsdEntryIfTv();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    // OSD is hidden (or non-TV root surface shortcut compatibility)
+    if (key == LogicalKeyboardKey.arrowLeft) {
+      _seekRelative(-10);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight) {
+      _seekRelative(10);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp || key == LogicalKeyboardKey.arrowDown) {
+      _toggleOsd();
+      return KeyEventResult.handled;
+    }
+    if (isSelect) {
+      _togglePlayPause();
+      return KeyEventResult.handled;
+    }
+    return KeyEventResult.ignored;
+  }
+
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
@@ -2234,32 +2407,25 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       );
     }
 
+    final tvOverscan = DeviceProfile.tvOverscanPadding(context);
+    final shouldInterceptBackForOsd =
+        DeviceProfile().isTvDevice && _showOsd && _errorMessage == null && !_isScreenLocked;
+
     return PopScope(
-      canPop: true,
+      canPop: !shouldInterceptBackForOsd,
       onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && shouldInterceptBackForOsd) {
+          _dismissOsd();
+          return;
+        }
         _handleExitPlayer();
       },
       child: Scaffold(
         backgroundColor: Colors.black,
-        body: CallbackShortcuts(
-          bindings: <ShortcutActivator, VoidCallback>{
-            const SingleActivator(LogicalKeyboardKey.space): _togglePlayPause,
-            const SingleActivator(LogicalKeyboardKey.select): _togglePlayPause,
-            const SingleActivator(LogicalKeyboardKey.enter): _togglePlayPause,
-            const SingleActivator(LogicalKeyboardKey.mediaPlayPause): _togglePlayPause,
-            const SingleActivator(LogicalKeyboardKey.mediaPlay): () => controller?.play(),
-            const SingleActivator(LogicalKeyboardKey.mediaPause): () => controller?.pause(),
-            const SingleActivator(LogicalKeyboardKey.arrowLeft): () => _seekRelative(-10),
-            const SingleActivator(LogicalKeyboardKey.mediaRewind): () => _seekRelative(-10),
-            const SingleActivator(LogicalKeyboardKey.arrowRight): () => _seekRelative(10),
-            const SingleActivator(LogicalKeyboardKey.mediaFastForward): () => _seekRelative(10),
-            const SingleActivator(LogicalKeyboardKey.arrowUp): _toggleOsd,
-            const SingleActivator(LogicalKeyboardKey.arrowDown): _toggleOsd,
-            const SingleActivator(LogicalKeyboardKey.escape): _handleExitPlayer,
-            const SingleActivator(LogicalKeyboardKey.gameButtonB): _handleExitPlayer,
-          },
-        child: Focus(
+        body: Focus(
+          focusNode: _playerSurfaceFocusNode,
           autofocus: true,
+          onKeyEvent: (node, event) => _handlePlayerKeyEvent(node, event, controller),
           child: Listener(
             onPointerDown: _onPointerDown,
             onPointerMove: _onPointerMove,
@@ -2324,19 +2490,33 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             style: const TextStyle(color: Colors.white, fontSize: 14, height: 1.4),
                           ),
                           const SizedBox(height: 18),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFE50914),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                            ),
+                          TvFocusableButton(
+                            focusNode: _errorRetryFocusNode,
+                            autofocus: DeviceProfile().isTvDevice,
+                            focusScale: 1.05,
+                            borderRadius: BorderRadius.circular(8),
                             onPressed: () => _initPlayerForPart(_currentPartIndex, forceLiveResolve: true),
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text(
-                              '重新解析並重試 (Retry)',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontWeight: FontWeight.bold),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFE50914),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: const Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.refresh, color: Colors.white, size: 18),
+                                  SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      '重新解析並重試 (Retry)',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ],
@@ -2443,403 +2623,421 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                   ),
 
                 // Animated OSD Controls
-                AnimatedOpacity(
-                  key: const ValueKey('osd_controls_overlay'),
-                  opacity: (_showOsd && !_isScreenLocked) ? 1.0 : 0.0,
-                  duration: const Duration(milliseconds: 250),
-                  child: IgnorePointer(
-                    ignoring: !_showOsd || _isScreenLocked,
-                    child: Stack(
-                      children: [
-                        // Left-side Floating Lock Button
-                        Positioned(
-                          left: 20,
-                          top: 0,
-                          bottom: 0,
-                          child: Center(
-                            child: Container(
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.black.withValues(alpha: 0.65),
-                                border: Border.all(color: Colors.white24, width: 1),
-                              ),
-                              child: IconButton(
+                ExcludeFocus(
+                  excluding: !_showOsd || _isScreenLocked,
+                  child: AnimatedOpacity(
+                    key: const ValueKey('osd_controls_overlay'),
+                    opacity: (_showOsd && !_isScreenLocked) ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 250),
+                    child: IgnorePointer(
+                      ignoring: !_showOsd || _isScreenLocked,
+                      child: Stack(
+                        children: [
+                          // Left-side Floating Lock Button
+                          Positioned(
+                            left: 20 + tvOverscan.left,
+                            top: 0,
+                            bottom: 0,
+                            child: Center(
+                              child: TvFocusableIconButton(
                                 tooltip: '鎖定螢幕 (防誤觸)',
+                                size: 44,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Colors.black.withValues(alpha: 0.65),
+                                  border: Border.all(color: Colors.white24, width: 1),
+                                ),
                                 icon: const Icon(Icons.lock_open_rounded, color: Colors.white, size: 22),
                                 onPressed: _lockScreen,
                               ),
                             ),
                           ),
-                        ),
-                        // Center Play / Pause Button
-                        if (!_isLoading && _errorMessage == null)
-                          Center(
-                            child: Semantics(
-                              button: true,
-                              label: isPlaying ? '暫停' : '播放',
-                              child: Container(
+                          // Center Play / Pause Button
+                          if (!_isLoading && _errorMessage == null)
+                            Center(
+                              child: TvFocusableIconButton(
+                                key: const ValueKey('center_play_pause_button'),
+                                focusNode: _centerPlayPauseFocusNode,
+                                tooltip: isPlaying ? '暫停' : '播放',
+                                size: 80,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
                                   color: Colors.black.withValues(alpha: 0.55),
                                   border: Border.all(color: Colors.white24, width: 1),
                                 ),
-                                child: IconButton(
-                                  key: const ValueKey('center_play_pause_button'),
-                                  tooltip: isPlaying ? '暫停' : '播放',
-                                  padding: const EdgeInsets.all(14),
-                                  iconSize: 52,
-                                  icon: Icon(
-                                    isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                                    color: Colors.white,
-                                  ),
-                                  onPressed: _togglePlayPause,
+                                icon: Icon(
+                                  isPlaying ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                  color: Colors.white,
+                                  size: 52,
+                                ),
+                                onPressed: _togglePlayPause,
+                              ),
+                            ),
+                          // Top Gradient Header
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            right: 0,
+                            child: Container(
+                              padding: EdgeInsets.fromLTRB(
+                                12 + tvOverscan.left,
+                                12 + tvOverscan.top,
+                                12 + tvOverscan.right,
+                                12,
+                              ),
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [Colors.black.withValues(alpha: 0.85), Colors.transparent],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                ),
+                              ),
+                              child: SafeArea(
+                                bottom: false,
+                                child: LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    final isPortraitOrNarrow = constraints.maxWidth < 600;
+                                    final backBtn = TvFocusableIconButton(
+                                      focusNode: _osdBackFocusNode,
+                                      tooltip: '返回',
+                                      size: 40,
+                                      icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
+                                      onPressed: _exitPlayerFromRemote,
+                                    );
+                                    final titleWidget = Text(
+                                      _currentEpisode.title,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 15,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    );
+
+                                    final secondaryActions = <Widget>[
+                                      // Download Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: isCurPartDownloaded
+                                            ? '已下載'
+                                            : (isCurPartDownloading ? '下載中' : '下載此分段'),
+                                        size: 40,
+                                        icon: isCurPartDownloading
+                                            ? SizedBox(
+                                                width: 22,
+                                                height: 22,
+                                                child: CircularProgressIndicator(
+                                                  value: downloadItem?.progress,
+                                                  strokeWidth: 2.5,
+                                                  color: const Color(0xFFE50914),
+                                                ),
+                                              )
+                                            : Icon(
+                                                isCurPartDownloaded ? Icons.download_done : Icons.download,
+                                                color: isCurPartDownloaded ? const Color(0xFF46D369) : Colors.white,
+                                                size: 22,
+                                              ),
+                                        onPressed: _triggerDownloadCurrentPart,
+                                      ),
+
+                                      // PiP (Picture-in-Picture) Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: '子母畫面 (Picture-in-Picture)',
+                                        size: 40,
+                                        icon: const Icon(Icons.picture_in_picture_alt, color: Colors.white, size: 22),
+                                        onPressed: () {
+                                          if (_isExiting || !_isRouteCurrent) return;
+                                          _pipManager.enterPip(
+                                            isPlaying: _controller?.value.isPlaying ?? false,
+                                          );
+                                        },
+                                      ),
+
+                                      // Aspect Ratio Scale Mode Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: _scaleModeTooltip,
+                                        size: 40,
+                                        icon: Icon(_scaleModeIcon, color: Colors.white, size: 22),
+                                        onPressed: _cycleScaleMode,
+                                      ),
+
+                                      const SizedBox(width: 4),
+
+                                      // Speed Toggle Chip
+                                      TvFocusableButton(
+                                        focusScale: 1.06,
+                                        borderRadius: BorderRadius.circular(14),
+                                        onPressed: _cyclePlaybackSpeed,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                          decoration: BoxDecoration(
+                                            color: Colors.white.withValues(alpha: 0.15),
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(color: Colors.white24),
+                                          ),
+                                          child: Text(
+                                            '${_playbackSpeed}x',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 12,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+
+                                      const SizedBox(width: 4),
+
+                                      // Sleep Timer Button in OSD
+                                      Stack(
+                                        clipBehavior: Clip.none,
+                                        children: [
+                                          TvFocusableIconButton(
+                                            tooltip: _sleepTimerManager.isActive
+                                                ? '睡眠定時器 (剩餘 ${_sleepTimerManager.badgeText})'
+                                                : '睡眠定時器 (Sleep Timer)',
+                                            size: 40,
+                                            icon: Icon(
+                                              _sleepTimerManager.isActive ? Icons.alarm_on : Icons.timer_outlined,
+                                              color: _sleepTimerManager.isActive ? const Color(0xFFE50914) : Colors.white,
+                                              size: 22,
+                                            ),
+                                            onPressed: () => showSleepTimerSheet(context, onTimerChanged: () => setState(() {})),
+                                          ),
+                                          if (_sleepTimerManager.isActive)
+                                            Positioned(
+                                              right: 4,
+                                              top: 6,
+                                              child: IgnorePointer(
+                                                child: Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                                                  decoration: BoxDecoration(
+                                                    color: const Color(0xFFE50914),
+                                                    borderRadius: BorderRadius.circular(8),
+                                                  ),
+                                                  child: Text(
+                                                    _sleepTimerManager.badgeText,
+                                                    style: const TextStyle(
+                                                      color: Colors.white,
+                                                      fontSize: 9,
+                                                      fontWeight: FontWeight.bold,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+
+                                      // Audio-Only Radio Mode Button in OSD (Feature 11)
+                                      TvFocusableIconButton(
+                                        tooltip: _isAudioOnlyMode
+                                            ? '切換回視訊播放模式 (Video)'
+                                            : '切換純音頻聽劇模式 (Audio-Only)',
+                                        size: 40,
+                                        icon: Icon(
+                                          _isAudioOnlyMode ? Icons.headphones : Icons.headphones_outlined,
+                                          color: _isAudioOnlyMode ? const Color(0xFFE50914) : Colors.white,
+                                          size: 22,
+                                        ),
+                                        onPressed: _toggleAudioOnlyMode,
+                                      ),
+
+                                      // Playback Settings Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: '播放偏好設定 (背景播放 / 防止休眠)',
+                                        size: 40,
+                                        icon: const Icon(Icons.tune, color: Colors.white, size: 22),
+                                        onPressed: _showPlaybackSettingsSheet,
+                                      ),
+
+                                      // Favorite Button in OSD (Watch Later)
+                                      ListenableBuilder(
+                                        listenable: _favoritesManager,
+                                        builder: (context, _) {
+                                          final isFav = _favoritesManager.isFavorite(_currentEpisode.id);
+                                          return TvFocusableIconButton(
+                                            tooltip: isFav ? '已收藏 (點擊取消)' : '加入收藏',
+                                            size: 40,
+                                            icon: Icon(
+                                              isFav ? Icons.favorite : Icons.favorite_border,
+                                              color: isFav ? const Color(0xFFE50914) : Colors.white,
+                                              size: 22,
+                                            ),
+                                            onPressed: () async {
+                                              final added = await _favoritesManager.toggleFavorite(_currentEpisode);
+                                              HapticFeedback.lightImpact();
+                                              if (context.mounted) {
+                                                ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                                ScaffoldMessenger.of(context).showSnackBar(
+                                                  SnackBar(
+                                                    content: Text(added ? '❤️ 已加入收藏清單' : '已從收藏清單移除'),
+                                                    duration: const Duration(milliseconds: 1200),
+                                                    behavior: SnackBarBehavior.floating,
+                                                  ),
+                                                );
+                                              }
+                                            },
+                                          );
+                                        },
+                                      ),
+                                    ];
+
+                                    final lockBtn = TvFocusableIconButton(
+                                      tooltip: '鎖定螢幕 (防誤觸)',
+                                      size: 40,
+                                      icon: const Icon(Icons.lock_open_rounded, color: Colors.white, size: 22),
+                                      onPressed: _lockScreen,
+                                    );
+
+                                    if (isPortraitOrNarrow) {
+                                      return Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              backBtn,
+                                              const SizedBox(width: 4),
+                                              Expanded(child: titleWidget),
+                                              lockBtn,
+                                            ],
+                                          ),
+                                          SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(children: secondaryActions),
+                                          ),
+                                        ],
+                                      );
+                                    }
+
+                                    return Row(
+                                      children: [
+                                        backBtn,
+                                        const SizedBox(width: 8),
+                                        Expanded(child: titleWidget),
+                                        ...secondaryActions,
+                                        lockBtn,
+                                      ],
+                                    );
+                                  },
                                 ),
                               ),
                             ),
                           ),
-                        // Top Gradient Header
-                        Positioned(
-                          top: 0,
-                          left: 0,
-                          right: 0,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Colors.black.withValues(alpha: 0.85), Colors.transparent],
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
+
+                          // Bottom Gradient Controls
+                          Positioned(
+                            bottom: 0,
+                            left: 0,
+                            right: 0,
+                            child: Container(
+                              padding: EdgeInsets.fromLTRB(
+                                20 + tvOverscan.left,
+                                16,
+                                20 + tvOverscan.right,
+                                16 + tvOverscan.bottom,
                               ),
-                            ),
-                            child: SafeArea(
-                              bottom: false,
-                              child: LayoutBuilder(
-                                builder: (context, constraints) {
-                                  final isPortraitOrNarrow = constraints.maxWidth < 600;
-                                  final backBtn = IconButton(
-                                    icon: const Icon(Icons.arrow_back, color: Colors.white, size: 24),
-                                    onPressed: () {
-                                      _handleExitPlayer();
-                                      if (mounted) {
-                                        Navigator.of(context).maybePop();
-                                      }
-                                    },
-                                  );
-                                  final titleWidget = Text(
-                                    _currentEpisode.title,
-                                    style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  );
-
-                                  final secondaryActions = <Widget>[
-                                    // Download Button in OSD
-                                    IconButton(
-                                      tooltip: isCurPartDownloaded
-                                          ? '已下載'
-                                          : (isCurPartDownloading ? '下載中' : '下載此分段'),
-                                      icon: isCurPartDownloading
-                                          ? SizedBox(
-                                              width: 22,
-                                              height: 22,
-                                              child: CircularProgressIndicator(
-                                                value: downloadItem?.progress,
-                                                strokeWidth: 2.5,
-                                                color: const Color(0xFFE50914),
-                                              ),
-                                            )
-                                          : Icon(
-                                              isCurPartDownloaded ? Icons.download_done : Icons.download,
-                                              color: isCurPartDownloaded ? const Color(0xFF46D369) : Colors.white,
-                                              size: 22,
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  colors: [Colors.transparent, Colors.black.withValues(alpha: 0.92)],
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                ),
+                              ),
+                              child: SafeArea(
+                                top: false,
+                                bottom: true,
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    // Parts Selector
+                                    if (parts.length > 1) ...[
+                                      SingleChildScrollView(
+                                        scrollDirection: Axis.horizontal,
+                                        child: Row(
+                                          children: [
+                                            const Text(
+                                              '分段 (Parts):',
+                                              style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
                                             ),
-                                      onPressed: _triggerDownloadCurrentPart,
-                                    ),
-
-                                    // PiP (Picture-in-Picture) Button in OSD
-                                    IconButton(
-                                      tooltip: '子母畫面 (Picture-in-Picture)',
-                                      icon: const Icon(Icons.picture_in_picture_alt, color: Colors.white, size: 22),
-                                      onPressed: () {
-                                        if (_isExiting || !_isRouteCurrent) return;
-                                        _pipManager.enterPip(
-                                          isPlaying: _controller?.value.isPlaying ?? false,
-                                        );
-                                      },
-                                    ),
-
-                                    // Aspect Ratio Scale Mode Button in OSD
-                                    IconButton(
-                                      tooltip: _scaleModeTooltip,
-                                      icon: Icon(_scaleModeIcon, color: Colors.white, size: 22),
-                                      onPressed: _cycleScaleMode,
-                                    ),
-
-                                    const SizedBox(width: 4),
-
-                                    // Speed Toggle Chip
-                                    GestureDetector(
-                                      onTap: _cyclePlaybackSpeed,
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withValues(alpha: 0.15),
-                                          borderRadius: BorderRadius.circular(14),
-                                          border: Border.all(color: Colors.white24),
-                                        ),
-                                        child: Text(
-                                          '${_playbackSpeed}x',
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontWeight: FontWeight.bold,
-                                            fontSize: 12,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-
-                                    const SizedBox(width: 4),
-
-                                    // Sleep Timer Button in OSD
-                                    Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        IconButton(
-                                          tooltip: _sleepTimerManager.isActive
-                                              ? '睡眠定時器 (剩餘 ${_sleepTimerManager.badgeText})'
-                                              : '睡眠定時器 (Sleep Timer)',
-                                          icon: Icon(
-                                            _sleepTimerManager.isActive ? Icons.alarm_on : Icons.timer_outlined,
-                                            color: _sleepTimerManager.isActive ? const Color(0xFFE50914) : Colors.white,
-                                            size: 22,
-                                          ),
-                                          onPressed: () => showSleepTimerSheet(context, onTimerChanged: () => setState(() {})),
-                                        ),
-                                        if (_sleepTimerManager.isActive)
-                                          Positioned(
-                                            right: 4,
-                                            top: 6,
-                                            child: Container(
-                                              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFE50914),
-                                                borderRadius: BorderRadius.circular(8),
-                                              ),
-                                              child: Text(
-                                                _sleepTimerManager.badgeText,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 9,
-                                                  fontWeight: FontWeight.bold,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                      ],
-                                    ),
-
-                                    // Audio-Only Radio Mode Button in OSD (Feature 11)
-                                    IconButton(
-                                      tooltip: _isAudioOnlyMode
-                                          ? '切換回視訊播放模式 (Video)'
-                                          : '切換純音頻聽劇模式 (Audio-Only)',
-                                      icon: Icon(
-                                        _isAudioOnlyMode ? Icons.headphones : Icons.headphones_outlined,
-                                        color: _isAudioOnlyMode ? const Color(0xFFE50914) : Colors.white,
-                                        size: 22,
-                                      ),
-                                      onPressed: _toggleAudioOnlyMode,
-                                    ),
-
-                                    // Playback Settings Button in OSD
-                                    IconButton(
-                                      tooltip: '播放偏好設定 (背景播放 / 防止休眠)',
-                                      icon: const Icon(Icons.tune, color: Colors.white, size: 22),
-                                      onPressed: _showPlaybackSettingsSheet,
-                                    ),
-
-                                    // Favorite Button in OSD (Watch Later)
-                                    ListenableBuilder(
-                                      listenable: _favoritesManager,
-                                      builder: (context, _) {
-                                        final isFav = _favoritesManager.isFavorite(_currentEpisode.id);
-                                        return IconButton(
-                                          tooltip: isFav ? '已收藏 (點擊取消)' : '加入收藏',
-                                          icon: Icon(
-                                            isFav ? Icons.favorite : Icons.favorite_border,
-                                            color: isFav ? const Color(0xFFE50914) : Colors.white,
-                                            size: 22,
-                                          ),
-                                          onPressed: () async {
-                                            final added = await _favoritesManager.toggleFavorite(_currentEpisode);
-                                            HapticFeedback.lightImpact();
-                                            if (context.mounted) {
-                                              ScaffoldMessenger.of(context).removeCurrentSnackBar();
-                                              ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(added ? '❤️ 已加入收藏清單' : '已從收藏清單移除'),
-                                                  duration: const Duration(milliseconds: 1200),
-                                                  behavior: SnackBarBehavior.floating,
+                                            const SizedBox(width: 8),
+                                            ...List.generate(parts.length, (idx) {
+                                              final p = parts[idx];
+                                              final isSelected = idx == _currentPartIndex;
+                                              return Padding(
+                                                padding: const EdgeInsets.only(right: 8.0),
+                                                child: TvFocusableButton(
+                                                  focusScale: 1.05,
+                                                  borderRadius: BorderRadius.circular(4),
+                                                  onPressed: () => _switchPart(idx),
+                                                  child: Container(
+                                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                                                    decoration: BoxDecoration(
+                                                      color: isSelected
+                                                          ? const Color(0xFFE50914)
+                                                          : Colors.white.withValues(alpha: 0.15),
+                                                      borderRadius: BorderRadius.circular(4),
+                                                      border: Border.all(
+                                                        color: isSelected ? const Color(0xFFE50914) : Colors.white24,
+                                                      ),
+                                                    ),
+                                                    child: Text(
+                                                      p.label,
+                                                      style: TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 12,
+                                                        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                                      ),
+                                                    ),
+                                                  ),
                                                 ),
                                               );
-                                            }
-                                          },
-                                        );
-                                      },
-                                    ),
-                                  ];
-
-                                  final lockBtn = IconButton(
-                                    tooltip: '鎖定螢幕 (防誤觸)',
-                                    icon: const Icon(Icons.lock_open_rounded, color: Colors.white, size: 22),
-                                    onPressed: _lockScreen,
-                                  );
-
-                                  if (isPortraitOrNarrow) {
-                                    return Column(
-                                      mainAxisSize: MainAxisSize.min,
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            backBtn,
-                                            const SizedBox(width: 4),
-                                            Expanded(child: titleWidget),
-                                            lockBtn,
+                                            }),
                                           ],
                                         ),
-                                        SingleChildScrollView(
-                                          scrollDirection: Axis.horizontal,
-                                          child: Row(children: secondaryActions),
-                                        ),
-                                      ],
-                                    );
-                                  }
-
-                                  return Row(
-                                    children: [
-                                      backBtn,
-                                      const SizedBox(width: 8),
-                                      Expanded(child: titleWidget),
-                                      ...secondaryActions,
-                                      lockBtn,
+                                      ),
+                                      const SizedBox(height: 12),
                                     ],
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                        ),
 
-                        // Bottom Gradient Controls
-                        Positioned(
-                          bottom: 0,
-                          left: 0,
-                          right: 0,
-                          child: Container(
-                            padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: [Colors.transparent, Colors.black.withValues(alpha: 0.92)],
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                              ),
-                            ),
-                            child: SafeArea(
-                              top: false,
-                              bottom: true,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  // Parts Selector
-                                  if (parts.length > 1) ...[
-                                    SingleChildScrollView(
-                                      scrollDirection: Axis.horizontal,
-                                      child: Row(
-                                        children: [
-                                          const Text(
-                                            '分段 (Parts):',
-                                            style: TextStyle(color: Colors.white70, fontSize: 12, fontWeight: FontWeight.bold),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          ...List.generate(parts.length, (idx) {
-                                            final p = parts[idx];
-                                            final isSelected = idx == _currentPartIndex;
-                                            return Padding(
-                                              padding: const EdgeInsets.only(right: 8.0),
-                                              child: InkWell(
-                                                borderRadius: BorderRadius.circular(4),
-                                                onTap: () => _switchPart(idx),
-                                                child: Container(
-                                                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                                                  decoration: BoxDecoration(
-                                                    color: isSelected
-                                                        ? const Color(0xFFE50914)
-                                                        : Colors.white.withValues(alpha: 0.15),
-                                                    borderRadius: BorderRadius.circular(4),
-                                                    border: Border.all(
-                                                      color: isSelected ? const Color(0xFFE50914) : Colors.white24,
-                                                    ),
-                                                  ),
-                                                  child: Text(
-                                                    p.label,
-                                                    style: TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 12,
-                                                      fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            );
-                                          }),
-                                        ],
+                                    // Seek Progress Slider
+                                    SliderTheme(
+                                      data: SliderTheme.of(context).copyWith(
+                                        activeTrackColor: const Color(0xFFE50914),
+                                        inactiveTrackColor: Colors.white24,
+                                        thumbColor: const Color(0xFFE50914),
+                                        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                                        trackHeight: 3.0,
+                                        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+                                      ),
+                                      child: Slider(
+                                        value: progress,
+                                        onChanged: (val) {
+                                          if (duration > Duration.zero) {
+                                            final targetMs = (val * duration.inMilliseconds).round();
+                                            _safeSeekTo(_controller, Duration(milliseconds: targetMs));
+                                            _resetOsdTimer();
+                                          }
+                                        },
                                       ),
                                     ),
-                                    const SizedBox(height: 12),
+
+                                    // Playback Time Row
+                                    Text(
+                                      '${_formatDuration(position)} / ${_formatDuration(duration)}',
+                                      key: const ValueKey('player_time_display'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: Colors.white70, fontSize: 13, fontFamily: 'monospace'),
+                                    ),
                                   ],
-
-                                  // Seek Progress Slider
-                                  SliderTheme(
-                                    data: SliderTheme.of(context).copyWith(
-                                      activeTrackColor: const Color(0xFFE50914),
-                                      inactiveTrackColor: Colors.white24,
-                                      thumbColor: const Color(0xFFE50914),
-                                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-                                      trackHeight: 3.0,
-                                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
-                                    ),
-                                    child: Slider(
-                                      value: progress,
-                                      onChanged: (val) {
-                                        if (duration > Duration.zero) {
-                                          final targetMs = (val * duration.inMilliseconds).round();
-                                          _safeSeekTo(_controller, Duration(milliseconds: targetMs));
-                                          _resetOsdTimer();
-                                        }
-                                      },
-                                    ),
-                                  ),
-
-                                  // Playback Time Row
-                                  Text(
-                                    '${_formatDuration(position)} / ${_formatDuration(duration)}',
-                                    key: const ValueKey('player_time_display'),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(color: Colors.white70, fontSize: 13, fontFamily: 'monospace'),
-                                  ),
-                                ],
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2847,9 +3045,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 // Floating Auto-Play Next Part/Episode Countdown HUD
                 if (_showAutoPlayHud && !_isScreenLocked)
                   Positioned(
-                    bottom: _showOsd ? 110 : 36,
-                    left: 20,
-                    right: 20,
+                    bottom: (_showOsd ? 110 : 36) + tvOverscan.bottom,
+                    left: 20 + tvOverscan.left,
+                    right: 20 + tvOverscan.right,
                     child: Align(
                       alignment: Alignment.bottomRight,
                       child: _buildAutoPlayHud(),
@@ -2859,38 +3057,36 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 // Floating Skip Intro Pill (Feature 12)
                 if (_canShowSkipIntro && !_showAutoPlayHud)
                   Positioned(
-                    bottom: _showOsd ? 110 : 36,
-                    right: 20,
-                    child: Material(
-                      color: Colors.transparent,
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(20),
-                        onTap: _skipIntro,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.82),
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(color: Colors.white30, width: 1),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black54, blurRadius: 8, spreadRadius: 1),
-                            ],
-                          ),
-                          child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                '跳過片頭 (30s)',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.bold,
-                                ),
+                    bottom: (_showOsd ? 110 : 36) + tvOverscan.bottom,
+                    right: 20 + tvOverscan.right,
+                    child: TvFocusableButton(
+                      focusScale: 1.06,
+                      borderRadius: BorderRadius.circular(20),
+                      onPressed: _skipIntro,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.82),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(color: Colors.white30, width: 1),
+                          boxShadow: const [
+                            BoxShadow(color: Colors.black54, blurRadius: 8, spreadRadius: 1),
+                          ],
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '跳過片頭 (30s)',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
                               ),
-                              SizedBox(width: 4),
-                              Icon(Icons.fast_forward, color: Color(0xFFE50914), size: 16),
-                            ],
-                          ),
+                            ),
+                            SizedBox(width: 4),
+                            Icon(Icons.fast_forward, color: Color(0xFFE50914), size: 16),
+                          ],
                         ),
                       ),
                     ),
@@ -2899,9 +3095,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 // Smart Buffering Stall / CDN Fallback HUD (Feature 12)
                 if (_showStallFallbackHud && !_isScreenLocked)
                   Positioned(
-                    top: 50,
-                    left: 24,
-                    right: 24,
+                    top: 50 + tvOverscan.top,
+                    left: 24 + tvOverscan.left,
+                    right: 24 + tvOverscan.right,
                     child: Center(
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -2923,26 +3119,30 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                               style: TextStyle(color: Colors.white, fontSize: 12),
                             ),
                             const SizedBox(width: 10),
-                            ElevatedButton(
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: const Color(0xFFE50914),
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                minimumSize: Size.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                              ),
+                            TvFocusableButton(
+                              focusScale: 1.05,
+                              borderRadius: BorderRadius.circular(12),
                               onPressed: () {
                                 setState(() => _showStallFallbackHud = false);
                                 _initPlayerForPart(_currentPartIndex, forceLiveResolve: true);
                               },
-                              child: const Text('⚡ 換線重試', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE50914),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: const Text(
+                                  '⚡ 換線重試',
+                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                ),
+                              ),
                             ),
                             const SizedBox(width: 4),
-                            IconButton(
+                            TvFocusableIconButton(
+                              tooltip: '關閉提示',
+                              size: 28,
                               icon: const Icon(Icons.close, size: 16, color: Colors.white60),
-                              padding: EdgeInsets.zero,
-                              constraints: const BoxConstraints(),
                               onPressed: () => setState(() => _showStallFallbackHud = false),
                             ),
                           ],
@@ -2953,20 +3153,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
                 // Screen Locked Unlock Hint Overlay
                 if (_isScreenLocked)
-                  AnimatedOpacity(
-                    opacity: _showUnlockHint ? 1.0 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    child: IgnorePointer(
-                      ignoring: !_showUnlockHint,
-                      child: Stack(
-                        children: [
-                          // Center Floating Unlock Capsule
-                          Center(
-                            child: Material(
-                              color: Colors.transparent,
-                              child: InkWell(
+                  ExcludeFocus(
+                    excluding: !_showUnlockHint,
+                    child: AnimatedOpacity(
+                      opacity: _showUnlockHint ? 1.0 : 0.0,
+                      duration: const Duration(milliseconds: 200),
+                      child: IgnorePointer(
+                        ignoring: !_showUnlockHint,
+                        child: Stack(
+                          children: [
+                            // Center Floating Unlock Capsule
+                            Center(
+                              child: TvFocusableButton(
+                                focusNode: _unlockFocusNode,
+                                focusScale: 1.05,
                                 borderRadius: BorderRadius.circular(30),
-                                onTap: _unlockScreen,
+                                onPressed: _unlockScreen,
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
                                   decoration: BoxDecoration(
@@ -3000,29 +3202,28 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                 ),
                               ),
                             ),
-                          ),
 
-                          // Left-side Floating Unlock Button
-                          Positioned(
-                            left: 20,
-                            top: 0,
-                            bottom: 0,
-                            child: Center(
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.black.withValues(alpha: 0.8),
-                                  border: Border.all(color: const Color(0xFFE50914), width: 1.5),
-                                ),
-                                child: IconButton(
+                            // Left-side Floating Unlock Button
+                            Positioned(
+                              left: 20 + tvOverscan.left,
+                              top: 0,
+                              bottom: 0,
+                              child: Center(
+                                child: TvFocusableIconButton(
                                   tooltip: '解除螢幕鎖定',
+                                  size: 46,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Colors.black.withValues(alpha: 0.8),
+                                    border: Border.all(color: const Color(0xFFE50914), width: 1.5),
+                                  ),
                                   icon: const Icon(Icons.lock_rounded, color: Color(0xFFE50914), size: 24),
                                   onPressed: _unlockScreen,
                                 ),
                               ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -3032,8 +3233,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         ),
       ),
     ),
-  ),
-);
+  );
 }
 
   String _formatDuration(Duration d) {

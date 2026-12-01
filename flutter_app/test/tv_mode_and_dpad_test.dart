@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:video_player/video_player.dart';
 import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/main.dart';
@@ -9,6 +10,37 @@ import 'package:dtvsteams/services/tv_mode_service.dart';
 import 'package:dtvsteams/services/update_manager.dart';
 import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/media_library_row.dart';
+import 'package:dtvsteams/ui/player_screen.dart';
+
+class _FakeTvVideoPlayerController extends VideoPlayerController {
+  _FakeTvVideoPlayerController()
+      : super.networkUrl(Uri.parse('https://example.com/tv-test.mp4')) {
+    value = VideoPlayerValue(
+      duration: const Duration(minutes: 30),
+      size: const Size(1280, 720),
+      position: const Duration(seconds: 20),
+      isInitialized: true,
+      isPlaying: false,
+    );
+  }
+
+  @override
+  Future<void> initialize() async {}
+  @override
+  Future<void> play() async {
+    value = value.copyWith(isPlaying: true);
+  }
+  @override
+  Future<void> pause() async {
+    value = value.copyWith(isPlaying: false);
+  }
+  @override
+  Future<void> seekTo(Duration position) async {
+    value = value.copyWith(position: position);
+  }
+  @override
+  Future<void> setPlaybackSpeed(double speed) async {}
+}
 
 void main() {
   final sampleEpisodes = [
@@ -234,5 +266,187 @@ void main() {
     ];
     expect(UpdateManager.selectReleaseApkAsset(mockAssets, isTv: false).$1, 'https://example.com/mobile-release.apk');
     expect(UpdateManager.selectReleaseApkAsset(mockAssets, isTv: true).$1, 'https://example.com/tv-release.apk');
+
+    final audioSvc = File('android/app/src/main/kotlin/com/dtvsteams/dtvsteams/BackgroundAudioService.kt').readAsStringSync();
+    expect(audioSvc, contains('getLeanbackLaunchIntentForPackage'));
+    final dlSvc = File('android/app/src/main/kotlin/com/dtvsteams/dtvsteams/BackgroundDownloadService.kt').readAsStringSync();
+    expect(dlSvc, contains('getLeanbackLaunchIntentForPackage'));
+  });
+
+  testWidgets('TvFocusableSearchField guards TextField focus in TV mode until Select/Enter, and Escape exits edit mode', (tester) async {
+    DeviceProfile().setTvOverrideForTest(true);
+    final controller = TextEditingController();
+    final textFocus = FocusNode();
+    addTearDown(() {
+      controller.dispose();
+      textFocus.dispose();
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Padding(
+            padding: const EdgeInsets.all(16),
+            child: TvFocusableSearchField(
+              controller: controller,
+              focusNode: textFocus,
+              decoration: const InputDecoration(hintText: '搜尋節目'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Before activating, TextField is readOnly and cannot steal D-pad focus
+    TextField tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.readOnly, true);
+    expect(textFocus.hasFocus, false);
+
+    // Focus the search bar wrapper and press Select to start typing
+    final focusWidget = tester.widget<Focus>(
+      find.descendant(
+        of: find.byType(TvFocusableButton),
+        matching: find.byType(Focus),
+      ).first,
+    );
+    expect(focusWidget.focusNode, isNotNull);
+    focusWidget.focusNode!.requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+
+    tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.readOnly, false);
+    expect(textFocus.hasFocus, true);
+
+    // Pressing Escape exits editing mode back to the search wrapper
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    tf = tester.widget<TextField>(find.byType(TextField));
+    expect(tf.readOnly, true);
+    expect(textFocus.hasFocus, false);
+  });
+
+  testWidgets('TvFocusableIconButton exposes a single focus stop without nested IconButton', (tester) async {
+    int tapped = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TvFocusableIconButton(
+            autofocus: true,
+            tooltip: '單一焦點測試',
+            icon: const Icon(Icons.settings),
+            onPressed: () => tapped++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byType(IconButton), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pump();
+    expect(tapped, 1);
+  });
+
+  testWidgets('NativePlayerScreen on TV disables auto-PiP, dismisses OSD first on Escape, and pops on second Escape', (tester) async {
+    DeviceProfile().setTvOverrideForTest(true);
+    const pipChannel = MethodChannel('com.dtvsteams.dtvsteams/pip');
+    final List<MethodCall> pipCalls = [];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pipChannel, (MethodCall call) async {
+      pipCalls.add(call);
+      if (call.method == 'isPipSupported') return true;
+      if (call.method == 'setAutoPip') return true;
+      return null;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pipChannel, null);
+    });
+
+    final fakeController = _FakeTvVideoPlayerController();
+    addTearDown(fakeController.dispose);
+
+    final testEp = CatalogEpisode(
+      id: 'https://example.com/tv_player_test',
+      title: 'TV 遙控器測試集數',
+      date: '2026-12-01',
+      url: 'https://example.com/tv_player_test',
+      parts: [
+        CatalogPart(
+          label: 'Part 1',
+          url: 'https://example.com/part1',
+          streamUrl: 'https://example.com/stream.m3u8',
+        ),
+      ],
+    );
+
+    bool popped = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (ctx) => Scaffold(
+            body: ElevatedButton(
+              onPressed: () {
+                Navigator.of(ctx).push(
+                  MaterialPageRoute(
+                    builder: (_) => NativePlayerScreen(
+                      episode: testEp,
+                      testController: fakeController,
+                    ),
+                  ),
+                ).then((_) => popped = true);
+              },
+              child: const Text('Launch TV Player'),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Launch TV Player'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NativePlayerScreen), findsOneWidget);
+    // Auto-PiP must stay disabled in TV mode
+    expect(
+      pipCalls.any((c) => c.method == 'setAutoPip' && c.arguments['enabled'] == true),
+      isFalse,
+    );
+
+    // OSD starts visible -> first Escape dismisses OSD without popping route
+    AnimatedOpacity osdOpacity = tester.widget<AnimatedOpacity>(
+      find.byKey(const ValueKey('osd_controls_overlay')),
+    );
+    expect(osdOpacity.opacity, 1.0);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(popped, isFalse);
+    expect(find.byType(NativePlayerScreen), findsOneWidget);
+    osdOpacity = tester.widget<AnimatedOpacity>(
+      find.byKey(const ValueKey('osd_controls_overlay')),
+    );
+    expect(osdOpacity.opacity, 0.0);
+
+    // While OSD is hidden, D-pad Right seeks +10s
+    expect(fakeController.value.position, const Duration(seconds: 20));
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(fakeController.value.position, const Duration(seconds: 30));
+
+    // Wait out seek feedback timer (700ms)
+    await tester.pump(const Duration(milliseconds: 800));
+
+    // Second Escape when OSD is hidden exits the player route cleanly
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    expect(popped, isTrue);
+    expect(find.byType(NativePlayerScreen), findsNothing);
   });
 }

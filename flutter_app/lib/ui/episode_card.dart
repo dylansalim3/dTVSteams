@@ -73,6 +73,7 @@ class TripleCircleDownloadButton extends StatelessWidget {
     final anyFailed = isFailedList.any((f) => f);
 
     return TvFocusableButton(
+      borderRadius: BorderRadius.circular(AppCardTokens.actionHitSize / 2),
       onPressed: onTap,
       child: Tooltip(
         message: allDownloaded
@@ -83,36 +84,27 @@ class TripleCircleDownloadButton extends StatelessWidget {
         child: SizedBox(
           width: AppCardTokens.actionHitSize,
           height: AppCardTokens.actionHitSize,
-          child: Material(
-            color: Colors.transparent,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              customBorder: const CircleBorder(),
-              onTap: onTap,
-              child: Center(
-                child: Container(
-                  width: AppCardTokens.actionVisualSize,
-                  height: AppCardTokens.actionVisualSize,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: AppColors.actionCircleBg,
-                    shape: BoxShape.circle,
-                  ),
-                  child: CustomPaint(
-                    size: const Size(30, 30),
-                    painter: TripleRingPainter(
-                      progresses: progresses,
-                      isDownloading: isDownloadingList,
-                      isDownloaded: isDownloadedList,
-                      isFailed: isFailedList,
-                      allDownloaded: allDownloaded,
-                      anyDownloading: anyDownloading,
-                      anyFailed: anyFailed,
-                      themeId: AppColors.activeTheme.id,
-                      brightness: AppColors.brightness,
-                    ),
-                  ),
+          child: Center(
+            child: Container(
+              width: AppCardTokens.actionVisualSize,
+              height: AppCardTokens.actionVisualSize,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: AppColors.actionCircleBg,
+                shape: BoxShape.circle,
+              ),
+              child: CustomPaint(
+                size: const Size(30, 30),
+                painter: TripleRingPainter(
+                  progresses: progresses,
+                  isDownloading: isDownloadingList,
+                  isDownloaded: isDownloadedList,
+                  isFailed: isFailedList,
+                  allDownloaded: allDownloaded,
+                  anyDownloading: anyDownloading,
+                  anyFailed: anyFailed,
+                  themeId: AppColors.activeTheme.id,
+                  brightness: AppColors.brightness,
                 ),
               ),
             ),
@@ -1010,40 +1002,32 @@ class YouTubeEpisodeCard extends StatelessWidget {
               final playButton = Padding(
                     padding: const EdgeInsets.only(right: AppSpacing.sm),
                     child: TvFocusableButton(
+                      borderRadius: BorderRadius.circular(AppCardTokens.actionHitSize / 2),
                       onPressed: cardTapHandler,
                       child: Tooltip(
                         message: onDetailTapped != null ? '查看節目詳情' : '播放節目',
                         child: SizedBox(
                           width: AppCardTokens.actionHitSize,
                           height: AppCardTokens.actionHitSize,
-                          child: Material(
-                            color: Colors.transparent,
-                            shape: const CircleBorder(),
-                            clipBehavior: Clip.antiAlias,
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: cardTapHandler,
-                              child: Center(
-                                child: Container(
-                                  width: AppCardTokens.actionVisualSize,
-                                  height: AppCardTokens.actionVisualSize,
-                                  decoration: BoxDecoration(
-                                    color: downloadedParts > 0
-                                        ? AppColors.success.withValues(alpha: 0.15)
-                                        : AppColors.accent.withValues(alpha: 0.15),
-                                    shape: BoxShape.circle,
-                                    border: Border.all(
-                                      color: downloadedParts > 0
-                                          ? AppColors.success.withValues(alpha: 0.5)
-                                          : AppColors.accent.withValues(alpha: 0.4),
-                                    ),
-                                  ),
-                                  child: Icon(
-                                    onDetailTapped != null ? Icons.movie_outlined : Icons.play_arrow,
-                                    color: downloadedParts > 0 ? AppColors.success : AppColors.accent,
-                                    size: 20,
-                                  ),
+                          child: Center(
+                            child: Container(
+                              width: AppCardTokens.actionVisualSize,
+                              height: AppCardTokens.actionVisualSize,
+                              decoration: BoxDecoration(
+                                color: downloadedParts > 0
+                                    ? AppColors.success.withValues(alpha: 0.15)
+                                    : AppColors.accent.withValues(alpha: 0.15),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: downloadedParts > 0
+                                      ? AppColors.success.withValues(alpha: 0.5)
+                                      : AppColors.accent.withValues(alpha: 0.4),
                                 ),
+                              ),
+                              child: Icon(
+                                onDetailTapped != null ? Icons.movie_outlined : Icons.play_arrow,
+                                color: downloadedParts > 0 ? AppColors.success : AppColors.accent,
+                                size: 20,
                               ),
                             ),
                           ),
@@ -1494,39 +1478,27 @@ class YouTubeEpisodeCard extends StatelessWidget {
       size: AppCardTokens.actionIconSize,
     );
 
-    return SizedBox(
-      width: AppCardTokens.actionHitSize,
-      height: AppCardTokens.actionHitSize,
-      child: IconButton(
-        tooltip: tooltip,
-        padding: EdgeInsets.zero,
-        constraints: const BoxConstraints.tightFor(
-          width: AppCardTokens.actionHitSize,
-          height: AppCardTokens.actionHitSize,
-        ),
-        style: IconButton.styleFrom(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-          shape: const CircleBorder(),
-        ),
-        icon: Container(
-          width: AppCardTokens.actionVisualSize,
-          height: AppCardTokens.actionVisualSize,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: AppColors.actionCircleBg,
-            shape: BoxShape.circle,
-          ),
-          child: animateIconSwap
-              ? AnimatedSwitcher(
-                  duration: AppDurations.fast,
-                  switchInCurve: Curves.easeOut,
-                  switchOutCurve: Curves.easeOut,
-                  child: iconWidget,
-                )
-              : iconWidget,
-        ),
-        onPressed: onPressed,
+    return TvFocusableIconButton(
+      tooltip: tooltip,
+      size: AppCardTokens.actionHitSize,
+      decoration: BoxDecoration(
+        color: AppColors.actionCircleBg,
+        shape: BoxShape.circle,
       ),
+      icon: Container(
+        width: AppCardTokens.actionVisualSize,
+        height: AppCardTokens.actionVisualSize,
+        alignment: Alignment.center,
+        child: animateIconSwap
+            ? AnimatedSwitcher(
+                duration: AppDurations.fast,
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeOut,
+                child: iconWidget,
+              )
+            : iconWidget,
+      ),
+      onPressed: onPressed,
     );
   }
 }

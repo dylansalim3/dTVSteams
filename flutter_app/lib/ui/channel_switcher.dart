@@ -31,20 +31,11 @@ class BrandChannelNavbarLeft extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (onBack != null) ...[
-            IconButton(
-              padding: EdgeInsets.zero,
-              constraints: BoxConstraints(
-                minWidth: isCompact ? 28 : 32,
-                minHeight: isCompact ? 28 : 32,
-              ),
-              style: IconButton.styleFrom(
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                minimumSize: Size.zero,
-              ),
-              icon: Icon(Icons.arrow_back_ios_new_rounded, size: 17, color: AppColors.textPrimary),
+            TvFocusableIconButton(
+              size: isCompact ? 32 : 36,
               tooltip: '返回',
-              onPressed: onBack,
+              icon: Icon(Icons.arrow_back_ios_new_rounded, size: 17, color: AppColors.textPrimary),
+              onPressed: onBack!,
             ),
             const SizedBox(width: 2),
           ],
@@ -206,7 +197,9 @@ Future<void> showUnifiedChannelPicker({
                           ],
                         ),
                       ),
-                      IconButton(
+                      TvFocusableIconButton(
+                        tooltip: '關閉',
+                        size: 36,
                         icon: Icon(Icons.close_rounded, color: AppColors.textSecondary, size: 20),
                         onPressed: () => Navigator.pop(ctx),
                       ),

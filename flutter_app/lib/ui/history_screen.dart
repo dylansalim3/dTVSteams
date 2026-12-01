@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
 import '../services/playback_history_manager.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'media_library_row.dart';
+import 'tv_focus.dart';
 
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key});
@@ -75,16 +77,20 @@ class _HistoryScreenState extends State<HistoryScreen> {
         ),
         actions: [
           if (records.isNotEmpty)
-            IconButton(
+            TvFocusableIconButton(
               icon: Icon(Icons.delete_sweep_outlined, color: AppColors.textSecondary),
               tooltip: '清空歷史紀錄',
               onPressed: () => HistoryBody.confirmClearAll(context, _historyManager),
             ),
+          const SizedBox(width: 8),
         ],
       ),
-      body: const SafeArea(
+      body: SafeArea(
         top: false,
-        child: HistoryBody(),
+        child: Padding(
+          padding: DeviceProfile.tvOverscanPadding(context),
+          child: const HistoryBody(),
+        ),
       ),
     ),
     );
@@ -295,23 +301,29 @@ class _HistoryBodyState extends State<HistoryBody> {
               ),
             ),
             const SizedBox(height: AppSpacing.lg),
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppColors.accent,
-                foregroundColor: AppColors.onAccent,
-                elevation: 0,
-                minimumSize: const Size(0, 44),
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(AppRadius.control),
+            TvFocusableButton(
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              onPressed: () => Navigator.of(context).pop(),
+              child: ExcludeFocus(
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.accent,
+                    foregroundColor: AppColors.onAccent,
+                    elevation: 0,
+                    minimumSize: const Size(0, 44),
+                    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                    ),
+                  ),
+                  icon: const Icon(Icons.explore_outlined, size: 18),
+                  label: Text(
+                    isScoped ? '返回瀏覽$scopedName' : '開始探索節目',
+                    style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
+                  ),
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
               ),
-              icon: const Icon(Icons.explore_outlined, size: 18),
-              label: Text(
-                isScoped ? '返回瀏覽$scopedName' : '開始探索節目',
-                style: AppType.bodyMedium.copyWith(color: AppColors.onAccent),
-              ),
-              onPressed: () => Navigator.of(context).pop(),
             ),
           ],
         ),

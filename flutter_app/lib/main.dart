@@ -651,57 +651,32 @@ class _HomeScreenState extends State<HomeScreen> {
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            TvFocusableButton(
+                            TvFocusableIconButton(
+                              size: btnConstraints.minWidth,
+                              tooltip: '下載庫',
+                              icon: Icon(
+                                Icons.folder_special,
+                                size: 20,
+                                color: (activeCount > 0 || downloadedCount > 0)
+                                    ? AppColors.accentForeground
+                                    : AppColors.textSecondary,
+                              ),
                               onPressed: _openDownloads,
-                              child: SizedBox(
-                                width: btnConstraints.minWidth,
-                                height: btnConstraints.minHeight,
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    minimumSize: Size.zero,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  constraints: btnConstraints,
-                                  icon: Icon(
-                                    Icons.folder_special,
-                                    size: 20,
-                                    color: (activeCount > 0 || downloadedCount > 0)
-                                        ? AppColors.accentForeground
-                                        : AppColors.textSecondary,
-                                  ),
-                                  tooltip: '下載庫',
-                                  onPressed: _openDownloads,
-                                ),
-                              ),
                             ),
-                            TvFocusableButton(
-                              onPressed: () => AboutUpdateDialog.show(context, _updateManager),
-                              child: SizedBox(
-                                width: btnConstraints.minWidth,
-                                height: btnConstraints.minHeight,
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    padding: EdgeInsets.zero,
-                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                    minimumSize: Size.zero,
-                                  ),
-                                  padding: EdgeInsets.zero,
-                                  constraints: btnConstraints,
-                                  icon: Icon(
-                                    _updateManager.updateAvailable
-                                        ? Icons.system_update_alt
-                                        : Icons.settings_outlined,
-                                    size: 20,
-                                    color: _updateManager.updateAvailable
-                                        ? AppColors.accentForeground
-                                        : AppColors.textSecondary,
-                                  ),
-                                  tooltip: '設定與關於',
-                                  onPressed: () => AboutUpdateDialog.show(context, _updateManager),
-                                ),
+                            const SizedBox(width: 4),
+                            TvFocusableIconButton(
+                              size: btnConstraints.minWidth,
+                              tooltip: '設定與關於',
+                              icon: Icon(
+                                _updateManager.updateAvailable
+                                    ? Icons.system_update_alt
+                                    : Icons.settings_outlined,
+                                size: 20,
+                                color: _updateManager.updateAvailable
+                                    ? AppColors.accentForeground
+                                    : AppColors.textSecondary,
                               ),
+                              onPressed: () => AboutUpdateDialog.show(context, _updateManager),
                             ),
                           ],
                         ),
@@ -732,7 +707,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       Icon(Icons.search_rounded, size: 19, color: AppColors.textSecondary),
                       const SizedBox(width: AppSpacing.sm),
                       Expanded(
-                        child: TextField(
+                        child: TvFocusableSearchField(
                           controller: _searchController,
                           style: AppType.bodyRegular.copyWith(color: AppColors.textPrimary),
                           decoration: InputDecoration(
@@ -751,9 +726,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         ),
                       ),
                       if (searchQuery.isNotEmpty)
-                        InkWell(
+                        TvFocusableButton(
                           borderRadius: BorderRadius.circular(AppRadius.pill),
-                          onTap: () {
+                          onPressed: () {
                             _searchController.clear();
                             setState(() {
                               searchQuery = '';
@@ -789,32 +764,44 @@ class _HomeScreenState extends State<HomeScreen> {
                             final isSelected = selectedYear == year;
                             return Padding(
                               padding: const EdgeInsets.only(right: 6.0),
-                              child: FilterChip(
-                                label: Text(
-                                  year,
-                                  style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
-                                    fontFeatures: AppType.tabular,
-                                    color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
-                                  ),
-                                ),
-                                selected: isSelected,
-                                selectedColor: AppColors.accent,
-                                backgroundColor: AppColors.surfaceSecondary,
-                                checkmarkColor: AppColors.onAccent,
-                                showCheckmark: false,
-                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(AppRadius.badge),
-                                  side: BorderSide(
-                                    color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-                                  ),
-                                ),
-                                onSelected: (val) {
+                              child: TvFocusableButton(
+                                focusScale: 1.04,
+                                borderRadius: BorderRadius.circular(AppRadius.badge),
+                                onPressed: () {
                                   setState(() {
                                     selectedYear = year;
                                     currentPage = 1;
                                   });
                                 },
+                                child: ExcludeFocus(
+                                  child: FilterChip(
+                                    label: Text(
+                                      year,
+                                      style: (isSelected ? AppType.caption1Semibold : AppType.caption1Medium).copyWith(
+                                        fontFeatures: AppType.tabular,
+                                        color: isSelected ? AppColors.onAccent : AppColors.textSecondary,
+                                      ),
+                                    ),
+                                    selected: isSelected,
+                                    selectedColor: AppColors.accent,
+                                    backgroundColor: AppColors.surfaceSecondary,
+                                    checkmarkColor: AppColors.onAccent,
+                                    showCheckmark: false,
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(AppRadius.badge),
+                                      side: BorderSide(
+                                        color: isSelected ? AppColors.accent : AppColors.borderSubtle,
+                                      ),
+                                    ),
+                                    onSelected: (val) {
+                                      setState(() {
+                                        selectedYear = year;
+                                        currentPage = 1;
+                                      });
+                                    },
+                                  ),
+                                ),
                               ),
                             );
                           }).toList(),
@@ -954,7 +941,8 @@ class _HomeScreenState extends State<HomeScreen> {
                             Text('無符合篩選條件之集數', style: AppType.bodyMedium),
                             if (searchQuery.isNotEmpty || selectedYear != '全部') ...[
                               const SizedBox(height: AppSpacing.md),
-                              OutlinedButton(
+                              TvFocusableButton(
+                                borderRadius: BorderRadius.circular(AppRadius.control),
                                 onPressed: () {
                                   _searchController.clear();
                                   setState(() {
@@ -963,14 +951,26 @@ class _HomeScreenState extends State<HomeScreen> {
                                     currentPage = 1;
                                   });
                                 },
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: AppColors.textPrimary,
-                                  side: BorderSide(color: AppColors.borderDefault),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(AppRadius.control),
+                                child: ExcludeFocus(
+                                  child: OutlinedButton(
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() {
+                                        searchQuery = '';
+                                        selectedYear = '全部';
+                                        currentPage = 1;
+                                      });
+                                    },
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: AppColors.textPrimary,
+                                      side: BorderSide(color: AppColors.borderDefault),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(AppRadius.control),
+                                      ),
+                                    ),
+                                    child: Text('重設篩選條件', style: AppType.body2Medium),
                                   ),
                                 ),
-                                child: Text('重設篩選條件', style: AppType.body2Medium),
                               ),
                             ],
                           ],

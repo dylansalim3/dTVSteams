@@ -68,7 +68,14 @@ class BackgroundDownloadService : Service() {
     }
 
     private fun startForegroundNotification(title: String, subtitle: String, progress: Int) {
-        val launchIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
+        val baseIntent = packageManager.getLaunchIntentForPackage(packageName)
+            ?: (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                packageManager.getLeanbackLaunchIntentForPackage(packageName)
+            } else {
+                null
+            })
+            ?: Intent(this, MainActivity::class.java)
+        val launchIntent = baseIntent.apply {
             this.flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
