@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.15.0](https://github.com/dylansalim3/dTVSteams/compare/v1.14.0...v1.15.0) (2026-12-01)
+
+
+### Features
+
+* **web,ios:** add cross-platform install center with SideStore/AltStore guide and unsigned iOS IPA workflow ([4f3255d](https://github.com/dylansalim3/dTVSteams/commit/4f3255d29511ca2b737bc07230cf7756decf96e8))
+
+
+### Bug Fixes
+
+* **android:** move flavor app_name overrides to flavor strings.xml for AGP 9 ([62ffa53](https://github.com/dylansalim3/dTVSteams/commit/62ffa53bb5373370e5398bc6c50b66961491beeb))
+* **tv,android:** overhaul TV remote OSD navigation, D-pad focus, overscan, and Leanback services ([8b497f1](https://github.com/dylansalim3/dTVSteams/commit/8b497f175f4adcde7dee08ec4353cdb5beec4e4e))
+
 ## [1.14.0](https://github.com/dylansalim3/dTVSteams/compare/v1.13.0...v1.14.0) (2026-11-30)
 
 
