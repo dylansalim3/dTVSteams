@@ -1285,9 +1285,28 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun isMenuKey(keyCode: Int): Boolean = when (keyCode) {
+        KeyEvent.KEYCODE_MENU,
+        KeyEvent.KEYCODE_INFO,
+        KeyEvent.KEYCODE_SETTINGS,
+        KeyEvent.KEYCODE_BUTTON_START,
+        KeyEvent.KEYCODE_TV_CONTENTS_MENU -> true
+        else -> false
+    }
+
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
         val keyCode = event.keyCode
+        if (isMenuKey(keyCode)) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+                if (isScreenLocked) {
+                    showLockNotice()
+                } else if (errorLayer.visibility != View.VISIBLE) {
+                    toggleOsd()
+                }
+            }
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN) return super.dispatchKeyEvent(event)
 
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { togglePlayPause(); return true }

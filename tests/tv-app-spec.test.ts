@@ -49,6 +49,7 @@ describe("tv-app Android Architecture & Spec Compliance", () => {
     expect(playerCode).toContain("Player.Listener");
     expect(playerCode).toContain("PlaybackException");
     expect(playerCode).toContain("PlaybackHistoryManager");
+    expect(playerCode).toContain("KEYCODE_MENU");
   });
 
   it("verifies Android TV build configuration in build.gradle.kts", () => {
