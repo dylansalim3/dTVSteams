@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-ios-unsigned-ipa:
     name: Build iOS Unsigned IPA (Sideload)
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
