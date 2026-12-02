@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.18.0](https://github.com/dylansalim3/dTVSteams/compare/v1.17.0...v1.18.0) (2026-12-02)
+
+
+### Features
+
+* **web,tv:** merge player headers into one and show same-show episodes below part tabs ([2bfd870](https://github.com/dylansalim3/dTVSteams/commit/2bfd870ec44d40b38a78a99b7c996ece8d767d36))
+
+
+### Bug Fixes
+
+* **ios:** wire native version check, .ipa selection, and Safari/SideStore update handoff ([e399735](https://github.com/dylansalim3/dTVSteams/commit/e3997353549afcc7f5048c82137a3d53739d9069))
+* **web:** fix mobile download page tab overflow, card squishing, and markdown rendering ([2d916a0](https://github.com/dylansalim3/dTVSteams/commit/2d916a07ff7cdcdb0b52bb5951c602ae620f9772))
+
 ## [1.17.0](https://github.com/dylansalim3/dTVSteams/compare/v1.16.0...v1.17.0) (2026-12-02)
 
 
