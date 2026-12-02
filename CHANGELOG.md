@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.17.0](https://github.com/dylansalim3/dTVSteams/compare/v1.16.0...v1.17.0) (2026-12-02)
+
+
+### Features
+
+* add pre-cache controls, TV offline downloads, Web HLS/TV playback & Desktop WebView2 fixes ([57746f4](https://github.com/dylansalim3/dTVSteams/commit/57746f4ff30d2e4d537acf7e627a80ee8de61ab7))
+* dedicated TV player page, non-blocking pre-cache toggle, mobile-style offline downloads UI, and desktop CI artifacts ([f2884b1](https://github.com/dylansalim3/dTVSteams/commit/f2884b1f373bb3e4b09b17df369ce46d898eee56))
+
+
+### Bug Fixes
+
+* **ci:** build dist bundle before running Tauri Rust unit tests ([db8295a](https://github.com/dylansalim3/dTVSteams/commit/db8295a2ee524a146cb558b88e9b5e0a1b9e125d))
+* **ci:** use npm install when package-lock.json is gitignored ([b316b67](https://github.com/dylansalim3/dTVSteams/commit/b316b679eb5493e0120d8c21b0e44464f9a46751))
+* **desktop,ci:** pin [@tauri-apps](https://github.com/tauri-apps) npm minor versions to match Cargo.lock ([562b4d0](https://github.com/dylansalim3/dTVSteams/commit/562b4d072c97a62721f6e8580c153e1dc342b3ba))
+
 ## [1.16.0](https://github.com/dylansalim3/dTVSteams/compare/v1.15.0...v1.16.0) (2026-12-02)
 
 
