@@ -363,6 +363,9 @@ jobs:
             fs.writeFileSync('src-tauri/Cargo.toml', cargo);
           "
 
+      - name: Build Web bundle before Rust tests
+        run: npm run build
+
       - name: Run Rust unit tests
         working-directory: src-tauri
         run: cargo test
