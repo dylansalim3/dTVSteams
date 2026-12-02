@@ -56,11 +56,16 @@ val hasReleaseSigning = resolvedReleaseStoreFile != null &&
     !releaseKeyPassword.isNullOrBlank() &&
     resolvedReleaseStoreFile.exists()
 
-if (System.getenv("CI") == "true" && !hasReleaseSigning) {
-    throw GradleException(
-        "Missing release signing configuration in CI. Configure ANDROID_KEYSTORE_BASE64, " +
-            "ANDROID_KEY_ALIAS, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD."
-    )
+gradle.taskGraph.whenReady {
+    val buildingRelease = allTasks.any {
+        it.project == project && (it.name == "assembleRelease" || it.name == "packageRelease" || it.name == "bundleRelease")
+    }
+    if (System.getenv("CI") == "true" && buildingRelease && !hasReleaseSigning) {
+        throw GradleException(
+            "Missing release signing configuration in CI. Configure ANDROID_KEYSTORE_BASE64, " +
+                "ANDROID_KEY_ALIAS, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD."
+        )
+    }
 }
 
 android {
