@@ -145,7 +145,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
   );
   const [release, setRelease] = useState<ResolvedReleaseAssets>(() =>
     classifyReleaseAssets({
-      tag_name: "v1.14.0",
+      tag_name: "v1.15.0",
       html_url: RELEASES_PAGE_URL,
       assets: [
         {

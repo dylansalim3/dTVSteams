@@ -736,4 +736,171 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(screen.queryByText("下載 dTVSteams 到您的裝置")).toBeNull();
     expect(window.location.search).not.toContain("page=apps");
   });
+
+  it("preserves selected dual-mode theme when toggling header light/dark brightness and smart-advances completed Part 1 to Part 2", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 })),
+    );
+
+    localStorage.setItem(
+      "dtv_web_settings",
+      JSON.stringify({ themeId: "catppuccin", brightness: "dark", defaultHomePage: "tv", autoPlayNext: true }),
+    );
+    saveStoredResume({
+      episodeId: STALE_EPISODE.id,
+      partIndex: 0,
+      currentTime: 600,
+      duration: 600,
+      percentage: 100,
+      completed: true,
+      updatedAt: Date.now(),
+      title: STALE_EPISODE.title,
+      showName: STALE_EPISODE.showName,
+      partLabel: "Part 1",
+    });
+
+    const { container } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText(/2026-11-01 舊集數/)).toBeTruthy();
+    });
+
+    // Toggling header brightness switches dark -> light while preserving themeId "catppuccin"
+    fireEvent.click(screen.getByRole("button", { name: "切換為淺色模式" }));
+    expect(readWebSettings().brightness).toBe("light");
+    expect(readWebSettings().themeId).toBe("catppuccin");
+
+    // Clicking card with Part 1 completed smart-advances to Part 2
+    fireEvent.click(screen.getByText(/2026-11-01 舊集數/));
+    await waitFor(() => {
+      const video = container.querySelector("video");
+      expect(video?.getAttribute("src")).toContain(encodeURIComponent(`${STALE_EPISODE.id}2/`));
+    });
+  });
+
+  it("routes VOD portal ?ep= deep links directly into PortalBrowser and switches fallback source lines on stall", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    window.history.replaceState({}, "", "/?ep=dbku_888&part=2");
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/duboku?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "888",
+              title: "深層連結測試劇集",
+              posterUrl: "https://cdn.example.com/888.jpg",
+              score: "9.2",
+              updatedAt: "更新至02集",
+              actors: "演員甲",
+              director: "",
+              categoryName: "陸劇",
+              region: "中國",
+              year: "2026",
+              overview: "劇情簡介",
+              sourceGroups: [
+                {
+                  name: "一線",
+                  episodes: [
+                    { label: "第01集", playPath: "/play/888-1-1" },
+                    { label: "第02集", playPath: "/play/888-1-2" },
+                  ],
+                },
+                {
+                  name: "備線",
+                  episodes: [
+                    { label: "第01集", playPath: "/play/888-2-1" },
+                    { label: "第02集", playPath: "/play/888-2-2" },
+                  ],
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/duboku?action=play")) {
+        const isLine2 = url.includes("888-2-2");
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: isLine2 ? "./media/sample-part2.mp4" : "./media/sample-part1.mp4",
+            proxyUrl: isLine2 ? "./media/sample-part2.mp4" : "./media/sample-part1.mp4",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/duboku")) {
+        return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    const { container } = render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("深層連結測試劇集")).toBeTruthy();
+      expect(
+        fetchMock.mock.calls.some(([u]) =>
+          String(u).includes("/api/duboku?action=play&path=%2Fplay%2F888-1-2"),
+        ),
+      ).toBe(true);
+    });
+
+    const videoEl = container.querySelector("video")!;
+    expect(videoEl.getAttribute("src")).toBe("./media/sample-part1.mp4");
+
+    // Stall > 5s surfaces "換線重試" in PortalBrowser and switches from 一線 to 備線
+    fireEvent.waiting(videoEl);
+    act(() => {
+      vi.advanceTimersByTime(5100);
+    });
+    fireEvent.click(screen.getByRole("button", { name: "換線重試" }));
+
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) =>
+          String(u).includes("/api/duboku?action=play&path=%2Fplay%2F888-2-2"),
+        ),
+      ).toBe(true);
+    });
+    vi.useRealTimers();
+  });
+
+  it("exposes Web Browser Picture-in-Picture (小窗) control when pictureInPictureEnabled is supported", async () => {
+    const origPipEnabled = Object.getOwnPropertyDescriptor(document, "pictureInPictureEnabled");
+    Object.defineProperty(document, "pictureInPictureEnabled", {
+      value: true,
+      configurable: true,
+    });
+    const reqPipMock = vi.fn(async () => ({}) as PictureInPictureWindow);
+
+    const { container } = render(
+      <VideoJs10Player
+        src="./media/sample-part1.mp4"
+        episodeId="https://srgoideas.com/pip-test/"
+        partIndex={0}
+      />,
+    );
+
+    const videoEl = container.querySelector("video")! as HTMLVideoElement & {
+      requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+    };
+    videoEl.requestPictureInPicture = reqPipMock;
+
+    const pipBtn = screen.getByRole("button", { name: "開啟子母畫面 (PiP)" });
+    fireEvent.click(pipBtn);
+    await waitFor(() => {
+      expect(reqPipMock).toHaveBeenCalledTimes(1);
+    });
+
+    if (origPipEnabled) {
+      Object.defineProperty(document, "pictureInPictureEnabled", origPipEnabled);
+    } else {
+      delete (document as unknown as { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled;
+    }
+  });
 });

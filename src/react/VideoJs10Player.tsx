@@ -231,6 +231,12 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [isScreenLocked, setIsScreenLocked] = useState<boolean>(false);
   const [isAudioOnlyMode, setIsAudioOnlyMode] = useState<boolean>(false);
   const [isMiniPinned, setIsMiniPinned] = useState<boolean>(false);
+  const [isWebPipActive, setIsWebPipActive] = useState<boolean>(false);
+  const supportsBrowserPip =
+    typeof document !== "undefined" &&
+    (Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled) ||
+      (typeof HTMLVideoElement !== "undefined" &&
+        typeof (HTMLVideoElement.prototype as HTMLVideoElement & { webkitSetPresentationMode?: unknown }).webkitSetPresentationMode === "function"));
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [mediaTime, setMediaTime] = useState<number>(0);
   const [mediaDuration, setMediaDuration] = useState<number>(0);
@@ -311,17 +317,23 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
     const onWaitingOrStalled = () => startStallWatchdog();
     const onClearStall = () => clearStallWatchdog();
+    const onEnterPip = () => setIsWebPipActive(true);
+    const onLeavePip = () => setIsWebPipActive(false);
     video.addEventListener("waiting", onWaitingOrStalled);
     video.addEventListener("stalled", onWaitingOrStalled);
     video.addEventListener("playing", onClearStall);
     video.addEventListener("canplay", onClearStall);
     video.addEventListener("seeked", onClearStall);
+    video.addEventListener("enterpictureinpicture", onEnterPip);
+    video.addEventListener("leavepictureinpicture", onLeavePip);
     return () => {
       video.removeEventListener("waiting", onWaitingOrStalled);
       video.removeEventListener("stalled", onWaitingOrStalled);
       video.removeEventListener("playing", onClearStall);
       video.removeEventListener("canplay", onClearStall);
       video.removeEventListener("seeked", onClearStall);
+      video.removeEventListener("enterpictureinpicture", onEnterPip);
+      video.removeEventListener("leavepictureinpicture", onLeavePip);
     };
   }, [src, isIos, playbackSpeed, clearStallWatchdog, startStallWatchdog]);
 
@@ -715,6 +727,42 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       }
     } catch {}
   }, []);
+
+  const handleTogglePip = useCallback(() => {
+    if (isTauri()) {
+      const next = !isMiniPinned;
+      setIsMiniPinned(next);
+      void desktopToggleMiniMode(next);
+      return;
+    }
+    const video = videoRef.current as (HTMLVideoElement & {
+      requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+      webkitSetPresentationMode?: (mode: string) => void;
+      webkitPresentationMode?: string;
+    }) | null;
+    if (!video) return;
+    try {
+      const doc = document as Document & {
+        pictureInPictureElement?: Element | null;
+        exitPictureInPicture?: () => Promise<void>;
+      };
+      if (doc.pictureInPictureElement && typeof doc.exitPictureInPicture === "function") {
+        void doc.exitPictureInPicture().catch(() => {});
+      } else if (typeof video.requestPictureInPicture === "function") {
+        void video
+          .requestPictureInPicture()
+          .then(() => setIsWebPipActive(true))
+          .catch(() => showStatusToast("瀏覽器目前無法進入子母畫面"));
+      } else if (typeof video.webkitSetPresentationMode === "function") {
+        const nextMode =
+          video.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture";
+        video.webkitSetPresentationMode(nextMode);
+        setIsWebPipActive(nextMode === "picture-in-picture");
+      }
+    } catch {
+      showStatusToast("瀏覽器不支援子母畫面");
+    }
+  }, [isMiniPinned, showStatusToast]);
 
   const showVolumeHudFor = useCallback((volumePct: number, muted: boolean) => {
     setVolumeHud({ volumePct, muted });
@@ -1457,21 +1505,25 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             )}
           </button>
 
-          {isTauri() ? (
+          {isTauri() || supportsBrowserPip ? (
             <button
               type="button"
-              aria-label={isMiniPinned ? "還原視窗大小" : "置頂小窗播放"}
-              aria-pressed={isMiniPinned}
+              aria-label={
+                isTauri()
+                  ? isMiniPinned
+                    ? "還原視窗大小"
+                    : "置頂小窗播放"
+                  : isWebPipActive
+                    ? "關閉子母畫面"
+                    : "開啟子母畫面 (PiP)"
+              }
+              aria-pressed={isTauri() ? isMiniPinned : isWebPipActive}
               disabled={isScreenLocked}
-              title="桌面置頂小窗 (PiP)"
-              onClick={() => {
-                const next = !isMiniPinned;
-                setIsMiniPinned(next);
-                void desktopToggleMiniMode(next);
-              }}
+              title={isTauri() ? "桌面置頂小窗 (PiP)" : "瀏覽器子母畫面 (PiP)"}
+              onClick={handleTogglePip}
               className={cx(
                 "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-medium transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                isMiniPinned
+                (isTauri() ? isMiniPinned : isWebPipActive)
                   ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
                   : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
                 isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",

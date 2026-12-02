@@ -5,6 +5,9 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
+import { onRequestGet as dubokuGet } from "../functions/api/duboku.js";
+import { onRequestGet as kubbGet } from "../functions/api/kubb.js";
+import { onRequestGet as xiaobaoGet } from "../functions/api/xiaobao.js";
 
 process.on("uncaughtException", (err) => {
   if (err?.code === "ECONNRESET" || err?.message?.includes("terminated") || err?.code === "EPIPE") {
@@ -175,6 +178,48 @@ function buildContentDisposition(rawFilename) {
 const server = http.createServer(async (req, res) => {
   const parsedUrl = new URL(req.url, `http://localhost:${port}`);
   const urlPath = decodeURIComponent(parsedUrl.pathname);
+
+  const PORTAL_HANDLERS = {
+    "/api/duboku": dubokuGet,
+    "/api/kubb": kubbGet,
+    "/api/xiaobao": xiaobaoGet,
+  };
+  if (PORTAL_HANDLERS[urlPath] && req.method !== "OPTIONS") {
+    try {
+      const webHeaders = new Headers();
+      for (const [k, v] of Object.entries(req.headers)) {
+        if (typeof v === "string") webHeaders.set(k, v);
+        else if (Array.isArray(v)) webHeaders.set(k, v.join(", "));
+      }
+      const webReq = new Request(parsedUrl.toString(), {
+        method: req.method || "GET",
+        headers: webHeaders,
+      });
+      const webRes = await PORTAL_HANDLERS[urlPath]({ request: webReq });
+      const outHeaders = {};
+      webRes.headers.forEach((val, key) => {
+        outHeaders[key] = val;
+      });
+      res.writeHead(webRes.status, outHeaders);
+      if (req.method === "HEAD" || !webRes.body) {
+        res.end();
+        return;
+      }
+      const stream = Readable.fromWeb(webRes.body);
+      stream.on("error", () => {});
+      req.on("close", () => stream.destroy());
+      stream.pipe(res);
+    } catch (err) {
+      if (!res.headersSent) {
+        res.writeHead(502, {
+          "Content-Type": "application/json; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+        });
+      }
+      res.end(JSON.stringify({ error: err?.message || "Portal proxy error" }));
+    }
+    return;
+  }
 
   // Global CORS preflight support for media and canvas operations
   if (req.method === "OPTIONS") {

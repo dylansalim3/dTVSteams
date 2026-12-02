@@ -268,6 +268,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const [statusBanner, setStatusBanner] = useState<string | null>(null);
 
   const playRequestSeqRef = useRef<number>(0);
+  const autoRetriedPlayKeyRef = useRef<string>("");
   const initRefreshSignal = useRef(refreshSignal);
   const handledVodTargetSeqRef = useRef<number>(-1);
 
@@ -1083,6 +1084,40 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           : undefined
                       }
                       onTimeUpdate={() => onUserDataChanged?.()}
+                      onSwitchFallbackStream={() => {
+                        if (selectedDetail.sourceGroups.length > 1) {
+                          const nextGroupIdx =
+                            (selectedGroupIdx + 1) % selectedDetail.sourceGroups.length;
+                          const nextGroup = selectedDetail.sourceGroups[nextGroupIdx];
+                          const nextEpIdx = Math.min(
+                            selectedEpisodeIdx,
+                            Math.max(0, (nextGroup?.episodes.length || 1) - 1),
+                          );
+                          showToast(
+                            `已切換備用路線：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`,
+                          );
+                          void resolveAndPlayEpisode(selectedDetail, nextGroupIdx, nextEpIdx);
+                        } else {
+                          showToast("正在重新解析播放串流...");
+                          void resolveAndPlayEpisode(
+                            selectedDetail,
+                            selectedGroupIdx,
+                            selectedEpisodeIdx,
+                          );
+                        }
+                      }}
+                      onError={() => {
+                        const attemptKey = `${selectedDetail.id}:${selectedGroupIdx}:${selectedEpisodeIdx}`;
+                        if (autoRetriedPlayKeyRef.current !== attemptKey) {
+                          autoRetriedPlayKeyRef.current = attemptKey;
+                          showToast("串流載入異常，正在自動重試...");
+                          void resolveAndPlayEpisode(
+                            selectedDetail,
+                            selectedGroupIdx,
+                            selectedEpisodeIdx,
+                          );
+                        }
+                      }}
                       onEnded={() => {
                         if (
                           webSettings.autoPlayNext &&

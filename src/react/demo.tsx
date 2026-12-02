@@ -80,6 +80,7 @@ import {
   UnifiedHistoryEntry,
   collectUnifiedFavorites,
   collectUnifiedHistory,
+  detectMediaSource,
   extractPortalIdFromEpisodeId,
   resolveEpisodePictureUrl,
   useIsDesktopViewport,
@@ -511,22 +512,33 @@ function App() {
     const partParam = parseInt(params?.get("part") || "1", 10);
 
     let initialChannel = SHOW_CHANNELS[0];
+    let tvDeepLinkEpId: string | undefined;
     if (epParam) {
-      initialChannel = detectShowChannel({ id: epParam, title: epParam, url: epParam });
+      const targetPartIdx = !Number.isNaN(partParam) && partParam >= 1 ? partParam - 1 : 0;
+      const detectedSource = detectMediaSource({ episodeId: epParam, url: epParam });
       hasManuallySwitchedPortalRef.current = true;
-      setActivePortal("tv");
-      setCurrentChannel(initialChannel);
-      setSelectedEpId(epParam);
-      if (!Number.isNaN(partParam) && partParam >= 1) {
-        setPartIndex(partParam - 1);
-      }
-      if (desktopRuntime) {
-        setIsTheaterOpen(true);
+      if (detectedSource !== "tv") {
+        setActivePortal(detectedSource);
+        setPendingVodTarget({
+          vodId: epParam,
+          partIndex: targetPartIdx,
+          seq: Date.now(),
+        });
+      } else {
+        initialChannel = detectShowChannel({ id: epParam, title: epParam, url: epParam });
+        tvDeepLinkEpId = epParam;
+        setActivePortal("tv");
+        setCurrentChannel(initialChannel);
+        setSelectedEpId(epParam);
+        setPartIndex(targetPartIdx);
+        if (desktopRuntime) {
+          setIsTheaterOpen(true);
+        }
       }
     }
 
     void loadChannelPage(initialChannel, 1, {
-      deepLinkEpId: epParam || undefined,
+      deepLinkEpId: tvDeepLinkEpId,
     });
   }, []);
 
@@ -1332,7 +1344,6 @@ function App() {
                     title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
                     onClick={() =>
                       updateWebSettings({
-                        themeId: "boardui",
                         brightness: webSettings.brightness === "dark" ? "light" : "dark",
                       })
                     }
@@ -1898,13 +1909,19 @@ function App() {
                     downloadedPartsCount === epPartsList.length;
 
                   const handleOpenCard = () => {
+                    const totalParts = ep.parts?.length || 1;
                     const smartPart =
                       resume &&
                       !resume.completed &&
                       resume.partIndex >= 0 &&
-                      resume.partIndex < (ep.parts?.length || 1)
+                      resume.partIndex < totalParts
                         ? resume.partIndex
-                        : 0;
+                        : resume &&
+                            resume.completed &&
+                            resume.partIndex >= 0 &&
+                            resume.partIndex + 1 < totalParts
+                          ? resume.partIndex + 1
+                          : 0;
                     setSelectedEpId(ep.id);
                     setPartIndex(smartPart);
                     if (desktopRuntime) setIsTheaterOpen(true);
