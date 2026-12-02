@@ -28,6 +28,7 @@ import {
   RiVolumeUpLine,
   RiWifiOffLine,
 } from "@remixicon/react";
+import { Chip } from "@/components/base/badges/chip";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
@@ -125,6 +126,7 @@ export interface VideoJs10PlayerProps {
   isCurrentPartDownloaded?: boolean;
   isCurrentPartDownloading?: boolean;
   currentPartDownloadPct?: number;
+  isOfflinePlayback?: boolean;
   onDeleteDownloadedPart?: () => void;
   onOpenSettings?: () => void;
   sleepTimerModeExternal?: SleepTimerMode;
@@ -215,6 +217,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   isCurrentPartDownloaded = false,
   isCurrentPartDownloading = false,
   currentPartDownloadPct = 0,
+  isOfflinePlayback = false,
   onDeleteDownloadedPart,
   onOpenSettings,
   sleepTimerModeExternal,
@@ -1187,9 +1190,20 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
               <div className="truncate text-body-2-medium font-bold text-text-primary">
                 {resolvedTitle}
               </div>
-              <div className="truncate text-caption-1-regular text-text-secondary">
-                {showName ? `${showName} · ` : ""}
-                {resolvedPartLabel}
+              <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
+                <Chip variant="caption" color="rose" className="tabular-nums">
+                  {resolvedPartLabel}
+                </Chip>
+                {isOfflinePlayback ? (
+                  <Chip variant="caption" color="lime">
+                    離線本機播放
+                  </Chip>
+                ) : null}
+                {showName ? (
+                  <span className="truncate text-caption-1-regular text-text-secondary">
+                    {showName}
+                  </span>
+                ) : null}
               </div>
             </div>
           </div>

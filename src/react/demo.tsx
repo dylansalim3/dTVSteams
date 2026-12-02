@@ -1212,6 +1212,394 @@ function App() {
 
   const activeDownloadCount = desktopDownloads.filter((d) => d.status === "downloading").length;
 
+  const sameShowOtherEpisodes = useMemo(() => {
+    const pool = filteredEpisodes.length > 1 ? filteredEpisodes : episodes;
+    return pool.filter((ep) => ep.id !== activeEp.id);
+  }, [filteredEpisodes, episodes, activeEp.id]);
+
+  const renderTvEpisodeCard = (ep: EpisodeItem, idx: number) => {
+    const showMeta = detectShowChannel(ep);
+    const displayTitle = stripShowNameFromTitle(ep.title, showMeta.name);
+    const location = extractLocation(ep.title);
+    const resume = getStoredResume(ep.id);
+    const isCompleted = Boolean(resume?.completed);
+    const isFav = favorites.some((f) => f.id === ep.id);
+    const isSelected = ep.id === activeEp.id;
+    const epPartsList = ep.parts?.length ? ep.parts : [{ label: "Part 1" }];
+    const downloadedPartsCount = desktopRuntime
+      ? epPartsList.filter((p, pIdx) =>
+          desktopDownloads.some(
+            (d) =>
+              d.episodeId === ep.id &&
+              (d.partIndex === pIdx || d.partLabel === p.label) &&
+              d.status === "completed",
+          ),
+        ).length
+      : 0;
+    const failedPartsCount = desktopRuntime
+      ? epPartsList.filter((p, pIdx) =>
+          desktopDownloads.some(
+            (d) =>
+              d.episodeId === ep.id &&
+              (d.partIndex === pIdx || d.partLabel === p.label) &&
+              d.status === "failed",
+          ),
+        ).length
+      : 0;
+    const isEpOffline =
+      desktopRuntime &&
+      epPartsList.length > 0 &&
+      downloadedPartsCount === epPartsList.length;
+
+    const handleOpenCard = () => {
+      const totalParts = ep.parts?.length || 1;
+      const smartPart =
+        resume &&
+        !resume.completed &&
+        resume.partIndex >= 0 &&
+        resume.partIndex < totalParts
+          ? resume.partIndex
+          : resume &&
+              resume.completed &&
+              resume.partIndex >= 0 &&
+              resume.partIndex + 1 < totalParts
+            ? resume.partIndex + 1
+            : 0;
+      setSelectedEpId(ep.id);
+      setPartIndex(smartPart);
+      setUserTriggeredPlay(true);
+      setIsTheaterOpen(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    };
+
+    const partChipsBlock = (
+      <div className="flex flex-wrap gap-1.5">
+        {(ep.parts || []).map((part, pIdx) => {
+          const isPlayingPart =
+            isSelected && safePartIndex === pIdx && isTheaterOpen;
+          const dlItem = desktopRuntime
+            ? desktopDownloads.find(
+                (d) =>
+                  d.episodeId === ep.id &&
+                  (d.partIndex === pIdx || d.partLabel === part.label),
+              )
+            : undefined;
+          const isPartDown = dlItem?.status === "completed";
+          const isPartDl = dlItem?.status === "downloading";
+          const isPartFailed = dlItem?.status === "failed";
+          const partDlPct =
+            dlItem && dlItem.totalBytes > 0
+              ? Math.min(
+                  100,
+                  Math.round((dlItem.downloadedBytes / dlItem.totalBytes) * 100),
+                )
+              : 0;
+          const partResumeMatch =
+            resume && resume.partIndex === pIdx ? resume : null;
+          const isPartWatched = Boolean(partResumeMatch?.completed);
+          const inProgressPct =
+            partResumeMatch && !partResumeMatch.completed && partResumeMatch.percentage > 5
+              ? partResumeMatch.percentage
+              : 0;
+
+          let chipText = part.label;
+          if (isPartDown) chipText = `${part.label} (已下載)`;
+          else if (isPartDl) chipText = `${part.label} ${partDlPct}%`;
+          else if (isPartFailed) chipText = `${part.label} (失敗)`;
+          else if (isPartWatched) chipText = `${part.label} ✓`;
+          else if (inProgressPct > 0) chipText = `${part.label} (${inProgressPct}%)`;
+
+          return (
+            <div key={part.label + pIdx} className="inline-flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setSelectedEpId(ep.id);
+                  setPartIndex(pIdx);
+                  setUserTriggeredPlay(true);
+                  setIsTheaterOpen(true);
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+                className={cx(
+                  "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums transition-colors",
+                  isPlayingPart
+                    ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                    : isPartFailed
+                      ? "border-border-error-default bg-background-primary-default text-text-error-primary"
+                      : isPartDown
+                        ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
+                        : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+                )}
+              >
+                {isPartDown ? (
+                  <RiCheckLine className="size-3" aria-hidden="true" />
+                ) : isPartFailed ? (
+                  <RiErrorWarningLine className="size-3" aria-hidden="true" />
+                ) : (
+                  <RiPlayFill className="size-3" aria-hidden="true" />
+                )}
+                <span>{chipText}</span>
+              </button>
+              {desktopRuntime && dlItem ? (
+                <button
+                  type="button"
+                  aria-label={`刪除 ${ep.title} ${part.label} 離線檔案`}
+                  title={`刪除 ${part.label}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const fn =
+                      dlItem.status === "completed"
+                        ? desktopDeleteDownload
+                        : desktopCancelDownload;
+                    setConfirmDialog({
+                      title: "刪除此分段離線檔案？",
+                      message: `確定要刪除「${ep.title} - ${part.label}」嗎？`,
+                      confirmLabel: "刪除",
+                      onConfirm: () => {
+                        void fn(dlItem.id).then(setDesktopDownloads);
+                      },
+                    });
+                  }}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-error-default hover:text-text-error-primary"
+                >
+                  <RiDeleteBin6Line className="size-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    );
+
+    const actionButtonsBlock = (
+      <div className="flex shrink-0 items-center">
+        <button
+          type="button"
+          aria-label={isFav ? "取消收藏" : "加入收藏"}
+          title={isFav ? "已收藏" : "加入收藏"}
+          className="flex size-9 cursor-pointer items-center justify-center rounded-full"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleFavorite(ep);
+          }}
+        >
+          <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
+            {isFav ? (
+              <RiHeartFill className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+            ) : (
+              <RiHeartLine className="size-4" aria-hidden="true" />
+            )}
+          </span>
+        </button>
+
+        <TripleCircleDownloadButton
+          episode={ep}
+          downloads={desktopRuntime ? desktopDownloads : []}
+          onClick={(e) => {
+            e.stopPropagation();
+            setDownloadTargetEp(ep);
+          }}
+        />
+      </div>
+    );
+
+    if (isDesktop) {
+      return (
+        <article
+          key={ep.id + idx}
+          onClick={handleOpenCard}
+          className={cx(
+            "group flex cursor-pointer flex-col gap-2.5 rounded-2xl border bg-background-secondary-default p-2.5 shadow-card transition-colors",
+            isSelected
+              ? "border-accent-500"
+              : "border-separator-border hover:border-border-button-hover",
+          )}
+        >
+          {/* Picture-First 16:9 Thumbnail */}
+          <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
+            <EpisodePictureImg episode={ep} alt={displayTitle} />
+            <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
+            <span className="absolute top-2 start-2 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-text-primary backdrop-blur-xs">
+              {showMeta.emoji} {showMeta.name}
+            </span>
+            <div className="absolute top-2 end-2 flex items-center gap-1">
+              {isCompleted ? (
+                <Chip variant="caption" color="lime">
+                  ✓ 已看完
+                </Chip>
+              ) : null}
+              {isEpOffline ? (
+                <Chip variant="caption" color="cyan">
+                  已離線
+                </Chip>
+              ) : downloadedPartsCount > 0 ? (
+                <Chip variant="caption" color="cyan" className="tabular-nums">
+                  已載 {downloadedPartsCount}/{epPartsList.length}
+                </Chip>
+              ) : null}
+            </div>
+            {ep.date ? (
+              <span className="absolute bottom-2 end-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
+                {ep.date}
+              </span>
+            ) : null}
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
+              <span className="flex size-11 items-center justify-center rounded-full bg-accent-500 text-[var(--color-text-on-accent)] shadow-lg">
+                <RiPlayFill className="size-6" aria-hidden="true" />
+              </span>
+            </div>
+            {resume && resume.percentage > 2 ? (
+              <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
+                <div
+                  className="h-full bg-accent-500"
+                  style={{ width: `${resume.percentage}%` }}
+                />
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <h3
+                title={ep.title}
+                className="line-clamp-2 text-body-2-medium font-bold text-text-primary"
+              >
+                {displayTitle}
+              </h3>
+              <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                {location ? (
+                  <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+                    <RiMapPinLine className="size-3" aria-hidden="true" />
+                    {location}
+                  </span>
+                ) : null}
+                {ep.duration ? (
+                  <span className="text-[11px] tabular-nums text-text-tertiary">
+                    {ep.duration}
+                  </span>
+                ) : null}
+                {failedPartsCount > 0 ? (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setDownloadTargetEp(ep);
+                    }}
+                    className="cursor-pointer rounded-md border border-border-error-default bg-background-primary-default px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-text-error-primary"
+                  >
+                    下載失敗 {failedPartsCount} • 點擊重試
+                  </button>
+                ) : null}
+              </div>
+            </div>
+            {actionButtonsBlock}
+          </div>
+
+          {partChipsBlock}
+        </article>
+      );
+    }
+
+    return (
+      <article
+        key={ep.id + idx}
+        className={cx(
+          "flex cursor-pointer flex-col gap-2 rounded-2xl border bg-background-secondary-default p-3 shadow-card transition-colors",
+          isSelected
+            ? "border-accent-500"
+            : "border-separator-border hover:border-border-button-hover",
+        )}
+        onClick={handleOpenCard}
+      >
+        {/* Mobile Flutter Parity: Top Row Play Indicator + Metadata + Favorite & Download Actions */}
+        <div className="flex items-start gap-2.5">
+          <span
+            aria-hidden="true"
+            className="flex size-10 shrink-0 items-center justify-center"
+          >
+            <span
+              className={cx(
+                "flex size-9 items-center justify-center rounded-full border",
+                isCompleted || downloadedPartsCount > 0
+                  ? "border-border-button-default bg-background-tertiary-default text-text-primary"
+                  : "border-accent-500/40 bg-accent-500/15 text-[var(--color-accent-foreground)]",
+              )}
+            >
+              <RiPlayFill className="size-4.5" aria-hidden="true" />
+            </span>
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <h3
+              title={ep.title}
+              className="line-clamp-2 text-body-medium font-bold text-text-primary"
+            >
+              {displayTitle}
+            </h3>
+
+            <div className="mt-1 flex flex-wrap items-center gap-1.5">
+              {ep.date ? (
+                <span className="text-caption-1-medium tabular-nums text-text-secondary">
+                  {ep.date}
+                </span>
+              ) : null}
+              <span className="rounded-md border border-accent-500/40 bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
+                {showMeta.emoji} {showMeta.name}
+              </span>
+              {location ? (
+                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+                  <RiMapPinLine className="size-3" aria-hidden="true" />
+                  {location}
+                </span>
+              ) : null}
+              {isCompleted ? (
+                <Chip variant="caption" color="lime">
+                  ✓ 已看完
+                </Chip>
+              ) : null}
+              {isEpOffline ? (
+                <Chip variant="caption" color="cyan">
+                  已離線
+                </Chip>
+              ) : downloadedPartsCount > 0 ? (
+                <Chip variant="caption" color="cyan" className="tabular-nums">
+                  已載 {downloadedPartsCount}/{epPartsList.length}
+                </Chip>
+              ) : null}
+              {failedPartsCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setDownloadTargetEp(ep);
+                  }}
+                  className="cursor-pointer rounded-md border border-border-error-default bg-background-primary-default px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-text-error-primary"
+                >
+                  下載失敗 {failedPartsCount} • 點擊重試
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {actionButtonsBlock}
+        </div>
+
+        {partChipsBlock}
+
+        {/* Bottom Progress Bar */}
+        {resume && resume.percentage > 2 ? (
+          <div className="h-0.5 w-full overflow-hidden rounded-full bg-separator-border">
+            <div
+              className="h-full bg-accent-500"
+              style={{ width: `${resume.percentage}%` }}
+            />
+          </div>
+        ) : null}
+      </article>
+    );
+  };
+
   return (
     <DirectionProvider locale="zh-Hant">
       <div className="min-h-screen overflow-x-clip bg-background-full text-text-primary">
@@ -1393,6 +1781,7 @@ function App() {
         >
           {/* Dedicated Video Player Page on both Desktop & Web when an episode is selected; otherwise TV Shows List Page */}
           {isTheaterOpen ? (
+            <>
             <section
               aria-label="影片播放器"
               className="rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card"
@@ -1438,132 +1827,141 @@ function App() {
                 const isActiveFav = favorites.some((f) => f.id === activeEp.id);
 
                 return (
-                  <>
-                    <div className="flex min-w-0 flex-wrap items-center gap-2">
-                      <Chip variant="caption" color="rose" className="tabular-nums">
-                        {activePart.label}
-                      </Chip>
-                      {completedOffline ? (
-                        <Chip variant="caption" color="lime">
-                          離線本機播放
-                        </Chip>
-                      ) : null}
-                      <span className="truncate text-caption-1-semibold text-text-primary">
-                        {activeEp.title}
-                      </span>
-                    </div>
-
-                    <div className="mt-3 flex flex-col gap-3">
-                      <div className="overflow-hidden rounded-xl border border-separator-border bg-black">
-                        <VideoJs10Player
-                          src={playerSrc}
-                          poster={activeEp.poster || "./media/thumb-default.svg"}
-                          title={`${activeEp.title} · ${activePart.label}`}
-                          episodeTitle={activeEp.title}
-                          showName={detectShowChannel(activeEp).name}
-                          partLabel={activePart.label}
-                          episodeId={activeEp.id}
-                          partIndex={safePartIndex}
-                          isLastPart={safePartIndex >= parts.length - 1}
-                          autoPlayEnabled={webSettings.autoPlayNext}
-                          precacheEnabled={!completedOffline && (webSettings.precacheEnabled ?? true)}
-                          keepScreenAwake={keepScreenAwake}
-                          theaterMode={isTheaterOpen}
-                          onExitTheater={() => setIsTheaterOpen(false)}
-                          isFavorite={isActiveFav}
-                          onToggleFavorite={() => handleToggleFavorite(activeEp)}
-                          onTriggerDownload={() => setDownloadTargetEp(activeEp)}
-                          isCurrentPartDownloaded={Boolean(completedOffline)}
-                          isCurrentPartDownloading={activeDownloadItem?.status === "downloading"}
-                          currentPartDownloadPct={currentPartPct}
-                          onDeleteDownloadedPart={
-                            desktopRuntime && completedOffline
-                              ? () => {
-                                  void desktopDeleteDownload(completedOffline.id).then((list) => {
-                                    setDesktopDownloads(list);
-                                    setStatusMessage(`已刪除離線檔案：${activePart.label}`);
-                                  });
-                                }
-                              : undefined
+                  <div className="flex flex-col gap-3">
+                    <div className="overflow-hidden rounded-xl border border-separator-border bg-black">
+                      <VideoJs10Player
+                        src={playerSrc}
+                        poster={activeEp.poster || "./media/thumb-default.svg"}
+                        title={`${activeEp.title} · ${activePart.label}`}
+                        episodeTitle={activeEp.title}
+                        showName={detectShowChannel(activeEp).name}
+                        partLabel={activePart.label}
+                        episodeId={activeEp.id}
+                        partIndex={safePartIndex}
+                        isLastPart={safePartIndex >= parts.length - 1}
+                        autoPlayEnabled={webSettings.autoPlayNext}
+                        precacheEnabled={!completedOffline && (webSettings.precacheEnabled ?? true)}
+                        keepScreenAwake={keepScreenAwake}
+                        theaterMode={isTheaterOpen}
+                        onExitTheater={() => setIsTheaterOpen(false)}
+                        isFavorite={isActiveFav}
+                        onToggleFavorite={() => handleToggleFavorite(activeEp)}
+                        onTriggerDownload={() => setDownloadTargetEp(activeEp)}
+                        isCurrentPartDownloaded={Boolean(completedOffline)}
+                        isCurrentPartDownloading={activeDownloadItem?.status === "downloading"}
+                        currentPartDownloadPct={currentPartPct}
+                        isOfflinePlayback={Boolean(completedOffline)}
+                        onDeleteDownloadedPart={
+                          desktopRuntime && completedOffline
+                            ? () => {
+                                void desktopDeleteDownload(completedOffline.id).then((list) => {
+                                  setDesktopDownloads(list);
+                                  setStatusMessage(`已刪除離線檔案：${activePart.label}`);
+                                });
+                              }
+                            : undefined
+                        }
+                        onOpenSettings={() => setIsDesktopSettingsOpen(true)}
+                        sleepTimerModeExternal={sleepTimerMode}
+                        sleepRemainingSecondsExternal={sleepRemainingSeconds}
+                        onSelectSleepTimerExternal={handleSelectSleepTimerMode}
+                        nextPlayLabel={(() => {
+                          if (safePartIndex < parts.length - 1) {
+                            return `${activeEp.title} · ${parts[safePartIndex + 1].label}`;
                           }
-                          onOpenSettings={() => setIsDesktopSettingsOpen(true)}
-                          sleepTimerModeExternal={sleepTimerMode}
-                          sleepRemainingSecondsExternal={sleepRemainingSeconds}
-                          onSelectSleepTimerExternal={handleSelectSleepTimerMode}
-                          nextPlayLabel={(() => {
-                            if (safePartIndex < parts.length - 1) {
-                              return `${activeEp.title} · ${parts[safePartIndex + 1].label}`;
-                            }
-                            const list = filteredEpisodes.length ? filteredEpisodes : episodes;
-                            const curIdx = list.findIndex((e) => e.id === activeEp.id);
-                            if (curIdx >= 0 && curIdx + 1 < list.length) {
-                              return `下一集：${list[curIdx + 1].title}`;
-                            }
-                            return undefined;
-                          })()}
-                          autoPlay={desktopRuntime || userTriggeredPlay || isTheaterOpen}
-                          onTimeUpdate={() => setHistoryEntries(readHistoryList())}
-                          onSaveHistoryEntry={(record) => {
-                            if (desktopRuntime) {
-                              void desktopUpsertHistory(record).catch(() => {});
-                            }
-                          }}
-                          onSwitchFallbackStream={() => {
-                            setStreamRetryLevel((prev) => prev + 1);
-                            setStatusMessage("正在切換至備用串流線路...");
-                          }}
-                          onError={() => {
-                            if (streamRetryLevel === 0 && activePart?.url) {
-                              setStreamRetryLevel(1);
-                              setStatusMessage("正在切換至相容串流線路...");
-                            }
-                          }}
-                          onEnded={() => {
-                            if (!webSettings.autoPlayNext) return;
-                            if (safePartIndex < parts.length - 1) {
-                              setUserTriggeredPlay(true);
-                              setPartIndex(safePartIndex + 1);
-                              return;
-                            }
-                            const list = filteredEpisodes.length ? filteredEpisodes : episodes;
-                            const currentIdx = list.findIndex((e) => e.id === activeEp.id);
-                            if (currentIdx >= 0 && currentIdx + 1 < list.length) {
-                              const nextEp = list[currentIdx + 1];
-                              setUserTriggeredPlay(true);
-                              setSelectedEpId(nextEp.id);
-                              setPartIndex(0);
-                            }
-                          }}
-                        />
-                      </div>
-
-                      <SegmentedControl
-                        aria-label="播放分段切換"
-                        selectedKeys={[String(safePartIndex)]}
-                        onSelectionChange={(keys) => {
-                          const next = Number(Array.from(keys)[0] ?? 0);
-                          if (!Number.isNaN(next)) {
-                            setUserTriggeredPlay(true);
-                            setPartIndex(next);
+                          const list = filteredEpisodes.length ? filteredEpisodes : episodes;
+                          const curIdx = list.findIndex((e) => e.id === activeEp.id);
+                          if (curIdx >= 0 && curIdx + 1 < list.length) {
+                            return `下一集：${list[curIdx + 1].title}`;
+                          }
+                          return undefined;
+                        })()}
+                        autoPlay={desktopRuntime || userTriggeredPlay || isTheaterOpen}
+                        onTimeUpdate={() => setHistoryEntries(readHistoryList())}
+                        onSaveHistoryEntry={(record) => {
+                          if (desktopRuntime) {
+                            void desktopUpsertHistory(record).catch(() => {});
                           }
                         }}
-                        className="w-full"
-                      >
-                        {parts.map((part, idx) => (
-                          <SegmentedControlItem
-                            key={part.label + idx}
-                            id={String(idx)}
-                            className="flex-1"
-                          >
-                            {part.label}
-                          </SegmentedControlItem>
-                        ))}
-                      </SegmentedControl>
+                        onSwitchFallbackStream={() => {
+                          setStreamRetryLevel((prev) => prev + 1);
+                          setStatusMessage("正在切換至備用串流線路...");
+                        }}
+                        onError={() => {
+                          if (streamRetryLevel === 0 && activePart?.url) {
+                            setStreamRetryLevel(1);
+                            setStatusMessage("正在切換至相容串流線路...");
+                          }
+                        }}
+                        onEnded={() => {
+                          if (!webSettings.autoPlayNext) return;
+                          if (safePartIndex < parts.length - 1) {
+                            setUserTriggeredPlay(true);
+                            setPartIndex(safePartIndex + 1);
+                            return;
+                          }
+                          const list = filteredEpisodes.length ? filteredEpisodes : episodes;
+                          const currentIdx = list.findIndex((e) => e.id === activeEp.id);
+                          if (currentIdx >= 0 && currentIdx + 1 < list.length) {
+                            const nextEp = list[currentIdx + 1];
+                            setUserTriggeredPlay(true);
+                            setSelectedEpId(nextEp.id);
+                            setPartIndex(0);
+                          }
+                        }}
+                      />
                     </div>
-                  </>
+
+                    <SegmentedControl
+                      aria-label="播放分段切換"
+                      selectedKeys={[String(safePartIndex)]}
+                      onSelectionChange={(keys) => {
+                        const next = Number(Array.from(keys)[0] ?? 0);
+                        if (!Number.isNaN(next)) {
+                          setUserTriggeredPlay(true);
+                          setPartIndex(next);
+                        }
+                      }}
+                      className="w-full"
+                    >
+                      {parts.map((part, idx) => (
+                        <SegmentedControlItem
+                          key={part.label + idx}
+                          id={String(idx)}
+                          className="flex-1"
+                        >
+                          {part.label}
+                        </SegmentedControlItem>
+                      ))}
+                    </SegmentedControl>
+                  </div>
                 );
               })()}
             </section>
+            {sameShowOtherEpisodes.length > 0 ? (
+              <section aria-label="同節目其他集數" className="flex flex-col gap-2.5 pt-1">
+                <div className="flex items-center justify-between gap-2 px-0.5">
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-headline-medium tracking-tight text-text-primary">
+                      {currentChannel.emoji} {currentChannel.name} · 其他集數
+                    </h2>
+                    <Counter color="neutral" className="tabular-nums">
+                      {sameShowOtherEpisodes.length} 集
+                    </Counter>
+                  </div>
+                </div>
+                <div
+                  className={cx(
+                    isDesktop
+                      ? "grid grid-cols-2 gap-4 lg:grid-cols-3 xl:grid-cols-4"
+                      : "flex flex-col gap-2.5",
+                  )}
+                >
+                  {sameShowOtherEpisodes.map((ep, idx) => renderTvEpisodeCard(ep, idx))}
+                </div>
+              </section>
+            ) : null}
+          </>
           ) : (
             <>
               {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
@@ -1897,388 +2295,7 @@ function App() {
                     : "flex flex-col gap-2.5",
                 )}
               >
-                {filteredEpisodes.map((ep, idx) => {
-                  const showMeta = detectShowChannel(ep);
-                  const displayTitle = stripShowNameFromTitle(ep.title, showMeta.name);
-                  const location = extractLocation(ep.title);
-                  const resume = getStoredResume(ep.id);
-                  const isCompleted = Boolean(resume?.completed);
-                  const isFav = favorites.some((f) => f.id === ep.id);
-                  const isSelected = ep.id === activeEp.id;
-                  const epPartsList = ep.parts?.length ? ep.parts : [{ label: "Part 1" }];
-                  const downloadedPartsCount = desktopRuntime
-                    ? epPartsList.filter((p, pIdx) =>
-                        desktopDownloads.some(
-                          (d) =>
-                            d.episodeId === ep.id &&
-                            (d.partIndex === pIdx || d.partLabel === p.label) &&
-                            d.status === "completed",
-                        ),
-                      ).length
-                    : 0;
-                  const failedPartsCount = desktopRuntime
-                    ? epPartsList.filter((p, pIdx) =>
-                        desktopDownloads.some(
-                          (d) =>
-                            d.episodeId === ep.id &&
-                            (d.partIndex === pIdx || d.partLabel === p.label) &&
-                            d.status === "failed",
-                        ),
-                      ).length
-                    : 0;
-                  const isEpOffline =
-                    desktopRuntime &&
-                    epPartsList.length > 0 &&
-                    downloadedPartsCount === epPartsList.length;
-
-                  const handleOpenCard = () => {
-                    const totalParts = ep.parts?.length || 1;
-                    const smartPart =
-                      resume &&
-                      !resume.completed &&
-                      resume.partIndex >= 0 &&
-                      resume.partIndex < totalParts
-                        ? resume.partIndex
-                        : resume &&
-                            resume.completed &&
-                            resume.partIndex >= 0 &&
-                            resume.partIndex + 1 < totalParts
-                          ? resume.partIndex + 1
-                          : 0;
-                    setSelectedEpId(ep.id);
-                    setPartIndex(smartPart);
-                    setUserTriggeredPlay(true);
-                    setIsTheaterOpen(true);
-                    window.scrollTo({ top: 0, behavior: "smooth" });
-                  };
-
-                  const partChipsBlock = (
-                    <div className="flex flex-wrap gap-1.5">
-                      {(ep.parts || []).map((part, pIdx) => {
-                        const isPlayingPart =
-                          isSelected && safePartIndex === pIdx && isTheaterOpen;
-                        const dlItem = desktopRuntime
-                          ? desktopDownloads.find(
-                              (d) =>
-                                d.episodeId === ep.id &&
-                                (d.partIndex === pIdx || d.partLabel === part.label),
-                            )
-                          : undefined;
-                        const isPartDown = dlItem?.status === "completed";
-                        const isPartDl = dlItem?.status === "downloading";
-                        const isPartFailed = dlItem?.status === "failed";
-                        const partDlPct =
-                          dlItem && dlItem.totalBytes > 0
-                            ? Math.min(
-                                100,
-                                Math.round((dlItem.downloadedBytes / dlItem.totalBytes) * 100),
-                              )
-                            : 0;
-                        const partResumeMatch =
-                          resume && resume.partIndex === pIdx ? resume : null;
-                        const isPartWatched = Boolean(partResumeMatch?.completed);
-                        const inProgressPct =
-                          partResumeMatch && !partResumeMatch.completed && partResumeMatch.percentage > 5
-                            ? partResumeMatch.percentage
-                            : 0;
-
-                        let chipText = part.label;
-                        if (isPartDown) chipText = `${part.label} (已下載)`;
-                        else if (isPartDl) chipText = `${part.label} ${partDlPct}%`;
-                        else if (isPartFailed) chipText = `${part.label} (失敗)`;
-                        else if (isPartWatched) chipText = `${part.label} ✓`;
-                        else if (inProgressPct > 0) chipText = `${part.label} (${inProgressPct}%)`;
-
-                        return (
-                          <div key={part.label + pIdx} className="inline-flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setSelectedEpId(ep.id);
-                                setPartIndex(pIdx);
-                                setUserTriggeredPlay(true);
-                                setIsTheaterOpen(true);
-                                window.scrollTo({ top: 0, behavior: "smooth" });
-                              }}
-                              className={cx(
-                                "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums transition-colors",
-                                isPlayingPart
-                                  ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                                  : isPartFailed
-                                    ? "border-border-error-default bg-background-primary-default text-text-error-primary"
-                                    : isPartDown
-                                      ? "border-accent-500/50 bg-accent-500/10 text-text-primary"
-                                      : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
-                              )}
-                            >
-                              {isPartDown ? (
-                                <RiCheckLine className="size-3" aria-hidden="true" />
-                              ) : isPartFailed ? (
-                                <RiErrorWarningLine className="size-3" aria-hidden="true" />
-                              ) : (
-                                <RiPlayFill className="size-3" aria-hidden="true" />
-                              )}
-                              <span>{chipText}</span>
-                            </button>
-                            {desktopRuntime && dlItem ? (
-                              <button
-                                type="button"
-                                aria-label={`刪除 ${ep.title} ${part.label} 離線檔案`}
-                                title={`刪除 ${part.label}`}
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  const fn =
-                                    dlItem.status === "completed"
-                                      ? desktopDeleteDownload
-                                      : desktopCancelDownload;
-                                  setConfirmDialog({
-                                    title: "刪除此分段離線檔案？",
-                                    message: `確定要刪除「${ep.title} - ${part.label}」嗎？`,
-                                    confirmLabel: "刪除",
-                                    onConfirm: () => {
-                                      void fn(dlItem.id).then(setDesktopDownloads);
-                                    },
-                                  });
-                                }}
-                                className="flex size-7 cursor-pointer items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-secondary transition-colors hover:border-border-error-default hover:text-text-error-primary"
-                              >
-                                <RiDeleteBin6Line className="size-3.5" aria-hidden="true" />
-                              </button>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-
-                  const actionButtonsBlock = (
-                    <div className="flex shrink-0 items-center">
-                      <button
-                        type="button"
-                        aria-label={isFav ? "取消收藏" : "加入收藏"}
-                        title={isFav ? "已收藏" : "加入收藏"}
-                        className="flex size-9 cursor-pointer items-center justify-center rounded-full"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleToggleFavorite(ep);
-                        }}
-                      >
-                        <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
-                          {isFav ? (
-                            <RiHeartFill className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                          ) : (
-                            <RiHeartLine className="size-4" aria-hidden="true" />
-                          )}
-                        </span>
-                      </button>
-
-                      <TripleCircleDownloadButton
-                        episode={ep}
-                        downloads={desktopRuntime ? desktopDownloads : []}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setDownloadTargetEp(ep);
-                        }}
-                      />
-                    </div>
-                  );
-
-                  if (isDesktop) {
-                    return (
-                      <article
-                        key={ep.id + idx}
-                        onClick={handleOpenCard}
-                        className={cx(
-                          "group flex cursor-pointer flex-col gap-2.5 rounded-2xl border bg-background-secondary-default p-2.5 shadow-card transition-colors",
-                          isSelected
-                            ? "border-accent-500"
-                            : "border-separator-border hover:border-border-button-hover",
-                        )}
-                      >
-                        {/* Picture-First 16:9 Thumbnail */}
-                        <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
-                          <EpisodePictureImg episode={ep} alt={displayTitle} />
-                          <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
-                          <span className="absolute top-2 start-2 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-text-primary backdrop-blur-xs">
-                            {showMeta.emoji} {showMeta.name}
-                          </span>
-                          <div className="absolute top-2 end-2 flex items-center gap-1">
-                            {isCompleted ? (
-                              <Chip variant="caption" color="lime">
-                                ✓ 已看完
-                              </Chip>
-                            ) : null}
-                            {isEpOffline ? (
-                              <Chip variant="caption" color="cyan">
-                                已離線
-                              </Chip>
-                            ) : downloadedPartsCount > 0 ? (
-                              <Chip variant="caption" color="cyan" className="tabular-nums">
-                                已載 {downloadedPartsCount}/{epPartsList.length}
-                              </Chip>
-                            ) : null}
-                          </div>
-                          {ep.date ? (
-                            <span className="absolute bottom-2 end-2 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-white">
-                              {ep.date}
-                            </span>
-                          ) : null}
-                          <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity group-hover:opacity-100">
-                            <span className="flex size-11 items-center justify-center rounded-full bg-accent-500 text-[var(--color-text-on-accent)] shadow-lg">
-                              <RiPlayFill className="size-6" aria-hidden="true" />
-                            </span>
-                          </div>
-                          {resume && resume.percentage > 2 ? (
-                            <div className="absolute inset-x-0 bottom-0 h-1 bg-black/60">
-                              <div
-                                className="h-full bg-accent-500"
-                                style={{ width: `${resume.percentage}%` }}
-                              />
-                            </div>
-                          ) : null}
-                        </div>
-
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0 flex-1">
-                            <h3
-                              title={ep.title}
-                              className="line-clamp-2 text-body-2-medium font-bold text-text-primary"
-                            >
-                              {displayTitle}
-                            </h3>
-                            <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                              {location ? (
-                                <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
-                                  <RiMapPinLine className="size-3" aria-hidden="true" />
-                                  {location}
-                                </span>
-                              ) : null}
-                              {ep.duration ? (
-                                <span className="text-[11px] tabular-nums text-text-tertiary">
-                                  {ep.duration}
-                                </span>
-                              ) : null}
-                              {failedPartsCount > 0 ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setDownloadTargetEp(ep);
-                                  }}
-                                  className="cursor-pointer rounded-md border border-border-error-default bg-background-primary-default px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-text-error-primary"
-                                >
-                                  下載失敗 {failedPartsCount} • 點擊重試
-                                </button>
-                              ) : null}
-                            </div>
-                          </div>
-                          {actionButtonsBlock}
-                        </div>
-
-                        {partChipsBlock}
-                      </article>
-                    );
-                  }
-
-                  return (
-                    <article
-                      key={ep.id + idx}
-                      className={cx(
-                        "flex cursor-pointer flex-col gap-2 rounded-2xl border bg-background-secondary-default p-3 shadow-card transition-colors",
-                        isSelected
-                          ? "border-accent-500"
-                          : "border-separator-border hover:border-border-button-hover",
-                      )}
-                      onClick={handleOpenCard}
-                    >
-                      {/* Mobile Flutter Parity: Top Row Play Indicator + Metadata + Favorite & Download Actions */}
-                      <div className="flex items-start gap-2.5">
-                        <span
-                          aria-hidden="true"
-                          className="flex size-10 shrink-0 items-center justify-center"
-                        >
-                          <span
-                            className={cx(
-                              "flex size-9 items-center justify-center rounded-full border",
-                              isCompleted || downloadedPartsCount > 0
-                                ? "border-border-button-default bg-background-tertiary-default text-text-primary"
-                                : "border-accent-500/40 bg-accent-500/15 text-[var(--color-accent-foreground)]",
-                            )}
-                          >
-                            <RiPlayFill className="size-4.5" aria-hidden="true" />
-                          </span>
-                        </span>
-
-                        <div className="min-w-0 flex-1">
-                          <h3
-                            title={ep.title}
-                            className="line-clamp-2 text-body-medium font-bold text-text-primary"
-                          >
-                            {displayTitle}
-                          </h3>
-
-                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                            {ep.date ? (
-                              <span className="text-caption-1-medium tabular-nums text-text-secondary">
-                                {ep.date}
-                              </span>
-                            ) : null}
-                            <span className="rounded-md border border-accent-500/40 bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
-                              {showMeta.emoji} {showMeta.name}
-                            </span>
-                            {location ? (
-                              <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
-                                <RiMapPinLine className="size-3" aria-hidden="true" />
-                                {location}
-                              </span>
-                            ) : null}
-                            {isCompleted ? (
-                              <Chip variant="caption" color="lime">
-                                ✓ 已看完
-                              </Chip>
-                            ) : null}
-                            {isEpOffline ? (
-                              <Chip variant="caption" color="cyan">
-                                已離線
-                              </Chip>
-                            ) : downloadedPartsCount > 0 ? (
-                              <Chip variant="caption" color="cyan" className="tabular-nums">
-                                已載 {downloadedPartsCount}/{epPartsList.length}
-                              </Chip>
-                            ) : null}
-                            {failedPartsCount > 0 ? (
-                              <button
-                                type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setDownloadTargetEp(ep);
-                                }}
-                                className="cursor-pointer rounded-md border border-border-error-default bg-background-primary-default px-1.5 py-0.5 text-[10px] font-bold tabular-nums text-text-error-primary"
-                              >
-                                下載失敗 {failedPartsCount} • 點擊重試
-                              </button>
-                            ) : null}
-                          </div>
-                        </div>
-
-                        {actionButtonsBlock}
-                      </div>
-
-                      {partChipsBlock}
-
-                      {/* Bottom Progress Bar */}
-                      {resume && resume.percentage > 2 ? (
-                        <div className="h-0.5 w-full overflow-hidden rounded-full bg-separator-border">
-                          <div
-                            className="h-full bg-accent-500"
-                            style={{ width: `${resume.percentage}%` }}
-                          />
-                        </div>
-                      ) : null}
-                    </article>
-                  );
-                })}
+                {filteredEpisodes.map((ep, idx) => renderTvEpisodeCard(ep, idx))}
               </div>
             )}
 

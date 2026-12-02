@@ -1039,11 +1039,29 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(screen.queryByRole("region", { name: "影片播放器" })).toBeNull();
     expect(screen.getByText(/最新劇集與節目/)).toBeTruthy();
 
-    // Clicking an episode opens dedicated player page and hides the episode list
+    // Clicking an episode opens dedicated player page and hides the main list heading
     fireEvent.click(screen.getAllByText(/2026-11-22 台北 最新特輯/)[0]);
-    expect(await screen.findByRole("region", { name: "影片播放器" })).toBeTruthy();
+    const playerRegion = await screen.findByRole("region", { name: "影片播放器" });
+    expect(playerRegion).toBeTruthy();
     expect(container.querySelector("video")).not.toBeNull();
     expect(screen.queryByText(/最新劇集與節目/)).toBeNull();
+
+    // Only one unified player header renders above VideoPlayer (1 in header + 1 inside VideoPlayer skin = 2, no duplicate header)
+    expect(playerRegion.textContent?.match(/2026-11-22 台北 最新特輯/g)?.length).toBe(2);
+    expect(screen.getAllByRole("button", { name: "返回集數清單" }).length).toBe(1);
+
+    // Below the Part tab bar, other episodes of the same TV show are displayed (excluding current episode)
+    const relatedSection = screen.getByRole("region", { name: "同節目其他集數" });
+    expect(relatedSection).toBeTruthy();
+    expect(relatedSection.textContent).toContain("2026-11-01 舊集數");
+    expect(relatedSection.textContent).not.toContain("2026-11-22 台北 最新特輯");
+
+    // Clicking another episode from 同節目其他集數 switches the active player episode
+    fireEvent.click(screen.getByText(/2026-11-01 舊集數/));
+    await waitFor(() => {
+      expect(playerRegion.textContent).toContain("2026-11-01 舊集數");
+      expect(relatedSection.textContent).toContain("2026-11-22 台北 最新特輯");
+    });
 
     // Clicking 返回集數清單 exits player page back to TV shows list
     fireEvent.click(screen.getByRole("button", { name: "返回集數清單" }));
