@@ -1,84 +1,215 @@
 package com.dtvsteams.catalog
 
+import com.dtvsteams.duboku.DubokuService
 import org.jsoup.Jsoup
-
-data class Episode(
-    val id: String,
-    val title: String,
-    val date: String,
-    val url: String,
-    val overview: String = "",
-    val backdrop: String = "",
-    val poster: String = "",
-    val match: Int = 98,
-    val rating: String = "13+",
-    val category: String = "trending",
-    val top10: Int = 0,
-    val parts: List<Part> = emptyList()
-)
-
-data class Part(
-    val label: String,
-    val url: String,
-    val title: String = "",
-    val duration: String = "35分"
-)
+import java.net.URI
+import java.net.URLDecoder
+import java.util.Calendar
 
 object Parser {
-    // Selectors strictly synchronized with catalog-core/src/parser.ts
     private val DATE_REGEX = Regex("""\d{4}-\d{2}-\d{2}""")
+    private val FLEXIBLE_DATE_REGEX = Regex("""(\d{4})[-./]?(\d{2})[-./]?(\d{2})""")
+    private val SOURCE_TAG_REGEX = Regex("""<source[^>]+src=['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
 
-    fun parseList(html: String): List<Episode> {
+    private val KNOWN_LOCATIONS = listOf(
+        "台北", "新北", "基隆", "桃園", "新竹", "苗栗", "台中", "彰化",
+        "南投", "雲林", "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮",
+        "台東", "澎湖", "金門", "馬祖", "沖繩", "關西", "東京", "北投"
+    )
+
+    fun extractDateMillis(dateStr: String?, title: String): Long? {
+        val candidates = listOfNotNull(dateStr?.takeIf { it.isNotBlank() }, title)
+        for (raw in candidates) {
+            val normalized = raw.replace('.', '-').replace('/', '-').trim()
+            val m = FLEXIBLE_DATE_REGEX.find(normalized) ?: continue
+            val y = m.groupValues[1].toIntOrNull() ?: continue
+            val mo = m.groupValues[2].toIntOrNull() ?: continue
+            val d = m.groupValues[3].toIntOrNull() ?: continue
+            val cal = Calendar.getInstance().apply {
+                clear()
+                set(y, (mo - 1).coerceIn(0, 11), d.coerceIn(1, 31))
+            }
+            return cal.timeInMillis
+        }
+        return null
+    }
+
+    fun compareDateDescending(a: CatalogEpisode, b: CatalogEpisode): Int {
+        val dateA = extractDateMillis(a.date, a.title)
+        val dateB = extractDateMillis(b.date, b.title)
+        return when {
+            dateA != null && dateB != null -> {
+                val cmp = dateB.compareTo(dateA)
+                if (cmp != 0) cmp else b.title.compareTo(a.title)
+            }
+            dateA != null -> -1
+            dateB != null -> 1
+            else -> b.title.compareTo(a.title)
+        }
+    }
+
+    fun extractLocation(title: String): String =
+        KNOWN_LOCATIONS.firstOrNull { title.contains(it) } ?: "台灣"
+
+    fun categorizeTitle(title: String): String = when {
+        title.contains("搶孤") || title.contains("逃殺") || title.contains("奪壘") || title.contains("障礙") -> "action"
+        title.contains("搗蛋") || title.contains("罩") || title.contains("兄弟") || title.contains("泥漿") || title.contains("笑") -> "comedy"
+        title.contains("十週年") || title.contains("海外") || title.contains("特輯") || title.contains("沖繩") -> "originals"
+        else -> "trending"
+    }
+
+    fun detectShowId(text: String): String {
+        val s = runCatching { URLDecoder.decode(text, "UTF-8") }.getOrDefault(text)
+        val lower = s.lowercase()
+        return when {
+            s.contains("綜藝玩很大") || lower.contains("mr_player") || lower.contains("mr-player") -> "mr_player"
+            s.contains("飢餓遊戲") || lower.contains("hunger_games") || lower.contains("hunger-games") -> "hunger_games"
+            s.contains("全明星運動會") || lower.contains("all_stars") || lower.contains("all-stars") -> "all_stars"
+            s.contains("小明星大跟班") || lower.contains("super_ent") || lower.contains("super-ent") -> "super_ent"
+            s.contains("11點熱吵店") || lower.contains("hot_shop") || lower.contains("hot-shop") -> "hot_shop"
+            lower.contains("dbku") || s.contains("獨播庫") || lower.contains("dbokutv") -> "dbku"
+            lower.contains("kubb") || s.contains("酷播") -> "kubb"
+            lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "xiaobao"
+            else -> ""
+        }
+    }
+
+    fun detectShowName(text: String): String {
+        val s = runCatching { URLDecoder.decode(text, "UTF-8") }.getOrDefault(text)
+        val lower = s.lowercase()
+        return when {
+            s.contains("綜藝玩很大") || lower.contains("mr_player") -> "綜藝玩很大"
+            s.contains("飢餓遊戲") || lower.contains("hunger_games") -> "飢餓遊戲"
+            s.contains("全明星運動會") || lower.contains("all_stars") -> "全明星運動會"
+            s.contains("小明星大跟班") || lower.contains("super_ent") -> "小明星大跟班"
+            s.contains("11點熱吵店") || lower.contains("hot_shop") -> "11點熱吵店"
+            lower.contains("dbku") || s.contains("獨播庫") || lower.contains("dbokutv") -> "獨播庫"
+            lower.contains("kubb") || s.contains("酷播") -> "酷播"
+            lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "小寶影院"
+            else -> ""
+        }
+    }
+
+    fun stripShowNameFromTitle(title: String, showName: String = ""): String {
+        val trimmed = title.trim()
+        val targetShow = showName.trim()
+        if (trimmed.isEmpty() || targetShow.isEmpty()) return trimmed
+
+        val escaped = Regex.escape(targetShow)
+        val pattern = Regex("""(?:[【《\[「(]\s*)?$escaped(?:\s*[】》\]」)])?(?:\s*[-–—:：|｜/·]\s*|\s+)?""")
+        val cleaned = trimmed
+            .replace(pattern, " ")
+            .replace(Regex("""\s{2,}"""), " ")
+            .replaceFirst(Regex("""^[-–—:：|｜/·\s]+"""), "")
+            .replaceFirst(Regex("""[-–—:：|｜/·\s]+$"""), "")
+            .trim()
+        return cleaned.ifEmpty { trimmed }
+    }
+
+    fun parseList(
+        html: String,
+        showId: String? = null,
+        defaultShowName: String? = null
+    ): List<CatalogEpisode> {
         val doc = Jsoup.parse(html)
-        val anchors = doc.select("ul.lcp_catlist a")
-        val result = mutableListOf<Episode>()
+        val anchors = doc.select(".entry-title a, ul.lcp_catlist a, article h2 a")
+        val result = mutableListOf<CatalogEpisode>()
+        val seenUrls = hashSetOf<String>()
 
-        for (a in anchors) {
+        for ((i, a) in anchors.withIndex()) {
             val title = a.text().trim()
             val url = a.attr("href").trim()
             if (title.isEmpty() || url.isEmpty()) continue
+            if (!seenUrls.add(url)) continue
 
-            val match = DATE_REGEX.find(title)
-            val date = match?.value ?: ""
+            val date = DATE_REGEX.find(title)?.value ?: ""
+            val location = extractLocation(title)
+            val category = categorizeTitle(title)
+
+            val epShowId = if (!showId.isNullOrEmpty()) showId else detectShowId("$title $url")
+            val epShowName = if (!defaultShowName.isNullOrEmpty()) defaultShowName else detectShowName("$title $url $epShowId")
+
+            val baseUrl = if (url.endsWith("/")) url else "$url/"
+            val defaultParts = listOf(
+                CatalogPart("Part 1", url, "$title (Part 1)", "35分"),
+                CatalogPart("Part 2", "${baseUrl}2/", "$title (Part 2)", "35分"),
+                CatalogPart("Part 3", "${baseUrl}3/", "$title (Part 3)", "35分")
+            )
+
+            val overview = when {
+                title.contains("飢餓遊戲") -> "飢餓遊戲全員挑戰飢餓指數與高難度關卡！充飢美食與殘酷淘汰賽全面引爆！"
+                title.contains("全明星運動會") -> "紅藍兩隊頂尖對決！挑戰各項體育極限，爭奪榮譽總冠軍！"
+                title.contains("小明星大跟班") -> "憲哥與Sandy父女聯手主持！麻辣話題與演藝圈八卦獨家大揭密！"
+                title.contains("11點熱吵店") -> "沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！"
+                else -> "玩很大全員前進${location}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！"
+            }
+
             result.add(
-                Episode(
+                CatalogEpisode(
                     id = url,
                     title = title,
                     date = date,
-                    url = url
+                    url = url,
+                    showId = epShowId,
+                    showName = epShowName,
+                    overview = overview,
+                    match = 99 - (i % 10),
+                    rating = "13+",
+                    duration = "1小時 45分",
+                    category = category,
+                    tags = listOf(location, epShowName.ifEmpty { defaultShowName ?: "台灣綜藝" }, "熱門推薦"),
+                    top10 = if (i < 5) i + 1 else null,
+                    parts = defaultParts
                 )
             )
         }
         return result
     }
 
-    fun parseParts(html: String, baseUrl: String): List<Part> {
+    fun parseParts(html: String, baseUrl: String): List<CatalogPart> {
         val doc = Jsoup.parse(html, baseUrl)
         val items = doc.select("ul.contentlist li")
-        val result = mutableListOf<Part>()
+        val result = mutableListOf<CatalogPart>()
 
         for (li in items) {
             val a = li.selectFirst("a")
             if (a != null) {
                 val label = a.text().trim()
-                val url = a.absUrl("href").ifEmpty { a.attr("href") }.ifEmpty { baseUrl }
-                result.add(Part(label = label, url = url))
+                val rawHref = a.attr("href").trim()
+                val url = if (rawHref.isNotEmpty()) resolveUrl(rawHref, baseUrl) else baseUrl
+                result.add(CatalogPart(label = label, url = url, title = label))
             } else {
                 val label = li.text().trim()
                 if (label.isNotEmpty()) {
-                    result.add(Part(label = label, url = baseUrl))
+                    result.add(CatalogPart(label = label, url = baseUrl, title = label))
                 }
             }
         }
         return result
     }
 
-    fun parseVideoUrl(html: String): String? {
+    fun parseVideoUrl(html: String): String? = parseStreamUrl(html)
+
+    fun parseStreamUrl(html: String): String? {
         val doc = Jsoup.parse(html)
-        val src = doc.select("#playerdiv video source").attr("src").trim()
-        if (src.isNotEmpty()) return src
-        val video = doc.select("video source, video[src]").firstOrNull()
-        val videoSrc = video?.attr("src")?.trim() ?: ""
-        return if (videoSrc.isNotEmpty()) videoSrc else null
+        val src = doc.select("#playerdiv video source, video source, video[src]")
+            .firstOrNull()
+            ?.attr("src")
+            ?.trim()
+            .orEmpty()
+        if (src.isNotEmpty()) {
+            return src.replace("&amp;", "&")
+        }
+        val regexMatch = SOURCE_TAG_REGEX.find(html)
+        val rawSrc = regexMatch?.groupValues?.getOrNull(1).orEmpty()
+        if (rawSrc.isNotEmpty()) {
+            return rawSrc.replace("&amp;", "&")
+        }
+        return DubokuService.parsePlayStreamUrl(html)
+    }
+
+    private fun resolveUrl(href: String, base: String): String {
+        if (href.startsWith("http://") || href.startsWith("https://")) return href
+        return runCatching { URI(base).resolve(href).toString() }.getOrDefault(base)
     }
 }

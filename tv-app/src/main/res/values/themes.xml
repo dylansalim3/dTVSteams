@@ -1,6 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.DTVSteams" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0F0F0F</item>
+    <style name="Theme.DTVSteams" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#09090B</item>
+        <item name="android:colorBackground">#09090B</item>
+        <item name="android:windowFullscreen">false</item>
+        <item name="colorAccent">#DC2626</item>
+    </style>
+
+    <style name="Theme.DTVSteams.Player" parent="Theme.AppCompat.NoActionBar">
+        <item name="android:windowBackground">#000000</item>
+        <item name="android:colorBackground">#000000</item>
+        <item name="android:windowFullscreen">true</item>
+        <item name="colorAccent">#DC2626</item>
     </style>
 </resources>

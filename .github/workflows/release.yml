@@ -69,6 +69,9 @@ jobs:
         run: |
           cd flutter_app
           flutter test
+          cd ..
+          chmod +x gradlew
+          ./gradlew :tv-app:testDebugUnitTest
 
       - name: Decode Release Keystore
         id: keystore
@@ -79,13 +82,13 @@ jobs:
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ] || [ -z "$ANDROID_STORE_PASSWORD" ]; then
-            echo "::error::Android release signing secrets are missing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD, and ANDROID_STORE_PASSWORD so release APKs share a consistent signature."
+            echo "::error::Android release signing secrets are missing. Configure ANDROID_KEYSTORE_BASE64, ANDROID_KEY_ALIAS, ANDROID_STORE_PASSWORD, and ANDROID_KEY_PASSWORD so release APKs share a consistent signature."
             exit 1
           fi
           printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > flutter_app/android/release-keystore.jks
           echo "ANDROID_KEYSTORE_PATH=release-keystore.jks" >> $GITHUB_ENV
 
-      - name: Build Android Release APKs (Mobile + TV)
+      - name: Build Android Release APKs (Flutter Mobile + Native TV)
         env:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -93,7 +96,8 @@ jobs:
         run: |
           cd flutter_app
           flutter build apk --release --flavor mobile --dart-define=FLUTTER_TV_APP=false
-          flutter build apk --release --flavor tv --dart-define=FLUTTER_TV_APP=true
+          cd ..
+          ./gradlew :tv-app:assembleRelease
 
       - name: Verify Release APK Signatures
         run: |
@@ -101,7 +105,7 @@ jobs:
           if [ -n "$APKSIGNER" ]; then
             for APK in \
               flutter_app/build/app/outputs/flutter-apk/app-mobile-release.apk \
-              flutter_app/build/app/outputs/flutter-apk/app-tv-release.apk; do
+              tv-app/build/outputs/apk/release/tv-app-release.apk; do
               CERT_INFO=$("$APKSIGNER" verify --print-certs "$APK")
               echo "=== $APK ==="
               echo "$CERT_INFO"
@@ -131,18 +135,19 @@ jobs:
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
           OUTPUT_DIR="flutter_app/build/app/outputs/flutter-apk"
+          NATIVE_TV_APK="$(pwd)/tv-app/build/outputs/apk/release/tv-app-release.apk"
           cd "$OUTPUT_DIR"
 
           # Mobile APKs
           cp app-mobile-release.apk "dTVSteams-v${VERSION}.apk"
           cp app-mobile-release.apk "dTVSteams-release.apk"
 
-          # Dedicated Android TV APKs
-          cp app-tv-release.apk "dTVSteams-tv-v${VERSION}.apk"
-          cp app-tv-release.apk "dTVSteams-tv-release.apk"
+          # Dedicated Lightweight Native Android TV APKs
+          cp "$NATIVE_TV_APK" "dTVSteams-tv-v${VERSION}.apk"
+          cp "$NATIVE_TV_APK" "dTVSteams-tv-release.apk"
 
           # Compute SHA-256 Checksums
-          sha256sum dTVSteams-*.apk app-mobile-release.apk app-tv-release.apk > checksums-sha256.txt
+          sha256sum dTVSteams-*.apk app-mobile-release.apk > checksums-sha256.txt
           echo "Generated Checksums:"
           cat checksums-sha256.txt
 
@@ -152,7 +157,7 @@ jobs:
         run: |
           TAG="${{ steps.prep.outputs.tag }}"
           OUTPUT_DIR="flutter_app/build/app/outputs/flutter-apk"
-          
+
           echo "Attaching Mobile & TV APKs to GitHub Release tag: $TAG"
           gh release upload "$TAG" \
             "$OUTPUT_DIR/dTVSteams-v${{ steps.prep.outputs.version }}.apk" \

@@ -4,10 +4,39 @@
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
+    <!-- Deep charcoal TV banner canvas -->
     <path
-        android:fillColor="#0F0F0F"
+        android:fillColor="#121215"
         android:pathData="M0,0h320v180h-320z" />
+    <!-- Subtle crimson accent edge strip -->
     <path
-        android:fillColor="#FF0000"
-        android:pathData="M130,60 L200,90 L130,120 Z" />
+        android:fillColor="#E50914"
+        android:pathData="M0,0h8v180h-8z" />
+    <path
+        android:fillColor="#1C1C22"
+        android:pathData="M24,24h272v132h-272z" />
+    <!-- Red rounded play emblem -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M48,54h72c6.6,0 12,5.4 12,12v48c0,6.6 -5.4,12 -12,12h-72c-6.6,0 -12,-5.4 -12,-12v-48c0,-6.6 5.4,-12 12,-12z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M73,72 L103,90 L73,108 Z" />
+    <!-- Geometric "dTV" brand wordmark -->
+    <!-- d -->
+    <path
+        android:fillColor="#FAFAFA"
+        android:pathData="M150,70h10v40h-10v-5c-3,4 -7,6 -12,6c-9,0 -15,-7 -15,-16c0,-9 6,-16 15,-16c5,0 9,2 12,6v-15zM138,87c-4,0 -6,3 -6,8c0,5 2,8 6,8c4,0 7,-3 7,-8c0,-5 -3,-8 -7,-8z" />
+    <!-- T -->
+    <path
+        android:fillColor="#FAFAFA"
+        android:pathData="M168,72h32v9h-11v29h-10v-29h-11z" />
+    <!-- V -->
+    <path
+        android:fillColor="#E50914"
+        android:pathData="M204,72h11l9,27l9,-27h11l-15,38h-10z" />
+    <!-- Minimal TV subtitle underline accent -->
+    <path
+        android:fillColor="#A3A3A3"
+        android:pathData="M150,122h112v4h-112z" />
 </vector>

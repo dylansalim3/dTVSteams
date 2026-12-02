@@ -1,0 +1,243 @@
+package com.dtvsteams.ui
+
+import android.content.Context
+import android.graphics.Color
+import android.graphics.Typeface
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.LinearLayout
+import android.widget.TextView
+import com.dtvsteams.catalog.CatalogEpisode
+import com.dtvsteams.catalog.Parser
+import com.dtvsteams.catalog.ShowChannels
+import com.dtvsteams.duboku.DubokuService
+import com.dtvsteams.duboku.DubokuVodItem
+import com.dtvsteams.kubb.KubbService
+import com.dtvsteams.kubb.KubbVodItem
+import com.dtvsteams.services.AppThemePalette
+import com.dtvsteams.services.SettingsManager
+import com.dtvsteams.services.TvDrawables
+import com.dtvsteams.xiaobao.XiaobaoService
+import com.dtvsteams.xiaobao.XiaobaoVodItem
+import com.dtvsteams.services.PlaybackHistoryManager
+import com.dtvsteams.services.PlaybackRecord
+
+enum class MediaSourceKind(val emoji: String, val label: String) {
+    TV("📺", "電視節目"),
+    DUBOKU("🎬", "獨播庫"),
+    KUBB("🎯", "酷播"),
+    XIAOBAO("🍿", "小寶影院")
+}
+
+object UiHelpers {
+    fun dp(ctx: Context, value: Int): Int =
+        (value * ctx.resources.displayMetrics.density + 0.5f).toInt()
+
+    fun dpf(ctx: Context, value: Float): Float =
+        value * ctx.resources.displayMetrics.density
+
+    val theme: AppThemePalette
+        get() = SettingsManager.activeTheme
+
+    fun makeFocusableButton(
+        ctx: Context,
+        text: String,
+        selected: Boolean = false,
+        compact: Boolean = false,
+        onClick: () -> Unit
+    ): TextView {
+        val t = theme
+        val bg = if (selected) t.accent else t.surfacePrimary
+        val fg = if (selected) t.onAccent else t.textPrimary
+        val border = if (selected) t.accent else t.borderDefault
+        val padH = dp(ctx, if (compact) 10 else 14)
+        val padV = dp(ctx, if (compact) 6 else 9)
+
+        return TextView(ctx).apply {
+            this.text = text
+            textSize = if (compact) 13f else 14f
+            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(TvDrawables.textColorSelector(fg, t.onAccent))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(padH, padV, padH, padV)
+            background = TvDrawables.focusableButton(
+                bgColor = bg,
+                borderColor = border,
+                focusBgColor = t.accent,
+                focusBorderColor = Color.WHITE,
+                radiusPx = dpf(ctx, 10f)
+            )
+            isFocusable = true
+            isFocusableInTouchMode = false
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    fun makeSecondaryButton(
+        ctx: Context,
+        text: String,
+        onClick: () -> Unit
+    ): TextView {
+        val t = theme
+        return TextView(ctx).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(TvDrawables.textColorSelector(t.textPrimary, t.onAccent))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(dp(ctx, 12), dp(ctx, 7), dp(ctx, 12), dp(ctx, 7))
+            background = TvDrawables.focusableButton(
+                bgColor = t.surfaceSecondary,
+                borderColor = t.borderDefault,
+                focusBgColor = t.accent,
+                focusBorderColor = Color.WHITE,
+                radiusPx = dpf(ctx, 10f)
+            )
+            isFocusable = true
+            isFocusableInTouchMode = false
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    fun makeChip(
+        ctx: Context,
+        text: String,
+        selected: Boolean,
+        onClick: () -> Unit
+    ): TextView {
+        val t = theme
+        val bg = if (selected) t.accent else t.surfaceSecondary
+        val fg = if (selected) t.onAccent else t.textSecondary
+        return TextView(ctx).apply {
+            this.text = text
+            textSize = 13f
+            setTypeface(null, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            setTextColor(TvDrawables.textColorSelector(fg, t.onAccent))
+            gravity = Gravity.CENTER
+            maxLines = 1
+            setPadding(dp(ctx, 12), dp(ctx, 6), dp(ctx, 12), dp(ctx, 6))
+            background = TvDrawables.focusableButton(
+                bgColor = bg,
+                borderColor = if (selected) t.accent else t.borderSeparator,
+                focusBgColor = t.accent,
+                focusBorderColor = Color.WHITE,
+                radiusPx = dpf(ctx, 999f)
+            )
+            isFocusable = true
+            isFocusableInTouchMode = false
+            isClickable = true
+            setOnClickListener { onClick() }
+        }
+    }
+
+    /**
+     * Attaches a smooth subtle scale lift on D-pad focus (matching flutter_app TvFocusableButton)
+     * without heavy shadow layers.
+     */
+    fun attachFocusScale(view: View, scale: Float = 1.03f, onFocusExtra: ((Boolean) -> Unit)? = null) {
+        view.setOnFocusChangeListener { v, hasFocus ->
+            val target = if (hasFocus) scale else 1.0f
+            v.animate().scaleX(target).scaleY(target).setDuration(110).start()
+            onFocusExtra?.invoke(hasFocus)
+        }
+    }
+
+    /**
+     * Picks the best part index to resume playback from, advancing past completed parts
+     * so users continue with the next uncompleted part/episode (1:1 parity with flutter_app).
+     */
+    fun resolveSmartResumePartIndex(
+        episode: CatalogEpisode,
+        recordLookup: (String, String) -> PlaybackRecord? = PlaybackHistoryManager::getRecord
+    ): Int {
+        val parts = episode.parts
+        if (parts.isEmpty()) return 0
+        var targetIdx = 0
+        for (i in parts.indices) {
+            val rec = recordLookup(episode.id, parts[i].label) ?: continue
+            if (!rec.isCompleted && rec.positionMs > 5000L) {
+                return i
+            }
+            if (rec.isCompleted && i + 1 < parts.size) {
+                targetIdx = i + 1
+            }
+        }
+        return targetIdx
+    }
+
+    fun detectMediaSource(
+        showId: String = "",
+        episodeId: String = "",
+        showName: String = "",
+        url: String = ""
+    ): MediaSourceKind {
+        val sid = showId.lowercase()
+        val eid = episodeId.lowercase()
+        val sname = showName.lowercase()
+        val lowerUrl = url.lowercase()
+        return when {
+            sid == "xiaobao" || eid.startsWith("xbtv_") || sname.contains("小寶") || sname.contains("小宝") || lowerUrl.contains("xiaobaotv.tv") ->
+                MediaSourceKind.XIAOBAO
+            sid == "kubb" || eid.startsWith("kubb_") || sname.contains("酷播") || lowerUrl.contains("kubb.tv") ->
+                MediaSourceKind.KUBB
+            sid == "dbku" || eid.startsWith("dbku_") || sname.contains("獨播") || sname.contains("独播") || lowerUrl.contains("dbku.tv") || lowerUrl.contains("dbkk.cc") ->
+                MediaSourceKind.DUBOKU
+            else -> MediaSourceKind.TV
+        }
+    }
+
+    fun openSourceFromEpisode(
+        ep: CatalogEpisode,
+        onOpenTvChannel: (String) -> Unit,
+        onOpenDubokuDetail: (DubokuVodItem) -> Unit,
+        onOpenKubbDetail: (KubbVodItem) -> Unit,
+        onOpenXiaobaoDetail: (XiaobaoVodItem) -> Unit
+    ) {
+        val combinedHint = "${ep.showId} ${ep.id} ${ep.url} ${ep.parts.firstOrNull()?.url.orEmpty()} ${ep.showName}"
+        when {
+            ep.showId == "xiaobao" || ep.id.startsWith("xbtv_") || combinedHint.contains("xiaobaotv.tv") -> {
+                val vodId = XiaobaoService.extractVodId(if (ep.id.startsWith("xbtv_")) ep.id else ep.url)
+                onOpenXiaobaoDetail(
+                    XiaobaoVodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = XiaobaoService.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "kubb" || ep.id.startsWith("kubb_") || combinedHint.contains("kubb.tv") -> {
+                val vodKey = KubbService.extractVodKey(if (ep.id.startsWith("kubb_")) ep.id else ep.url)
+                onOpenKubbDetail(
+                    KubbVodItem(
+                        key = vodKey,
+                        title = ep.title,
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "dbku" || ep.id.startsWith("dbku_") || combinedHint.contains("dbku.tv") || combinedHint.contains("dbkk.cc") -> {
+                val vodId = DubokuService.extractVodId(if (ep.id.startsWith("dbku_")) ep.id else ep.url)
+                onOpenDubokuDetail(
+                    DubokuVodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = DubokuService.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            else -> {
+                val detected = ep.showId.ifEmpty { Parser.detectShowId("${ep.title} ${ep.id}") }
+                onOpenTvChannel(detected.ifEmpty { ShowChannels.defaultChannel.id })
+            }
+        }
+    }
+}

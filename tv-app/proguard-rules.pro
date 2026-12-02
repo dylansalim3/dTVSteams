@@ -6,3 +6,6 @@
 }
 -keep class com.dtvsteams.catalog.** { *; }
 -dontwarn org.jsoup.**
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn com.google.zxing.**

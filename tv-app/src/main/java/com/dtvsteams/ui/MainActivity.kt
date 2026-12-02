@@ -1,92 +1,250 @@
 package com.dtvsteams.ui
 
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.Toast
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.setContent
-import androidx.compose.runtime.*
-import com.dtvsteams.catalog.Cache
-import com.dtvsteams.catalog.Episode
+import androidx.appcompat.app.AppCompatActivity
+import androidx.lifecycle.lifecycleScope
+import com.dtvsteams.catalog.CatalogEpisode
+import com.dtvsteams.catalog.ShowChannels
+import com.dtvsteams.services.DefaultHomePage
+import com.dtvsteams.services.SettingsManager
+import com.dtvsteams.services.UpdateManager
+import kotlinx.coroutines.launch
 
-enum class TVScreenState {
-    HOME,
-    DETAILS,
-    PLAYER
-}
+class MainActivity : AppCompatActivity() {
+    private sealed interface ScreenEntry {
+        data class TvShows(val view: TvShowsView) : ScreenEntry
+        data class VodPortal(val view: VodPortalView) : ScreenEntry
+        data class VodDetail(val view: VodDetailView) : ScreenEntry
+        data class Library(val view: LibraryView) : ScreenEntry
+    }
 
-class MainActivity : ComponentActivity() {
+    private lateinit var rootContainer: FrameLayout
+    private val backStack = mutableListOf<ScreenEntry>()
+    private var lastRootBackPressMs = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            setBackgroundColor(SettingsManager.activeTheme.canvas)
+        }
+        setContentView(rootContainer)
 
-        setContent {
-            var currentScreen by remember { mutableStateOf(TVScreenState.HOME) }
-            var selectedEpisode by remember { mutableStateOf<Episode?>(null) }
-            var selectedPartIndex by remember { mutableStateOf(0) }
-            var catalogEpisodes by remember { mutableStateOf<List<Episode>>(emptyList()) }
+        openDefaultHome(SettingsManager.defaultHomePage)
 
-            LaunchedEffect(Unit) {
-                val cached = Cache.loadCache(this@MainActivity)
-                if (cached.episodes.isNotEmpty()) {
-                    catalogEpisodes = cached.episodes
-                } else {
-                    // Fallback initial sample episode
-                    catalogEpisodes = listOf(
-                        Episode(
-                            id = "https://srgoideas.com/ep1/",
-                            title = "綜藝玩很大 2026-10-04 嘉義 命運奪壘賽",
-                            date = "2026-10-04",
-                            url = "https://srgoideas.com/ep1/",
-                            overview = "黃隊與黑隊前進嘉義阿里山展開命運奪壘戰！"
-                        )
-                    )
-                }
-            }
-
-            when (currentScreen) {
-                TVScreenState.HOME -> {
-                    HomeScreen(
-                        episodes = catalogEpisodes,
-                        onPlayEpisode = { ep, partIdx ->
-                            selectedEpisode = ep
-                            selectedPartIndex = partIdx
-                            currentScreen = TVScreenState.PLAYER
-                        },
-                        onOpenDetails = { ep ->
-                            selectedEpisode = ep
-                            currentScreen = TVScreenState.DETAILS
-                        },
-                        onRefresh = {
-                            Toast.makeText(this@MainActivity, "快取已更新", Toast.LENGTH_SHORT).show()
-                        }
-                    )
-                }
-                TVScreenState.DETAILS -> {
-                    selectedEpisode?.let { ep ->
-                        DetailsScreen(
-                            episode = ep,
-                            onPlayPart = { partIdx ->
-                                selectedPartIndex = partIdx
-                                currentScreen = TVScreenState.PLAYER
-                            },
-                            onBack = { currentScreen = TVScreenState.HOME }
-                        )
-                    } ?: run {
-                        currentScreen = TVScreenState.HOME
-                    }
-                }
-                TVScreenState.PLAYER -> {
-                    selectedEpisode?.let { ep ->
-                        PlayerScreen(
-                            episode = ep,
-                            initialPartIndex = selectedPartIndex,
-                            onBack = { currentScreen = TVScreenState.HOME }
-                        )
-                    } ?: run {
-                        currentScreen = TVScreenState.HOME
-                    }
+        // Silent startup update check (enforces 12h cooldown)
+        lifecycleScope.launch {
+            val info = UpdateManager.checkForUpdate(manual = false)
+            if (info != null && info.hasUpdate && UpdateManager.dismissedVersion != info.latestVersion && !isFinishing) {
+                Dialogs.showNewVersionDialog(this@MainActivity, lifecycleScope, info) {
+                    openSettingsDialog()
                 }
             }
         }
+    }
+
+    private fun openDefaultHome(page: DefaultHomePage) {
+        when (page) {
+            DefaultHomePage.TV_SHOWS -> pushRoot(createTvShowsEntry(ShowChannels.defaultChannel.id))
+            DefaultHomePage.DUBOKU -> pushRoot(createPortalEntry(VodPortalType.DUBOKU))
+            DefaultHomePage.KUBB -> pushRoot(createPortalEntry(VodPortalType.KUBB))
+            DefaultHomePage.XIAOBAO -> pushRoot(createPortalEntry(VodPortalType.XIAOBAO))
+        }
+    }
+
+    private fun pushRoot(entry: ScreenEntry) {
+        clearStack()
+        pushScreen(entry)
+    }
+
+    private fun pushScreen(entry: ScreenEntry) {
+        backStack.add(entry)
+        renderTopScreen()
+    }
+
+    private fun popScreen(): Boolean {
+        if (backStack.size <= 1) return false
+        val removed = backStack.removeAt(backStack.lastIndex)
+        destroyEntry(removed)
+        renderTopScreen()
+        return true
+    }
+
+    private fun clearStack() {
+        backStack.forEach { destroyEntry(it) }
+        backStack.clear()
+    }
+
+    private fun destroyEntry(entry: ScreenEntry) {
+        when (entry) {
+            is ScreenEntry.TvShows -> entry.view.destroy()
+            is ScreenEntry.VodPortal -> entry.view.destroy()
+            is ScreenEntry.VodDetail -> entry.view.destroy()
+            is ScreenEntry.Library -> entry.view.destroy()
+        }
+    }
+
+    private fun renderTopScreen() {
+        rootContainer.removeAllViews()
+        rootContainer.setBackgroundColor(SettingsManager.activeTheme.canvas)
+        val top = backStack.lastOrNull() ?: return
+        when (top) {
+            is ScreenEntry.TvShows -> {
+                rootContainer.addView(top.view.root)
+                top.view.requestInitialFocus()
+            }
+            is ScreenEntry.VodPortal -> {
+                rootContainer.addView(top.view.root)
+                top.view.requestInitialFocus()
+            }
+            is ScreenEntry.VodDetail -> {
+                rootContainer.addView(top.view.root)
+                top.view.requestInitialFocus()
+            }
+            is ScreenEntry.Library -> {
+                rootContainer.addView(top.view.root)
+                top.view.requestInitialFocus()
+            }
+        }
+    }
+
+    private fun rebuildAllThemes() {
+        rootContainer.setBackgroundColor(SettingsManager.activeTheme.canvas)
+        for (entry in backStack) {
+            when (entry) {
+                is ScreenEntry.TvShows -> entry.view.rebuildTheme()
+                is ScreenEntry.VodPortal -> entry.view.rebuildTheme()
+                is ScreenEntry.VodDetail -> entry.view.rebuildTheme()
+                is ScreenEntry.Library -> entry.view.rebuildTheme()
+            }
+        }
+    }
+
+    private fun openChannelPicker(activeId: String) {
+        Dialogs.showChannelPicker(
+            activity = this,
+            activeId = activeId,
+            onSelectShow = { ch ->
+                val cur = backStack.lastOrNull()
+                if (cur is ScreenEntry.TvShows) {
+                    cur.view.selectChannel(ch)
+                } else {
+                    pushRoot(createTvShowsEntry(ch.id))
+                }
+            },
+            onSelectDuboku = { pushRoot(createPortalEntry(VodPortalType.DUBOKU)) },
+            onSelectKubb = { pushRoot(createPortalEntry(VodPortalType.KUBB)) },
+            onSelectXiaobao = { pushRoot(createPortalEntry(VodPortalType.XIAOBAO)) }
+        )
+    }
+
+    private fun openSettingsDialog() {
+        Dialogs.showSettingsAndUpdateDialog(
+            activity = this,
+            scope = lifecycleScope,
+            onThemeChanged = { rebuildAllThemes() },
+            onSwitchHomePortal = { page -> openDefaultHome(page) }
+        )
+    }
+
+    private fun createTvShowsEntry(channelId: String): ScreenEntry.TvShows {
+        val view = TvShowsView(
+            activity = this,
+            scope = lifecycleScope,
+            initialChannelId = channelId,
+            onSwitchChannelPicker = { openChannelPicker(it) },
+            onOpenLibrary = { pushScreen(createLibraryEntry(0)) },
+            onOpenSettings = { openSettingsDialog() },
+            onPlayEpisode = { ep, partIdx, playlist ->
+                startActivity(PlayerActivity.createIntent(this, ep, partIdx, playlist = playlist))
+            }
+        )
+        return ScreenEntry.TvShows(view)
+    }
+
+    private fun createPortalEntry(portalType: VodPortalType): ScreenEntry.VodPortal {
+        val view = VodPortalView(
+            activity = this,
+            scope = lifecycleScope,
+            portalType = portalType,
+            onSwitchChannelPicker = { openChannelPicker(it) },
+            onOpenLibrary = { pushScreen(createLibraryEntry(0)) },
+            onOpenSettings = { openSettingsDialog() },
+            onOpenDetail = { card ->
+                pushScreen(createVodDetailEntry(portalType, card))
+            }
+        )
+        return ScreenEntry.VodPortal(view)
+    }
+
+    private fun createVodDetailEntry(portalType: VodPortalType, card: UnifiedVodCard): ScreenEntry.VodDetail {
+        val view = VodDetailView(
+            activity = this,
+            scope = lifecycleScope,
+            portalType = portalType,
+            card = card,
+            onBack = { popScreen() },
+            onOpenRelated = { rel -> pushScreen(createVodDetailEntry(portalType, rel)) },
+            onPlayEpisode = { ep, partIdx ->
+                startActivity(PlayerActivity.createIntent(this, ep, partIdx))
+            }
+        )
+        return ScreenEntry.VodDetail(view)
+    }
+
+    private fun createLibraryEntry(initialTab: Int): ScreenEntry.Library {
+        val view = LibraryView(
+            activity = this,
+            initialTab = initialTab,
+            onBack = { popScreen() },
+            onOpenSourceDetail = { ep -> openSourceDetailFromEpisode(ep) },
+            onPlayEpisode = { ep, partIdx ->
+                startActivity(PlayerActivity.createIntent(this, ep, partIdx))
+            }
+        )
+        return ScreenEntry.Library(view)
+    }
+
+    private fun openSourceDetailFromEpisode(ep: CatalogEpisode) {
+        UiHelpers.openSourceFromEpisode(
+            ep = ep,
+            onOpenTvChannel = { channelId -> pushRoot(createTvShowsEntry(channelId)) },
+            onOpenDubokuDetail = { d ->
+                pushScreen(createVodDetailEntry(VodPortalType.DUBOKU, UnifiedVodCard(d.id, d.title, d.detailUrl, d.posterUrl)))
+            },
+            onOpenKubbDetail = { k ->
+                pushScreen(createVodDetailEntry(VodPortalType.KUBB, UnifiedVodCard(k.key, k.title, "", k.posterUrl)))
+            },
+            onOpenXiaobaoDetail = { x ->
+                pushScreen(createVodDetailEntry(VodPortalType.XIAOBAO, UnifiedVodCard(x.id, x.title, x.detailUrl, x.posterUrl)))
+            }
+        )
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_BACK || event.keyCode == KeyEvent.KEYCODE_ESCAPE)
+        ) {
+            if (popScreen()) {
+                lastRootBackPressMs = 0L
+                return true
+            }
+            val now = System.currentTimeMillis()
+            if (now - lastRootBackPressMs > 2000L) {
+                lastRootBackPressMs = now
+                Toast.makeText(this, "再按一次返回鍵離開 dTVSteams", Toast.LENGTH_SHORT).show()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    override fun onDestroy() {
+        clearStack()
+        super.onDestroy()
     }
 }
