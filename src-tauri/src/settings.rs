@@ -15,6 +15,14 @@ fn default_home_page_default() -> String {
     "tv".to_string()
 }
 
+fn default_precache_percent() -> u8 {
+    5
+}
+
+fn normalize_precache_percent(val: u8) -> u8 {
+    val.min(50)
+}
+
 fn normalize_home_page(val: &str) -> String {
     match val.trim() {
         "duboku" => "duboku".to_string(),
@@ -35,6 +43,8 @@ pub struct DesktopSettings {
     pub keep_screen_awake: bool,
     #[serde(default = "default_home_page_default")]
     pub default_home_page: String,
+    #[serde(default = "default_precache_percent")]
+    pub precache_percent: u8,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -46,6 +56,7 @@ pub struct DesktopSettingsPatch {
     pub auto_play_next: Option<bool>,
     pub keep_screen_awake: Option<bool>,
     pub default_home_page: Option<String>,
+    pub precache_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -101,6 +112,7 @@ pub fn init_settings_state(app: &AppHandle) -> SettingsState {
                 s.brightness = "dark".to_string();
             }
             s.default_home_page = normalize_home_page(&s.default_home_page);
+            s.precache_percent = normalize_precache_percent(s.precache_percent);
             s
         })
         .unwrap_or_else(|| DesktopSettings {
@@ -110,6 +122,7 @@ pub fn init_settings_state(app: &AppHandle) -> SettingsState {
             auto_play_next: true,
             keep_screen_awake: true,
             default_home_page: "tv".to_string(),
+            precache_percent: 5,
         });
 
     let _ = fs::create_dir_all(&loaded.download_dir);
@@ -192,6 +205,9 @@ pub fn update_desktop_settings(
     }
     if let Some(default_home_page) = patch.default_home_page {
         guard.default_home_page = normalize_home_page(&default_home_page);
+    }
+    if let Some(precache_percent) = patch.precache_percent {
+        guard.precache_percent = normalize_precache_percent(precache_percent);
     }
 
     let snapshot = guard.clone();
@@ -296,17 +312,21 @@ mod tests {
             auto_play_next: true,
             keep_screen_awake: true,
             default_home_page: "duboku".to_string(),
+            precache_percent: 15,
         };
         let raw = serde_json::to_string(&s).unwrap();
         assert!(raw.contains("downloadDir"));
         assert!(raw.contains("autoPlayNext"));
         assert!(raw.contains("keepScreenAwake"));
         assert!(raw.contains("defaultHomePage"));
+        assert!(raw.contains("precachePercent"));
         let decoded: DesktopSettings = serde_json::from_str(&raw).unwrap();
         assert_eq!(decoded.theme_id, "boardui");
         assert!(decoded.auto_play_next);
         assert!(decoded.keep_screen_awake);
         assert_eq!(decoded.default_home_page, "duboku");
+        assert_eq!(decoded.precache_percent, 15);
+        assert_eq!(normalize_precache_percent(99), 50);
     }
 
     #[test]

@@ -28,6 +28,8 @@ enum DefaultHomePage {
 
 /// Manages application-wide playback and appearance preferences, persisting to disk.
 class SettingsManager extends ChangeNotifier {
+  static const List<int> precachePresets = [0, 5, 10, 15, 25, 50];
+
   static final SettingsManager _instance = SettingsManager._internal();
   factory SettingsManager() => _instance;
   SettingsManager._internal();
@@ -35,6 +37,7 @@ class SettingsManager extends ChangeNotifier {
   bool _backgroundPlay = true; // Default ON: Background play & lock screen audio
   bool _keepScreenAwake = true; // Default ON: Prevent sleep during playback
   bool _autoPlayNext = true; // Default ON: Auto-play next part/episode countdown
+  int _precachePercent = 5; // Default 5%: Pre-cache % before starting playback
   String? _customDownloadPath; // Null means default app storage
   String _themeId = AppThemes.defaultThemeId;
   Brightness _themeBrightness = Brightness.dark;
@@ -43,6 +46,7 @@ class SettingsManager extends ChangeNotifier {
   bool get backgroundPlay => _backgroundPlay;
   bool get keepScreenAwake => _keepScreenAwake;
   bool get autoPlayNext => _autoPlayNext;
+  int get precachePercent => _precachePercent;
   String? get customDownloadPath => _customDownloadPath;
   String get themeId => _themeId;
   Brightness get themeBrightness => _themeBrightness;
@@ -71,6 +75,9 @@ class SettingsManager extends ChangeNotifier {
         }
         if (json.containsKey('autoPlayNext')) {
           _autoPlayNext = json['autoPlayNext'] as bool? ?? true;
+        }
+        if (json.containsKey('precachePercent')) {
+          _precachePercent = ((json['precachePercent'] as num?)?.toInt() ?? 5).clamp(0, 50);
         }
         if (json.containsKey('customDownloadPath')) {
           _customDownloadPath = json['customDownloadPath'] as String?;
@@ -134,6 +141,14 @@ class SettingsManager extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> setPrecachePercent(int value) async {
+    final clamped = value.clamp(0, 50);
+    if (_precachePercent == clamped) return;
+    _precachePercent = clamped;
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> setCustomDownloadPath(String? path) async {
     if (_customDownloadPath == path) return;
     _customDownloadPath = path;
@@ -180,6 +195,7 @@ class SettingsManager extends ChangeNotifier {
         'backgroundPlay': _backgroundPlay,
         'keepScreenAwake': _keepScreenAwake,
         'autoPlayNext': _autoPlayNext,
+        'precachePercent': _precachePercent,
         'customDownloadPath': _customDownloadPath,
         'themeId': _themeId,
         'themeBrightness': _themeBrightness == Brightness.light ? 'light' : 'dark',
@@ -196,6 +212,7 @@ class SettingsManager extends ChangeNotifier {
     bool backgroundPlay = true,
     bool keepScreenAwake = true,
     bool autoPlayNext = true,
+    int precachePercent = 5,
     String? customDownloadPath,
     String themeId = AppThemes.defaultThemeId,
     Brightness themeBrightness = Brightness.dark,
@@ -204,6 +221,7 @@ class SettingsManager extends ChangeNotifier {
     _backgroundPlay = backgroundPlay;
     _keepScreenAwake = keepScreenAwake;
     _autoPlayNext = autoPlayNext;
+    _precachePercent = precachePercent.clamp(0, 50);
     _customDownloadPath = customDownloadPath;
     _defaultHomePage = defaultHomePage;
     _themeBrightness = themeBrightness;

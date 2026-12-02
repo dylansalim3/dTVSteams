@@ -26,12 +26,15 @@ import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.services.AppThemes
 import com.dtvsteams.services.AppUpdateInfo
 import com.dtvsteams.services.DefaultHomePage
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
+import com.dtvsteams.services.MediaPrecacheManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.ShareHelper
 import com.dtvsteams.services.SleepTimerManager
 import com.dtvsteams.services.SleepTimerMode
+import com.dtvsteams.services.TvDownloadStatus
 import com.dtvsteams.services.TvDrawables
 import com.dtvsteams.services.UpdateManager
 import com.dtvsteams.ui.UiHelpers.dp
@@ -330,10 +333,11 @@ object Dialogs {
             val useEqualWeight = episode.parts.size <= 4
             episode.parts.forEachIndexed { idx, part ->
                 val rec = PlaybackHistoryManager.getRecord(episode.id, part.label)
-                val badge = when {
-                    rec?.isCompleted == true -> " ✓"
-                    rec != null -> " ▶"
-                    else -> ""
+                val isDownloaded = DownloadManager.isDownloaded(episode.id, part.label)
+                val badge = buildString {
+                    if (isDownloaded) append(" ⬇")
+                    if (rec?.isCompleted == true) append(" ✓")
+                    else if (rec != null) append(" ▶")
                 }
                 partRow.addView(UiHelpers.makeSecondaryButton(activity, "${part.label}$badge") {
                     dlg.dismiss()
@@ -374,6 +378,14 @@ object Dialogs {
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
+            val downloadBtn = UiHelpers.makeSecondaryButton(activity, "⬇ 離線下載") {
+                dlg.dismiss()
+                showDownloadPickerDialog(activity, episode)
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(activity, 8)
+                }
+            }
             val shareBtn = UiHelpers.makeSecondaryButton(activity, "分享連結") {
                 dlg.dismiss()
                 showShareDialog(activity, episode, resumeIdx)
@@ -383,8 +395,112 @@ object Dialogs {
                 }
             }
             actionRow.addView(favBtn)
+            actionRow.addView(downloadBtn)
             actionRow.addView(shareBtn)
             container.addView(actionRow)
+        }
+    }
+
+    fun showDownloadPickerDialog(
+        activity: Activity,
+        episode: CatalogEpisode
+    ) {
+        val parts = episode.parts
+        if (parts.isEmpty()) {
+            Toast.makeText(activity, "尚無可下載的影片分段", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (parts.size == 1) {
+            val part = parts[0]
+            if (DownloadManager.isDownloaded(episode.id, part.label)) {
+                Toast.makeText(activity, "「${part.label}」已在離線下載清單中", Toast.LENGTH_SHORT).show()
+                return
+            }
+            DownloadManager.enqueueParts(activity, episode, listOf(0))
+            Toast.makeText(activity, "已加入背景離線下載：${episode.title}", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        val t = SettingsManager.activeTheme
+        val selected = mutableSetOf<Int>()
+        parts.forEachIndexed { idx, p ->
+            if (!DownloadManager.isDownloaded(episode.id, p.label) && !DownloadManager.isDownloading(episode.id, p.label)) {
+                selected.add(idx)
+            }
+        }
+        showThemedDialog(activity, "⬇ 離線下載選擇", episode.title) { container, dlg ->
+            val checkBtns = mutableMapOf<Int, TextView>()
+            fun refreshRow(idx: Int, btn: TextView) {
+                val p = parts[idx]
+                val item = DownloadManager.getItem(episode.id, p.label)
+                val statusHint = when (item?.status) {
+                    TvDownloadStatus.COMPLETED -> "✓ 已下載"
+                    TvDownloadStatus.DOWNLOADING -> "下載中 ${item.progressPercent}%"
+                    TvDownloadStatus.PAUSED -> "已暫停 ${item.progressPercent}%"
+                    TvDownloadStatus.FAILED -> "失敗 (可重試)"
+                    else -> if (selected.contains(idx)) "☑ 待下載" else "☐ 未選"
+                }
+                val active = selected.contains(idx)
+                btn.text = "${p.label}   ·   $statusHint"
+                btn.setTextColor(TvDrawables.textColorSelector(if (active) t.onAccent else t.textPrimary, t.onAccent))
+                btn.background = TvDrawables.focusableButton(
+                    bgColor = if (active) t.accent else t.surfacePrimary,
+                    borderColor = if (active) t.accent else t.borderDefault,
+                    focusBgColor = t.accent,
+                    focusBorderColor = Color.WHITE,
+                    radiusPx = dpf(activity, 10f)
+                )
+            }
+
+            parts.forEachIndexed { idx, p ->
+                val done = DownloadManager.isDownloaded(episode.id, p.label)
+                lateinit var btn: TextView
+                btn = UiHelpers.makeFocusableButton(activity, p.label, selected = selected.contains(idx), compact = true) {
+                    if (done) {
+                        Toast.makeText(activity, "「${p.label}」已下載完成，可直接在播放器或媒體庫觀看", Toast.LENGTH_SHORT).show()
+                        return@makeFocusableButton
+                    }
+                    if (!selected.add(idx)) selected.remove(idx)
+                    refreshRow(idx, btn)
+                }.apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(activity, 6)
+                    }
+                }
+                checkBtns[idx] = btn
+                refreshRow(idx, btn)
+                container.addView(btn)
+            }
+
+            val bottomActions = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, dp(activity, 8), 0, 0)
+            }
+            val selectAllBtn = UiHelpers.makeSecondaryButton(activity, "全選未下載") {
+                parts.forEachIndexed { idx, p ->
+                    if (!DownloadManager.isDownloaded(episode.id, p.label)) selected.add(idx)
+                }
+                checkBtns.forEach { (idx, b) -> refreshRow(idx, b) }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            }
+            val startBtn = UiHelpers.makeFocusableButton(activity, "⬇ 開始下載 (${selected.size})", selected = true) {
+                if (selected.isEmpty()) {
+                    Toast.makeText(activity, "請先選擇至少一個分段或劇集", Toast.LENGTH_SHORT).show()
+                    return@makeFocusableButton
+                }
+                DownloadManager.enqueueParts(activity, episode, selected.sorted())
+                dlg.dismiss()
+                Toast.makeText(activity, "已開始背景下載 ${selected.size} 個項目", Toast.LENGTH_SHORT).show()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = dp(activity, 8)
+                }
+            }
+            bottomActions.addView(selectAllBtn)
+            bottomActions.addView(startBtn)
+            container.addView(bottomActions)
         }
     }
 
@@ -865,6 +981,61 @@ object Dialogs {
             addToggle("播放中保持螢幕常亮", SettingsManager.keepScreenAwake) { SettingsManager.setKeepScreenAwake(it) }
             addToggle("自動連續播放下一段 / 下一集", SettingsManager.autoPlayNext) { SettingsManager.setAutoPlayNext(it) }
 
+            val precacheHeader = TextView(activity).apply {
+                text = "開播前預先快取 (Pre-cache)：${if (SettingsManager.precachePercent == 0) "關閉" else "${SettingsManager.precachePercent}%"}"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.textPrimary)
+                setPadding(0, dp(activity, 4), 0, dp(activity, 6))
+            }
+            container.addView(precacheHeader)
+
+            val precacheRow = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                setPadding(0, 0, 0, dp(activity, 10))
+            }
+            val precacheBtns = mutableMapOf<Int, TextView>()
+            fun refreshPrecacheButtons() {
+                val cur = SettingsManager.precachePercent
+                precacheHeader.text = "開播前預先快取 (Pre-cache)：${if (cur == 0) "關閉" else "${cur}%"}"
+                precacheBtns.forEach { (pct, btn) ->
+                    val selected = pct == cur
+                    btn.setTextColor(TvDrawables.textColorSelector(if (selected) t.onAccent else t.textPrimary, t.onAccent))
+                    btn.background = TvDrawables.focusableButton(
+                        bgColor = if (selected) t.accent else t.surfacePrimary,
+                        borderColor = if (selected) t.accent else t.borderDefault,
+                        focusBgColor = t.accent,
+                        focusBorderColor = Color.WHITE,
+                        radiusPx = dpf(activity, 10f)
+                    )
+                }
+            }
+            SettingsManager.PRECACHE_PRESETS.forEach { pct ->
+                val label = if (pct == 0) "關閉" else "${pct}%"
+                val chip = UiHelpers.makeFocusableButton(
+                    activity,
+                    label,
+                    selected = pct == SettingsManager.precachePercent,
+                    compact = true
+                ) {
+                    SettingsManager.setPrecachePercent(pct)
+                    refreshPrecacheButtons()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(activity, 6)
+                    }
+                }
+                precacheBtns[pct] = chip
+                precacheRow.addView(chip)
+            }
+            container.addView(HorizontalScrollView(activity).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(precacheRow)
+            })
+
             container.addView(UiHelpers.makeSecondaryButton(
                 activity,
                 if (SleepTimerManager.isActive) "⏰ 睡眠定時器 (${SleepTimerManager.formattedTime})" else "⏰ 睡眠定時器 (關閉)"
@@ -878,14 +1049,17 @@ object Dialogs {
             })
 
             fun cacheLabel(): String {
-                val totalBytes = ImageLoader.getDiskCacheBytes() + UpdateManager.getUpdateCacheBytes(activity)
+                val totalBytes = ImageLoader.getDiskCacheBytes() +
+                    UpdateManager.getUpdateCacheBytes(activity) +
+                    MediaPrecacheManager.getDiskCacheBytes(activity)
                 val mb = totalBytes / (1024.0 * 1024.0)
-                return "🗑 清除圖片與更新快取 (目前約 %.1f MB)".format(mb)
+                return "🗑 清除快取 (圖片、更新與預快取，目前約 %.1f MB)".format(mb)
             }
             lateinit var clearCacheBtn: TextView
             clearCacheBtn = UiHelpers.makeSecondaryButton(activity, cacheLabel()) {
                 ImageLoader.clearDiskCache {
                     UpdateManager.clearUpdateCache(activity)
+                    MediaPrecacheManager.clearDiskCache(activity)
                     clearCacheBtn.text = cacheLabel()
                     Toast.makeText(activity, "已清除快取，釋放儲存空間", Toast.LENGTH_SHORT).show()
                 }

@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { App } from "../src/react/demo.js";
+import { DesktopSettingsModal } from "../src/react/DesktopSettingsModal.js";
 import { TripleCircleDownloadButton } from "../src/react/TripleCircleDownloadButton.js";
 import { ShareQrCode } from "../src/react/ShareQrCode.js";
 import {
@@ -542,6 +543,83 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     expect(container.querySelectorAll("circle").length).toBe(4);
     await waitFor(() => {
       expect(screen.getByRole("img", { name: "集數分享 QR Code" })).toBeTruthy();
+    });
+  });
+
+  it("persists precachePercent preset changes in Desktop Settings modal", async () => {
+    const invokeMock = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "get_desktop_settings") {
+        return {
+          downloadDir: "C:/Downloads/dTVSteams",
+          themeId: "boardui",
+          brightness: "dark",
+          autoPlayNext: true,
+          keepScreenAwake: true,
+          defaultHomePage: "tv",
+          precachePercent: 5,
+        };
+      }
+      if (cmd === "update_desktop_settings") {
+        return {
+          downloadDir: "C:/Downloads/dTVSteams",
+          themeId: "boardui",
+          brightness: "dark",
+          autoPlayNext: true,
+          keepScreenAwake: true,
+          defaultHomePage: "tv",
+          precachePercent: (args?.patch as Record<string, unknown>)?.precachePercent ?? 5,
+        };
+      }
+      if (cmd === "get_storage_info") {
+        return {
+          downloadDir: "C:/Downloads/dTVSteams",
+          defaultDownloadDir: "C:/Downloads/dTVSteams",
+          isUsingCustomDir: false,
+          availableBytes: 100 * 1024 * 1024,
+          totalBytes: 200 * 1024 * 1024,
+        };
+      }
+      if (cmd === "plugin:event|listen") return 1;
+      return [];
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: invokeMock,
+      transformCallback: () => 1,
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { label: "main" },
+      },
+    };
+
+    const onUpdateMock = vi.fn();
+    render(
+      <DesktopSettingsModal
+        open={true}
+        onClose={() => {}}
+        webSettings={{
+          themeId: "boardui",
+          brightness: "dark",
+          autoPlayNext: true,
+          defaultHomePage: "tv",
+          precachePercent: 5,
+        }}
+        onUpdateWebSettings={onUpdateMock}
+        isDesktopRuntime={true}
+      />,
+    );
+
+    expect(screen.getByTestId("settings-precache-value").textContent).toBe("5%");
+    const radio25 = screen.getByRole("radio", { name: "25%" });
+    fireEvent.click(radio25);
+    expect(onUpdateMock).toHaveBeenCalledWith({ precachePercent: 25 });
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "update_desktop_settings" &&
+            (args as { patch?: { precachePercent?: number } })?.patch?.precachePercent === 25,
+        ),
+      ).toBe(true);
     });
   });
 });

@@ -38,6 +38,7 @@
     "@types/react-dom": "^19.3.0",
     "@videojs/html": "^10.4.0",
     "@videojs/react": "^10.4.0",
+    "hls.js": "^1.7.4",
     "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-aria-components": "^1.22.1",

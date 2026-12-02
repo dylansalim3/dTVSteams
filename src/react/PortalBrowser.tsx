@@ -254,6 +254,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const [selectedEpisodeIdx, setSelectedEpisodeIdx] = useState<number>(0);
   const [isEpisodesReversed, setIsEpisodesReversed] = useState<boolean>(false);
   const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>("");
+  const [resolvedAlternateUrl, setResolvedAlternateUrl] = useState<string>("");
   const [isResolvingStream, setIsResolvingStream] = useState<boolean>(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
@@ -524,6 +525,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       setSelectedGroupIdx(groupIdx);
       setSelectedEpisodeIdx(epIdx);
       setStreamError(null);
+      setResolvedAlternateUrl("");
       setIsResolvingStream(true);
 
       const offlineEpId = makePortalEpisodeId(mode, detail.id);
@@ -568,7 +570,23 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             `/api/${mode}?action=play&path=${encodeURIComponent(ep.playPath)}`,
           );
           if (playRequestSeqRef.current !== reqId) return;
-          setResolvedStreamUrl(data.proxyUrl || data.streamUrl || "");
+          // Xiaobao CDN supports direct browser CORS (ACAO=*) while blocking Cloudflare Worker IPs (403);
+          // Kubb CDN rejects non-kubb.tv browser Origins (HTTP 520) and Duboku CDN lacks ACAO directly,
+          // so Kubb & Duboku route through the same-origin /api/<mode>?action=hls proxy first.
+          const preferDirect =
+            isXiaobao &&
+            typeof data.streamUrl === "string" &&
+            data.streamUrl.startsWith("http");
+          const primary = preferDirect
+            ? data.streamUrl
+            : data.proxyUrl || data.streamUrl || "";
+          const alternate = preferDirect
+            ? data.proxyUrl || ""
+            : data.streamUrl && data.streamUrl !== primary
+              ? data.streamUrl
+              : "";
+          setResolvedAlternateUrl(alternate);
+          setResolvedStreamUrl(primary);
         }
       } catch (err) {
         if (playRequestSeqRef.current === reqId) {
@@ -1051,6 +1069,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                       isLastPart={selectedEpisodeIdx >= activeEpisodes.length - 1}
                       autoPlay
                       autoPlayEnabled={webSettings.autoPlayNext}
+                      precachePercent={
+                        activeDetailOffline?.status === "completed" && desktopRuntime
+                          ? 0
+                          : webSettings.precachePercent
+                      }
                       keepScreenAwake={keepScreenAwake}
                       theaterMode={false}
                       isFavorite={isDetailFav}
@@ -1140,6 +1163,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         }
                       }}
                       onError={() => {
+                        if (resolvedAlternateUrl && resolvedAlternateUrl !== resolvedStreamUrl) {
+                          const alt = resolvedAlternateUrl;
+                          setResolvedAlternateUrl("");
+                          setResolvedStreamUrl(alt);
+                          return;
+                        }
                         const attemptKey = `${selectedDetail.id}:${selectedGroupIdx}:${selectedEpisodeIdx}`;
                         if (autoRetriedPlayKeyRef.current !== attemptKey) {
                           autoRetriedPlayKeyRef.current = attemptKey;
@@ -1148,6 +1177,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             selectedDetail,
                             selectedGroupIdx,
                             selectedEpisodeIdx,
+                          );
+                        } else {
+                          setResolvedStreamUrl("");
+                          setResolvedAlternateUrl("");
+                          setStreamError(
+                            isKubb
+                              ? "酷播 CDN 目前封鎖雲端代理與瀏覽器跨網域播放，請改用桌面版 / App，或切換獨播庫 / 小寶影院觀看"
+                              : "串流載入失敗，請切換備用線路或重新整理後再試",
                           );
                         }
                       }}

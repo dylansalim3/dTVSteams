@@ -18,6 +18,8 @@ enum class DefaultHomePage(val key: String, val label: String, val emoji: String
 }
 
 object SettingsManager {
+    val PRECACHE_PRESETS = listOf(0, 5, 10, 15, 25, 50)
+
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
     var backgroundPlay: Boolean = true
@@ -25,6 +27,8 @@ object SettingsManager {
     var keepScreenAwake: Boolean = true
         private set
     var autoPlayNext: Boolean = true
+        private set
+    var precachePercent: Int = 5
         private set
     var themeId: String = AppThemes.DEFAULT_THEME_ID
         private set
@@ -63,6 +67,9 @@ object SettingsManager {
                 if (json.has("backgroundPlay")) backgroundPlay = json.optBoolean("backgroundPlay", true)
                 if (json.has("keepScreenAwake")) keepScreenAwake = json.optBoolean("keepScreenAwake", true)
                 if (json.has("autoPlayNext")) autoPlayNext = json.optBoolean("autoPlayNext", true)
+                if (json.has("precachePercent")) {
+                    precachePercent = json.optInt("precachePercent", 5).coerceIn(0, 50)
+                }
                 if (json.has("defaultHomePage")) {
                     defaultHomePage = DefaultHomePage.fromKey(json.optString("defaultHomePage"))
                 }
@@ -124,6 +131,14 @@ object SettingsManager {
         notifyListeners()
     }
 
+    fun setPrecachePercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 50)
+        if (precachePercent == clamped) return
+        precachePercent = clamped
+        persist()
+        notifyListeners()
+    }
+
     private fun persist() {
         val file = settingsFile ?: return
         try {
@@ -131,6 +146,7 @@ object SettingsManager {
                 put("backgroundPlay", backgroundPlay)
                 put("keepScreenAwake", keepScreenAwake)
                 put("autoPlayNext", autoPlayNext)
+                put("precachePercent", precachePercent)
                 put("themeId", themeId)
                 put("themeBrightness", if (isDarkMode) "dark" else "light")
                 put("defaultHomePage", defaultHomePage.key)

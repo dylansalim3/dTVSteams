@@ -369,5 +369,66 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byType(DubokuScreen), findsOneWidget);
     });
+
+    test('SettingsManager precachePercent defaults to 5 and clamps 0..50', () async {
+      final manager = SettingsManager();
+      manager.resetForTesting();
+      expect(manager.precachePercent, 5);
+      await manager.setPrecachePercent(25);
+      expect(manager.precachePercent, 25);
+      await manager.setPrecachePercent(120);
+      expect(manager.precachePercent, 50);
+      await manager.setPrecachePercent(-10);
+      expect(manager.precachePercent, 0);
+      manager.resetForTesting();
+    });
+
+    testWidgets('Player OSD shows cached percentage and hides with OSD controls',
+        (WidgetTester tester) async {
+      final controller = _FakeVideoPlayerController()
+        ..value = VideoPlayerValue(
+          duration: const Duration(minutes: 40),
+          size: const Size(1280, 720),
+          position: const Duration(minutes: 1),
+          buffered: [DurationRange(Duration.zero, const Duration(minutes: 8))],
+          isInitialized: true,
+          isPlaying: true,
+        );
+
+      final testEp = CatalogEpisode(
+        id: 'https://srgoideas.com/cache_badge_test/',
+        title: 'Pre-cache Badge Test',
+        date: '2026-12-02',
+        url: 'https://srgoideas.com/cache_badge_test/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/cache_badge_test/1'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: testEp,
+          initialPartIndex: 0,
+          testController: controller,
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // OSD is initially visible: cached badge (8 / 40 = 20%) renders inside OSD overlay
+      expect(find.byKey(const ValueKey('player_cached_percent_badge')), findsOneWidget);
+      expect(find.text('已快取 20%'), findsOneWidget);
+      final visibleOpacity = tester.widget<AnimatedOpacity>(
+        find.byKey(const ValueKey('osd_controls_overlay')),
+      );
+      expect(visibleOpacity.opacity, 1.0);
+
+      // Once OSD auto-hides after 4s idle, the cached badge hides alongside player controls
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pump(const Duration(milliseconds: 300));
+      final hiddenOpacity = tester.widget<AnimatedOpacity>(
+        find.byKey(const ValueKey('osd_controls_overlay')),
+      );
+      expect(hiddenOpacity.opacity, 0.0);
+    });
   });
 }

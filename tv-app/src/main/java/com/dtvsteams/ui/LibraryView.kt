@@ -11,13 +11,17 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import com.dtvsteams.catalog.CatalogEpisode
+import com.dtvsteams.catalog.CatalogPart
 import com.dtvsteams.core.ImageLoader
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SettingsManager
+import com.dtvsteams.services.TvDownloadStatus
 import com.dtvsteams.services.TvDrawables
 import com.dtvsteams.ui.UiHelpers.dp
 import com.dtvsteams.ui.UiHelpers.dpf
+import java.io.File
 
 class LibraryView(
     private val activity: Activity,
@@ -31,7 +35,7 @@ class LibraryView(
         layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     }
 
-    private var currentTab = initialTab.coerceIn(0, 1)
+    private var currentTab = initialTab.coerceIn(0, 2)
     private val expandedSources = MediaSourceKind.entries.associateWith { true }.toMutableMap()
 
     private lateinit var backBtn: TextView
@@ -44,6 +48,7 @@ class LibraryView(
         buildLayout()
         FavoritesManager.addListener(listener)
         PlaybackHistoryManager.addListener(listener)
+        DownloadManager.addListener(listener)
         renderTabAndBody()
         requestInitialFocus()
     }
@@ -57,6 +62,7 @@ class LibraryView(
     fun destroy() {
         FavoritesManager.removeListener(listener)
         PlaybackHistoryManager.removeListener(listener)
+        DownloadManager.removeListener(listener)
     }
 
     fun rebuildTheme() {
@@ -79,7 +85,7 @@ class LibraryView(
         backBtn = UiHelpers.makeSecondaryButton(activity, "← 返回") { onBack() }
         topBar.addView(backBtn)
         topBar.addView(TextView(activity).apply {
-            text = "♥ 收藏與觀看紀錄 (Library)"
+            text = "📚 收藏、紀錄與離線下載 (Library)"
             textSize = 18f
             setTypeface(null, Typeface.BOLD)
             setTextColor(t.textPrimary)
@@ -107,7 +113,8 @@ class LibraryView(
         var focusTarget: View? = null
         val tabs = listOf(
             "♥ 我的收藏 (${FavoritesManager.count()})",
-            "🕒 觀看紀錄 (${PlaybackHistoryManager.allRecordsSorted().size})"
+            "🕒 觀看紀錄 (${PlaybackHistoryManager.allRecordsSorted().size})",
+            "⬇ 離線下載 (${DownloadManager.completedCount()})"
         )
         tabs.forEachIndexed { idx, label ->
             val btn = UiHelpers.makeFocusableButton(activity, label, selected = idx == currentTab, compact = true) {
@@ -125,9 +132,142 @@ class LibraryView(
         bodyContainer.removeAllViews()
         when (currentTab) {
             0 -> renderFavoritesTab(focusSectionSource)?.let { if (focusTarget == null) focusTarget = it }
-            else -> renderHistoryTab(focusSectionSource)?.let { if (focusTarget == null) focusTarget = it }
+            1 -> renderHistoryTab(focusSectionSource)?.let { if (focusTarget == null) focusTarget = it }
+            else -> renderDownloadsTab()
         }
         focusTarget?.requestFocus()
+    }
+
+    private fun renderDownloadsTab() {
+        val t = SettingsManager.activeTheme
+        val list = DownloadManager.allItemsSorted()
+        val usedMb = DownloadManager.totalDownloadedBytes() / (1024.0 * 1024.0)
+        val availGb = DownloadManager.availableStorageBytes() / (1024.0 * 1024.0 * 1024.0)
+
+        bodyContainer.addView(TextView(activity).apply {
+            text = "已下載：%.1f MB   ·   裝置可用空間：%.1f GB".format(usedMb, availGb)
+            textSize = 12f
+            setTextColor(t.textSecondary)
+            setPadding(0, 0, 0, dp(activity, 8))
+        })
+
+        if (list.isEmpty()) {
+            addEmptyState("尚未下載任何離線影片", "在節目選單、詳情頁或播放器中點擊「⬇ 離線下載」即可保存離線觀看")
+            return
+        }
+
+        val actionBar = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, dp(activity, 10))
+        }
+        if (DownloadManager.activeCount() > 0) {
+            actionBar.addView(UiHelpers.makeSecondaryButton(activity, "⏸ 全部暫停") {
+                DownloadManager.pauseAll()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = dp(activity, 8)
+                }
+            })
+        }
+        actionBar.addView(UiHelpers.makeSecondaryButton(activity, "🗑 清空全部下載") {
+            Dialogs.showConfirmDialog(
+                activity,
+                "刪除全部離線檔案？",
+                "確定要移除所有已下載與進行中的離線任務嗎？此操作無法復原。",
+                confirmLabel = "確定清空"
+            ) {
+                DownloadManager.deleteAll()
+            }
+        })
+        bodyContainer.addView(actionBar)
+
+        for (item in list) {
+            val row = LinearLayout(activity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                background = TvDrawables.focusableSurface(t.surfaceSecondary, t.borderSeparator, t.accent, t.surfacePrimary, dpf(activity, 12f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(activity, 6)
+                }
+            }
+
+            val col = LinearLayout(activity).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginEnd = dp(activity, 10)
+                }
+            }
+            col.addView(TextView(activity).apply {
+                text = "${item.episodeTitle} · ${item.partLabel}"
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.textPrimary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            val dlMb = item.downloadedBytes / (1024.0 * 1024.0)
+            val totMb = item.totalBytes / (1024.0 * 1024.0)
+            val speedMb = item.speedBytesPerSec / (1024.0 * 1024.0)
+            val statusTxt = when (item.status) {
+                TvDownloadStatus.COMPLETED -> "✓ 已下載 · %.1f MB".format(dlMb)
+                TvDownloadStatus.DOWNLOADING -> if (item.totalBytes > 0) {
+                    "下載中 ${item.progressPercent}% (%.1f / %.1f MB · %.1f MB/s)".format(dlMb, totMb, speedMb)
+                } else {
+                    "下載中 %.1f MB · %.1f MB/s".format(dlMb, speedMb)
+                }
+                TvDownloadStatus.PAUSED -> "已暫停 ${item.progressPercent}% (%.1f MB)".format(dlMb)
+                TvDownloadStatus.FAILED -> "失敗：${item.error ?: "請重試"}"
+                TvDownloadStatus.IDLE -> "等待中..."
+            }
+            col.addView(TextView(activity).apply {
+                text = statusTxt
+                textSize = 12f
+                setTextColor(if (item.status == TvDownloadStatus.COMPLETED) t.accentForeground else t.textSecondary)
+            })
+            row.addView(col)
+
+            val fileReady = item.status == TvDownloadStatus.COMPLETED && File(item.localFilePath).exists()
+            if (fileReady) {
+                row.addView(UiHelpers.makeFocusableButton(activity, "▶ 離線播放", selected = true, compact = true) {
+                    val offlineEp = CatalogEpisode(
+                        id = item.episodeId,
+                        title = item.episodeTitle,
+                        date = item.date,
+                        url = item.partUrl,
+                        showId = item.showId,
+                        showName = item.showName,
+                        parts = listOf(CatalogPart(label = item.partLabel, url = item.partUrl, streamUrl = item.streamUrl))
+                    )
+                    onPlayEpisode(offlineEp, 0)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(activity, 6)
+                    }
+                })
+            } else if (item.status == TvDownloadStatus.DOWNLOADING) {
+                row.addView(UiHelpers.makeSecondaryButton(activity, "⏸ 暫停") {
+                    DownloadManager.pause(item.id)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(activity, 6)
+                    }
+                })
+            } else {
+                row.addView(UiHelpers.makeFocusableButton(activity, "↻ 繼續下載", compact = true) {
+                    DownloadManager.resume(activity, item.id)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        marginEnd = dp(activity, 6)
+                    }
+                })
+            }
+
+            row.addView(UiHelpers.makeSecondaryButton(activity, "🗑 刪除") {
+                DownloadManager.delete(item.id)
+            })
+            bodyContainer.addView(row)
+        }
     }
 
     private fun renderFavoritesTab(focusSectionSource: MediaSourceKind? = null): View? {

@@ -797,23 +797,42 @@ export async function handleHlsProxy(request, proxyEndpointPath, defaultReferer)
     return jsonResponse({ error: "Unsupported protocol" }, 400);
   }
 
-  const upstreamHeaders = new Headers({
-    "User-Agent": DEFAULT_HEADERS["User-Agent"],
-    Accept: "*/*",
-    Referer: referer,
-  });
-  try {
-    upstreamHeaders.set("Origin", new URL(referer).origin);
-  } catch {}
-  const rangeHeader = request.headers.get("Range");
-  if (rangeHeader) {
-    upstreamHeaders.set("Range", rangeHeader);
-  }
+  const buildUpstreamHeaders = (mode) => {
+    const hdrs = new Headers({
+      "User-Agent": DEFAULT_HEADERS["User-Agent"],
+      Accept: "*/*",
+    });
+    if (mode !== "bare") {
+      hdrs.set("Referer", referer);
+      if (mode === "with-origin" && referer.includes("kubb.tv")) {
+        try {
+          hdrs.set("Origin", new URL(referer).origin);
+        } catch {}
+      }
+    }
+    const rangeHeader = request.headers.get("Range");
+    if (rangeHeader) {
+      hdrs.set("Range", rangeHeader);
+    }
+    return hdrs;
+  };
 
-  const upstreamRes = await fetch(targetUrl.toString(), {
-    headers: upstreamHeaders,
+  let upstreamRes = await fetch(targetUrl.toString(), {
+    headers: buildUpstreamHeaders("with-origin"),
     redirect: "follow",
   });
+  if (upstreamRes.status === 403 || upstreamRes.status === 520) {
+    upstreamRes = await fetch(targetUrl.toString(), {
+      headers: buildUpstreamHeaders("no-origin"),
+      redirect: "follow",
+    });
+  }
+  if (upstreamRes.status === 403 || upstreamRes.status === 520) {
+    upstreamRes = await fetch(targetUrl.toString(), {
+      headers: buildUpstreamHeaders("bare"),
+      redirect: "follow",
+    });
+  }
 
   if (!upstreamRes.ok && upstreamRes.status !== 206) {
     return jsonResponse({ error: `Upstream HTTP ${upstreamRes.status}` }, upstreamRes.status);

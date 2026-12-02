@@ -23,6 +23,7 @@ import com.dtvsteams.catalog.ShowChannel
 import com.dtvsteams.catalog.ShowChannels
 import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.core.ImageLoader
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
@@ -84,6 +85,7 @@ class TvShowsView(
         PlaybackHistoryManager.addListener(stateListener)
         SearchHistoryManager.addListener(stateListener)
         UpdateManager.addListener(stateListener)
+        DownloadManager.addListener(stateListener)
         loadInitialChannel(currentChannel)
         requestInitialFocus()
     }
@@ -116,6 +118,7 @@ class TvShowsView(
         PlaybackHistoryManager.removeListener(stateListener)
         SearchHistoryManager.removeListener(stateListener)
         UpdateManager.removeListener(stateListener)
+        DownloadManager.removeListener(stateListener)
     }
 
     fun selectChannel(channel: ShowChannel) {
@@ -333,7 +336,13 @@ class TvShowsView(
         channelSwitchBtn.text = "${currentChannel.iconEmoji} ${currentChannel.name} ▾"
         searchTriggerBtn.text = if (searchQuery.isEmpty()) "🔍 搜尋" else "🔍 $searchQuery ×"
         val favCount = FavoritesManager.count()
-        libraryBtn.text = if (favCount > 0) "♥ 收藏與紀錄 ($favCount)" else "♥ 收藏與紀錄"
+        val dlCount = DownloadManager.completedCount() + DownloadManager.activeCount()
+        libraryBtn.text = when {
+            dlCount > 0 && favCount > 0 -> "📚 媒體庫 ($favCount/$dlCount)"
+            dlCount > 0 -> "⬇ 收藏與下載 ($dlCount)"
+            favCount > 0 -> "♥ 收藏與下載 ($favCount)"
+            else -> "📚 收藏與下載"
+        }
         settingsBtn.text = if (UpdateManager.updateAvailable) "⚙ 新版本!" else "⚙ 設定"
     }
 
@@ -584,8 +593,10 @@ class TvShowsView(
                 holder.progressTrack.visibility = View.GONE
             }
             val isFav = FavoritesManager.isFavorite(ep.id)
+            val hasOffline = ep.parts.any { DownloadManager.isDownloaded(ep.id, it.label) }
             val statusParts = buildList {
                 add("共 ${ep.parts.size} 分段")
+                if (hasOffline) add("⬇ 已離線")
                 if (prog >= 0.9f) add("✓ 已看完") else if (prog > 0f) add("已看 ${(prog * 100).toInt()}%")
                 if (isFav) add("♥ 已收藏")
                 add("按 OK 選集/播放")

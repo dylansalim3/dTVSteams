@@ -70,6 +70,7 @@ function parseUpstreamEpisodes(html, showId, showName) {
     const rawUrl = decodeHtmlEntities(match[1]).trim();
     const rawTitle = decodeHtmlEntities(match[2].replace(/<[^>]+>/g, "")).trim();
     if (!rawUrl.startsWith("http") || !rawTitle || seen.has(rawUrl)) continue;
+    if (/\/(?:category|tag|page|author)\//i.test(rawUrl)) continue;
     if (filterKeyword && !rawTitle.includes(filterKeyword)) continue;
     seen.add(rawUrl);
 

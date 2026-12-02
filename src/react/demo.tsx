@@ -260,7 +260,7 @@ function resolveStreamUrl(
   if (streamUrl.includes("sample-part")) {
     streamUrl = "";
   }
-  if (typeof window !== "undefined" && window.location.protocol.startsWith("http")) {
+  if (typeof window !== "undefined" && window.location.protocol.startsWith("http") && (streamUrl || pageUrl)) {
     const params = new URLSearchParams();
     if (streamUrl) params.set("url", streamUrl);
     if (pageUrl) params.set("pageUrl", pageUrl);
@@ -344,6 +344,7 @@ function App() {
   const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
   const [selectedEpId, setSelectedEpId] = useState<string>("");
   const [partIndex, setPartIndex] = useState(0);
+  const [userTriggeredPlay, setUserTriggeredPlay] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [pageCache, setPageCache] = useState<Record<string, EpisodeItem[]>>({});
 
@@ -620,6 +621,10 @@ function App() {
             brightness: s.brightness,
             autoPlayNext: typeof s.autoPlayNext === "boolean" ? s.autoPlayNext : prev.autoPlayNext,
             defaultHomePage: nextHome,
+            precachePercent:
+              typeof s.precachePercent === "number"
+                ? Math.max(0, Math.min(50, Math.round(s.precachePercent)))
+                : prev.precachePercent,
           }));
           if (!hasManuallySwitchedPortalRef.current) {
             setActivePortal(nextHome);
@@ -1700,6 +1705,7 @@ function App() {
                           partIndex={safePartIndex}
                           isLastPart={safePartIndex >= parts.length - 1}
                           autoPlayEnabled={webSettings.autoPlayNext}
+                          precachePercent={completedOffline ? 0 : webSettings.precachePercent}
                           keepScreenAwake={keepScreenAwake}
                           theaterMode={desktopRuntime}
                           onExitTheater={() => setIsTheaterOpen(false)}
@@ -1734,7 +1740,7 @@ function App() {
                             }
                             return undefined;
                           })()}
-                          autoPlay={desktopRuntime}
+                          autoPlay={desktopRuntime || userTriggeredPlay}
                           onTimeUpdate={() => setHistoryEntries(readHistoryList())}
                           onSaveHistoryEntry={(record) => {
                             if (desktopRuntime) {
@@ -1754,6 +1760,7 @@ function App() {
                           onEnded={() => {
                             if (!webSettings.autoPlayNext) return;
                             if (safePartIndex < parts.length - 1) {
+                              setUserTriggeredPlay(true);
                               setPartIndex(safePartIndex + 1);
                               return;
                             }
@@ -1761,6 +1768,7 @@ function App() {
                             const currentIdx = list.findIndex((e) => e.id === activeEp.id);
                             if (currentIdx >= 0 && currentIdx + 1 < list.length) {
                               const nextEp = list[currentIdx + 1];
+                              setUserTriggeredPlay(true);
                               setSelectedEpId(nextEp.id);
                               setPartIndex(0);
                             }
@@ -1773,7 +1781,10 @@ function App() {
                         selectedKeys={[String(safePartIndex)]}
                         onSelectionChange={(keys) => {
                           const next = Number(Array.from(keys)[0] ?? 0);
-                          if (!Number.isNaN(next)) setPartIndex(next);
+                          if (!Number.isNaN(next)) {
+                            setUserTriggeredPlay(true);
+                            setPartIndex(next);
+                          }
                         }}
                         className="w-full"
                       >
@@ -1934,6 +1945,7 @@ function App() {
                           : 0;
                     setSelectedEpId(ep.id);
                     setPartIndex(smartPart);
+                    setUserTriggeredPlay(true);
                     if (desktopRuntime) setIsTheaterOpen(true);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   };
@@ -1983,6 +1995,7 @@ function App() {
                                 e.stopPropagation();
                                 setSelectedEpId(ep.id);
                                 setPartIndex(pIdx);
+                                setUserTriggeredPlay(true);
                                 if (desktopRuntime) setIsTheaterOpen(true);
                                 window.scrollTo({ top: 0, behavior: "smooth" });
                               }}

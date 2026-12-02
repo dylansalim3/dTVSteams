@@ -31,6 +31,7 @@ import com.dtvsteams.kubb.KubbCategories
 import com.dtvsteams.kubb.KubbFilterState
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.kubb.KubbVodDetail
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
@@ -285,7 +286,7 @@ class VodPortalView(
                 marginStart = dp(activity, 6)
             }
         }
-        libraryBtn = UiHelpers.makeSecondaryButton(activity, "♥ 收藏與紀錄") { onOpenLibrary() }.apply {
+        libraryBtn = UiHelpers.makeSecondaryButton(activity, "📚 收藏與下載") { onOpenLibrary() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(activity, 6)
             }
@@ -1206,6 +1207,7 @@ class VodDetailView(
         buildSkeleton()
         FavoritesManager.addListener(stateListener)
         PlaybackHistoryManager.addListener(stateListener)
+        DownloadManager.addListener(stateListener)
         loadDetail()
     }
 
@@ -1220,6 +1222,7 @@ class VodDetailView(
     fun destroy() {
         FavoritesManager.removeListener(stateListener)
         PlaybackHistoryManager.removeListener(stateListener)
+        DownloadManager.removeListener(stateListener)
     }
 
     fun rebuildTheme() {
@@ -1442,6 +1445,13 @@ class VodDetailView(
                 marginStart = dp(activity, 8)
             }
         }
+        val downloadBtn = UiHelpers.makeSecondaryButton(activity, "⬇ 離線下載") {
+            Dialogs.showDownloadPickerDialog(activity, buildCatalogEpisode(d, selectedGroupIdx))
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(activity, 8)
+            }
+        }
         val shareBtn = UiHelpers.makeSecondaryButton(activity, "分享") {
             Dialogs.showShareDialog(activity, buildCatalogEpisode(d, selectedGroupIdx), 0)
         }.apply {
@@ -1451,6 +1461,7 @@ class VodDetailView(
         }
         ctaRow.addView(playPrimaryBtn)
         ctaRow.addView(favBtn)
+        ctaRow.addView(downloadBtn)
         ctaRow.addView(shareBtn)
         metaCol.addView(ctaRow)
         headerRow.addView(metaCol)
@@ -1592,10 +1603,11 @@ class VodDetailView(
                 }
                 val part = parts[realIdx]
                 val rec = PlaybackHistoryManager.getRecord(epModel.id, part.label)
-                val suffix = when {
-                    rec?.isCompleted == true -> " ✓"
-                    rec != null -> " ▶"
-                    else -> ""
+                val isDl = DownloadManager.isDownloaded(epModel.id, part.label)
+                val suffix = buildString {
+                    if (isDl) append(" ⬇")
+                    if (rec?.isCompleted == true) append(" ✓")
+                    else if (rec != null) append(" ▶")
                 }
                 val btn = UiHelpers.makeFocusableButton(activity, "${part.label}$suffix", selected = rec != null, compact = true) {
                     onPlayEpisode(epModel, realIdx)

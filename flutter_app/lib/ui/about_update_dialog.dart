@@ -409,6 +409,76 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                                 onChanged: (val) => _settingsManager.setAutoPlayNext(val),
                               ),
                               Divider(color: AppColors.borderSubtle, height: 1),
+                              Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            '開播前預先快取 (Pre-cache)',
+                                            style: TextStyle(
+                                              color: AppColors.textPrimary,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ),
+                                        Text(
+                                          _settingsManager.precachePercent == 0
+                                              ? '關閉'
+                                              : '${_settingsManager.precachePercent}%',
+                                          key: const Key('settings_precache_value'),
+                                          style: TextStyle(
+                                            color: AppColors.accentForeground,
+                                            fontSize: 12,
+                                            fontWeight: FontWeight.bold,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '線上串流播放前先快取至指定百分比，可減少卡頓',
+                                      style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                                    ),
+                                    const SizedBox(height: AppSpacing.sm),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 6,
+                                      children: SettingsManager.precachePresets.map((pct) {
+                                        final selected = _settingsManager.precachePercent == pct;
+                                        return ChoiceChip(
+                                          key: Key('settings_precache_$pct'),
+                                          label: Text(
+                                            pct == 0 ? '關閉' : '$pct%',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: selected ? FontWeight.bold : FontWeight.w500,
+                                              color: selected ? AppColors.onAccent : AppColors.textSecondary,
+                                              fontFeatures: const [FontFeature.tabularFigures()],
+                                            ),
+                                          ),
+                                          selected: selected,
+                                          selectedColor: AppColors.accent,
+                                          backgroundColor: AppColors.surfaceSunken,
+                                          side: BorderSide(
+                                            color: selected ? AppColors.accent : AppColors.borderSubtle,
+                                          ),
+                                          visualDensity: VisualDensity.compact,
+                                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                          onSelected: (_) => _settingsManager.setPrecachePercent(pct),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Divider(color: AppColors.borderSubtle, height: 1),
                               ListTile(
                                 dense: true,
                                 visualDensity: VisualDensity.compact,

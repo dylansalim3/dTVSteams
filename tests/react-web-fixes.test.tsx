@@ -903,4 +903,136 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       delete (document as unknown as { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled;
     }
   });
+
+  it("pre-caches to configured % before auto-play, supports skip, and hides cached % badge when player controls hide", () => {
+    vi.useFakeTimers();
+    const playMock = vi.fn(async () => {});
+    const { container } = render(
+      <VideoJs10Player
+        src="./media/sample-part1.mp4"
+        episodeId="https://srgoideas.com/precache-test/"
+        partIndex={0}
+        autoPlay={true}
+        precachePercent={15}
+      />,
+    );
+
+    const videoEl = container.querySelector("video")! as HTMLVideoElement & {
+      play: () => Promise<void>;
+    };
+    videoEl.play = playMock;
+    Object.defineProperty(videoEl, "duration", { value: 200, configurable: true });
+    Object.defineProperty(videoEl, "readyState", { value: 4, configurable: true });
+    Object.defineProperty(videoEl, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 20, // 20 / 200 = 10% (< 15%)
+      },
+      configurable: true,
+    });
+
+    // Trigger progress at 10% -> still holds playback
+    fireEvent(videoEl, new Event("progress"));
+    expect(screen.getByTestId("player-precache-overlay").textContent).toContain("10% / 15%");
+    expect(screen.getByTestId("player-cached-percent-badge").textContent).toContain("已快取 10%");
+    expect(playMock).not.toHaveBeenCalled();
+
+    // Advance buffer to 30s (15% == target) -> triggers playback & clears pre-cache overlay
+    Object.defineProperty(videoEl, "buffered", {
+      value: {
+        length: 1,
+        start: () => 0,
+        end: () => 30, // 30 / 200 = 15%
+      },
+      configurable: true,
+    });
+    fireEvent(videoEl, new Event("progress"));
+    expect(playMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("player-precache-overlay")).toBeNull();
+
+    // Cached percentage badge stays below the player in the utility bar (not inside video viewport)
+    fireEvent.playing(videoEl);
+    const badge = screen.getByTestId("player-cached-percent-badge");
+    const utilityBar = screen.getByTestId("player-utility-bar");
+    const viewport = container.querySelector("div.relative.aspect-video")!;
+    expect(badge.textContent).toContain("已快取 15%");
+    expect(utilityBar.contains(badge)).toBe(true);
+    expect(viewport.contains(badge)).toBe(false);
+
+    vi.useRealTimers();
+  });
+
+  it("allows skipping Web pre-cache immediately via 立即播放 button", () => {
+    const playMock = vi.fn(async () => {});
+    const { container } = render(
+      <VideoJs10Player
+        src="./media/sample-part1.mp4"
+        episodeId="https://srgoideas.com/precache-skip/"
+        partIndex={0}
+        autoPlay={true}
+        precachePercent={25}
+      />,
+    );
+    const videoEl = container.querySelector("video")! as HTMLVideoElement & {
+      play: () => Promise<void>;
+    };
+    videoEl.play = playMock;
+
+    expect(screen.getByTestId("player-precache-overlay")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("player-precache-skip-btn"));
+    expect(playMock).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("player-precache-overlay")).toBeNull();
+  });
+
+  it("purges active pre-cache when switching to next video or closing player", () => {
+    const { container, rerender, unmount } = render(
+      <VideoJs10Player
+        src="./media/sample-part1.mp4"
+        episodeId="https://srgoideas.com/precache-purge/"
+        partIndex={0}
+        autoPlay={true}
+        precachePercent={15}
+      />,
+    );
+    const videoEl = container.querySelector("video")! as HTMLVideoElement & {
+      load: () => void;
+    };
+    const loadSpy = vi.spyOn(videoEl, "load").mockImplementation(() => {});
+    const removeAttrSpy = vi.spyOn(videoEl, "removeAttribute");
+
+    // Jump to next part / episode / show (new src)
+    rerender(
+      <VideoJs10Player
+        src="./media/sample-part2.mp4"
+        episodeId="https://srgoideas.com/precache-purge-2/"
+        partIndex={1}
+        autoPlay={true}
+        precachePercent={15}
+      />,
+    );
+    expect(removeAttrSpy).toHaveBeenCalledWith("src");
+    expect(loadSpy).toHaveBeenCalled();
+
+    removeAttrSpy.mockClear();
+    loadSpy.mockClear();
+
+    // Closing / unmounting player clears pre-cache buffer too
+    unmount();
+    expect(removeAttrSpy).toHaveBeenCalledWith("src");
+    expect(loadSpy).toHaveBeenCalled();
+  });
+
+  it("omits crossOrigin on non-proxied /api/stream 307 redirects so TV CDNs avoid CORS 405 OPTIONS preflights", () => {
+    const { container } = render(
+      <VideoJs10Player
+        src="/api/stream?pageUrl=https%3A%2F%2Fsrgoideas.com%2Fep%2F"
+        episodeId="https://srgoideas.com/cors-test/"
+        partIndex={0}
+      />,
+    );
+    const videoEl = container.querySelector("video");
+    expect(videoEl).not.toBeNull();
+    expect(videoEl?.hasAttribute("crossorigin")).toBe(false);
+  });
 });

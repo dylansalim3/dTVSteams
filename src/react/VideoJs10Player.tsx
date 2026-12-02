@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import Hls from "hls.js";
 import "@videojs/react/video/skin.css";
 import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
-import { HlsVideo } from "@videojs/react/media/hls-video";
 import {
   RiAlarmLine,
   RiArrowLeftLine,
@@ -87,6 +87,20 @@ export interface VideoJs10ResumeRecord {
   posterUrl?: string;
 }
 
+export function computeMediaBufferedPercent(
+  video: Pick<HTMLMediaElement, "buffered" | "duration"> | null,
+): number {
+  if (!video || !Number.isFinite(video.duration) || video.duration <= 0) return 0;
+  const ranges = video.buffered;
+  if (!ranges || ranges.length === 0) return 0;
+  let maxEnd = 0;
+  for (let i = 0; i < ranges.length; i += 1) {
+    const end = ranges.end(i);
+    if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
+  }
+  return Math.max(0, Math.min(100, Math.round((maxEnd * 100) / video.duration)));
+}
+
 export interface VideoJs10PlayerProps {
   src: string;
   poster?: string;
@@ -100,6 +114,7 @@ export interface VideoJs10PlayerProps {
   nextPlayLabel?: string;
   autoPlay?: boolean;
   autoPlayEnabled?: boolean;
+  precachePercent?: number;
   keepScreenAwake?: boolean;
   controls?: boolean;
   theaterMode?: boolean;
@@ -189,6 +204,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   nextPlayLabel,
   autoPlay = false,
   autoPlayEnabled = true,
+  precachePercent = 5,
   keepScreenAwake = true,
   controls = false,
   theaterMode = false,
@@ -242,6 +258,14 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [mediaTime, setMediaTime] = useState<number>(0);
   const [mediaDuration, setMediaDuration] = useState<number>(0);
+  const effectivePrecacheTarget = isCurrentPartDownloaded
+    ? 0
+    : Math.max(0, Math.min(50, Math.round(precachePercent)));
+  const [cachedPct, setCachedPct] = useState<number>(() => (isCurrentPartDownloaded ? 100 : 0));
+  const [isPrecaching, setIsPrecaching] = useState<boolean>(() =>
+    Boolean(autoPlay && effectivePrecacheTarget > 0),
+  );
+  const [areOverlayControlsVisible, setAreOverlayControlsVisible] = useState<boolean>(true);
   const [isStallFallbackVisible, setIsStallFallbackVisible] = useState<boolean>(false);
   const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
   const [autoPlayCancelledForPart, setAutoPlayCancelledForPart] = useState<boolean>(false);
@@ -266,11 +290,25 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const statusToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumeHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const overlayHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const precacheBypassedRef = useRef<boolean>(false);
+  const precacheLastBufferedEndRef = useRef<number>(0);
+  const precacheLastGrowthAtRef = useRef<number>(Date.now());
   const preFastForwardSpeedRef = useRef<number>(1.0);
   const isPointerDownRef = useRef<boolean>(false);
   const pointerDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
   const isIos = isIosDevice();
+  const lowerSrc = (src || "").toLowerCase();
+  const isHlsSource =
+    lowerSrc.includes(".m3u8") ||
+    lowerSrc.includes("action=hls") ||
+    lowerSrc.includes("/hls") ||
+    lowerSrc.includes("/local-hls");
+  const useHlsJs = isHlsSource && typeof Hls !== "undefined" && Hls.isSupported();
+  const hlsRef = useRef<Hls | null>(null);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
   const resolvedTitle = episodeTitle || title;
   const resolvedPartLabel = partLabel || `Part ${partIndex + 1}`;
   const currentAspectMode = ASPECT_MODES[aspectModeIdx] || ASPECT_MODES[0];
@@ -297,6 +335,85 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     }, 5000);
   }, []);
 
+  const scheduleOverlayControlsHide = useCallback(
+    (currentlyPlaying: boolean) => {
+      if (overlayHideTimerRef.current) {
+        clearTimeout(overlayHideTimerRef.current);
+        overlayHideTimerRef.current = null;
+      }
+      setAreOverlayControlsVisible(true);
+      if (currentlyPlaying) {
+        overlayHideTimerRef.current = setTimeout(() => {
+          setAreOverlayControlsVisible(false);
+          overlayHideTimerRef.current = null;
+        }, 3500);
+      }
+    },
+    [],
+  );
+
+  const bypassPrecacheAndPlay = useCallback(() => {
+    precacheBypassedRef.current = true;
+    setIsPrecaching(false);
+    const video = videoRef.current;
+    if (video && typeof video.play === "function") {
+      try {
+        const res = video.play();
+        if (res && typeof (res as Promise<void>).catch === "function") {
+          (res as Promise<void>).catch(() => {});
+        }
+      } catch {}
+    }
+  }, []);
+
+  const refreshCachedProgress = useCallback(() => {
+    if (isCurrentPartDownloaded) {
+      setCachedPct(100);
+      if (isPrecaching) {
+        setIsPrecaching(false);
+      }
+      return;
+    }
+    const video = videoRef.current;
+    if (!video) return;
+    const nextPct = computeMediaBufferedPercent(video);
+    setCachedPct(nextPct);
+
+    if (!isPrecaching || precacheBypassedRef.current) return;
+    let maxEnd = 0;
+    const ranges = video.buffered;
+    if (ranges) {
+      for (let i = 0; i < ranges.length; i += 1) {
+        const end = ranges.end(i);
+        if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
+      }
+    }
+    if (maxEnd > precacheLastBufferedEndRef.current) {
+      precacheLastBufferedEndRef.current = maxEnd;
+      precacheLastGrowthAtRef.current = Date.now();
+    }
+    const now = Date.now();
+    const plateauedAtCap =
+      video.readyState >= 3 && maxEnd > 0 && now - precacheLastGrowthAtRef.current >= 2500;
+    const unknownDurationReady =
+      (!Number.isFinite(video.duration) || video.duration <= 0) && video.readyState >= 2;
+    if (nextPct >= effectivePrecacheTarget || plateauedAtCap || unknownDurationReady) {
+      bypassPrecacheAndPlay();
+    }
+  }, [isCurrentPartDownloaded, isPrecaching, effectivePrecacheTarget, bypassPrecacheAndPlay]);
+
+  useEffect(() => {
+    scheduleOverlayControlsHide(isPlaying);
+  }, [isPlaying, scheduleOverlayControlsHide]);
+
+  useEffect(() => {
+    if (!isPrecaching) return;
+    const interval = setInterval(() => {
+      refreshCachedProgress();
+    }, 300);
+    return () => clearInterval(interval);
+  }, [isPrecaching, refreshCachedProgress]);
+
   // Ensure legacy iOS WebKit inline attributes, speed, stall listeners, and reload on src changes
   useEffect(() => {
     const video = videoRef.current;
@@ -308,7 +425,34 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     }
     video.playbackRate = playbackSpeed;
     if (prevSrcRef.current !== src) {
+      const hadPrevSrc = Boolean(prevSrcRef.current);
       prevSrcRef.current = src;
+      precacheBypassedRef.current = false;
+      precacheLastBufferedEndRef.current = 0;
+      precacheLastGrowthAtRef.current = Date.now();
+      // Purge previous video's pre-cache / buffered media when switching part, episode, or show
+      if (hadPrevSrc) {
+        if (typeof video.pause === "function") {
+          try {
+            video.pause();
+          } catch {}
+        }
+        if (typeof video.removeAttribute === "function") {
+          video.removeAttribute("src");
+        }
+        if (typeof video.load === "function") {
+          video.load();
+        }
+        if (src && !useHlsJs) {
+          if (typeof video.setAttribute === "function") {
+            video.setAttribute("src", src);
+          } else {
+            video.src = src;
+          }
+        }
+      }
+      setCachedPct(isCurrentPartDownloaded ? 100 : 0);
+      setIsPrecaching(Boolean(autoPlay && effectivePrecacheTarget > 0));
       if (skipIntroTimerRef.current) {
         clearTimeout(skipIntroTimerRef.current);
         skipIntroTimerRef.current = null;
@@ -318,19 +462,22 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       setAutoPlayCountdown(null);
       setAutoPlayCancelledForPart(false);
       clearStallWatchdog();
-      if (typeof video.load === "function") {
-        video.load();
-      }
     }
 
     const onWaitingOrStalled = () => startStallWatchdog();
-    const onClearStall = () => clearStallWatchdog();
+    const onClearStall = () => {
+      clearStallWatchdog();
+      refreshCachedProgress();
+    };
+    const onBufferProgress = () => refreshCachedProgress();
     const onEnterPip = () => setIsWebPipActive(true);
     const onLeavePip = () => setIsWebPipActive(false);
     video.addEventListener("waiting", onWaitingOrStalled);
     video.addEventListener("stalled", onWaitingOrStalled);
     video.addEventListener("playing", onClearStall);
     video.addEventListener("canplay", onClearStall);
+    video.addEventListener("progress", onBufferProgress);
+    video.addEventListener("loadedmetadata", onBufferProgress);
     video.addEventListener("seeked", onClearStall);
     video.addEventListener("enterpictureinpicture", onEnterPip);
     video.addEventListener("leavepictureinpicture", onLeavePip);
@@ -339,14 +486,99 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       video.removeEventListener("stalled", onWaitingOrStalled);
       video.removeEventListener("playing", onClearStall);
       video.removeEventListener("canplay", onClearStall);
+      video.removeEventListener("progress", onBufferProgress);
+      video.removeEventListener("loadedmetadata", onBufferProgress);
       video.removeEventListener("seeked", onClearStall);
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
     };
-  }, [src, isIos, playbackSpeed, clearStallWatchdog, startStallWatchdog]);
+  }, [
+    src,
+    isIos,
+    playbackSpeed,
+    autoPlay,
+    effectivePrecacheTarget,
+    isCurrentPartDownloaded,
+    useHlsJs,
+    clearStallWatchdog,
+    startStallWatchdog,
+    refreshCachedProgress,
+  ]);
 
-  // Clear timers on unmount
+  // hls.js MSE playback engine for MPEG-2 TS / fMP4 HLS streams (Chrome, Edge, Firefox, Tauri)
   useEffect(() => {
+    const video = videoRef.current;
+    if (hlsRef.current) {
+      hlsRef.current.destroy();
+      hlsRef.current = null;
+    }
+    if (!video || !src || !useHlsJs) return;
+
+    const hls = new Hls({
+      enableWorker: true,
+      lowLatencyMode: false,
+      maxBufferLength: 60,
+      maxMaxBufferLength: 180,
+      backBufferLength: 30,
+    });
+    hlsRef.current = hls;
+
+    hls.on(Hls.Events.MEDIA_ATTACHED, () => {
+      hls.loadSource(src);
+    });
+    hls.on(Hls.Events.MANIFEST_PARSED, () => {
+      refreshCachedProgress();
+      if (autoPlay && (effectivePrecacheTarget === 0 || precacheBypassedRef.current)) {
+        try {
+          const p = video.play();
+          if (p && typeof (p as Promise<void>).catch === "function") {
+            (p as Promise<void>).catch(() => {});
+          }
+        } catch {}
+      }
+    });
+    hls.on(Hls.Events.FRAG_BUFFERED, () => {
+      refreshCachedProgress();
+    });
+    let networkRetryCount = 0;
+    hls.on(Hls.Events.ERROR, (_event, data) => {
+      if (!data.fatal) return;
+      if (data.response?.code && data.response.code >= 400) {
+        hls.destroy();
+        hlsRef.current = null;
+        if (onErrorRef.current) onErrorRef.current(data);
+        return;
+      }
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+        if (networkRetryCount < 1) {
+          networkRetryCount += 1;
+          hls.startLoad();
+        } else {
+          hls.destroy();
+          hlsRef.current = null;
+          if (onErrorRef.current) onErrorRef.current(data);
+        }
+      } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+        hls.recoverMediaError();
+      } else {
+        hls.destroy();
+        hlsRef.current = null;
+        if (onErrorRef.current) onErrorRef.current(data);
+      }
+    });
+    hls.attachMedia(video);
+
+    return () => {
+      hls.destroy();
+      if (hlsRef.current === hls) {
+        hlsRef.current = null;
+      }
+    };
+  }, [src, useHlsJs, autoPlay, effectivePrecacheTarget, refreshCachedProgress]);
+
+  // Clear timers & purge any active pre-cache / media buffer when player closes
+  useEffect(() => {
+    const video = videoRef.current;
     return () => {
       if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
       if (seekFeedbackTimerRef.current) clearTimeout(seekFeedbackTimerRef.current);
@@ -355,6 +587,14 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
       if (completionCleanupTimerRef.current) clearTimeout(completionCleanupTimerRef.current);
       if (volumeHudTimerRef.current) clearTimeout(volumeHudTimerRef.current);
+      if (overlayHideTimerRef.current) clearTimeout(overlayHideTimerRef.current);
+      if (video) {
+        try {
+          if (typeof video.pause === "function") video.pause();
+          if (typeof video.removeAttribute === "function") video.removeAttribute("src");
+          if (typeof video.load === "function") video.load();
+        } catch {}
+      }
     };
   }, []);
 
@@ -572,6 +812,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
     if (onTimeUpdate) {
       onTimeUpdate(currentTime, duration);
+    }
+    refreshCachedProgress();
+    if (isPrecaching && currentTime > 0) {
+      setIsPrecaching(false);
     }
 
     if (!episodeId || duration <= 0 || isNaN(currentTime) || currentTime < 3) return;
@@ -921,6 +1165,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   };
 
   const handleViewportPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    scheduleOverlayControlsHide(isPlaying);
     const dx = e.clientX - pointerDownPosRef.current.x;
     const dy = e.clientY - pointerDownPosRef.current.y;
     if (Math.hypot(dx, dy) > 12 && longPressTimerRef.current) {
@@ -1070,32 +1315,47 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
       <div
         ref={viewportRef}
-        onPointerDown={handleViewportPointerDown}
+        onPointerEnter={() => scheduleOverlayControlsHide(isPlaying)}
+        onPointerDown={(e) => {
+          scheduleOverlayControlsHide(isPlaying);
+          handleViewportPointerDown(e);
+        }}
         onPointerMove={handleViewportPointerMove}
         onPointerUp={stopLongPress2x}
         onPointerCancel={stopLongPress2x}
-        onPointerLeave={stopLongPress2x}
+        onPointerLeave={() => {
+          stopLongPress2x();
+          if (isPlaying) {
+            if (overlayHideTimerRef.current) {
+              clearTimeout(overlayHideTimerRef.current);
+              overlayHideTimerRef.current = null;
+            }
+            setAreOverlayControlsVisible(false);
+          }
+        }}
+        onFocus={() => scheduleOverlayControlsHide(isPlaying)}
         onDoubleClick={handleViewportDoubleClick}
         className="relative aspect-video w-full overflow-hidden bg-black"
       >
         <VideoPlayer title={title} poster={poster}>
           <VideoSkin style={{ width: "100%", height: "100%", aspectRatio: "16 / 9" }}>
             {(() => {
-              const lower = (src || "").toLowerCase();
-              const isHlsSource =
-                lower.includes(".m3u8") ||
-                lower.includes("/hls") ||
-                lower.includes("/local-hls");
-              const MediaTag = isHlsSource ? HlsVideo : Video;
+              const shouldUseAnonymousCors =
+                !isIos &&
+                !(
+                  !isHlsSource &&
+                  src.includes("/api/stream") &&
+                  !src.includes("proxy=true")
+                );
               return (
-                <MediaTag
+                <Video
                   ref={videoRef}
-                  src={src}
+                  src={useHlsJs ? undefined : src}
                   poster={poster}
-                  preload="metadata"
+                  preload={isIos ? "metadata" : "auto"}
                   playsInline
-                  crossOrigin={isIos ? undefined : "anonymous"}
-                  autoPlay={autoPlay}
+                  crossOrigin={shouldUseAnonymousCors ? "anonymous" : undefined}
+                  autoPlay={Boolean(autoPlay) && effectivePrecacheTarget === 0}
                   controls={Boolean(controls) && !isScreenLocked}
                   style={{ objectFit: currentAspectMode.objectFit }}
                   onTimeUpdate={handleTimeUpdate}
@@ -1103,11 +1363,16 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                   onWaiting={startStallWatchdog}
                   onPlaying={() => {
                     setIsPlaying(true);
+                    setIsPrecaching(false);
                     clearStallWatchdog();
                   }}
-                  onCanPlay={clearStallWatchdog}
+                  onCanPlay={() => {
+                    clearStallWatchdog();
+                    refreshCachedProgress();
+                  }}
                   onPlay={() => {
                     setIsPlaying(true);
+                    setIsPrecaching(false);
                     clearStallWatchdog();
                     if (onPlay) onPlay();
                   }}
@@ -1124,7 +1389,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                   <a href="https://videojs.org/help" target="_blank" rel="noopener noreferrer">
                     Video player not working?
                   </a>
-                </MediaTag>
+                </Video>
               );
             })()}
           </VideoSkin>
@@ -1417,6 +1682,27 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
           </div>
         )}
 
+        {/* Pre-cache progress gate before playback starts */}
+        {isPrecaching && !isScreenLocked && !isAudioOnlyMode && (
+          <div
+            data-testid="player-precache-overlay"
+            className="absolute inset-0 z-35 flex flex-col items-center justify-center gap-3 bg-background-secondary-default/90 p-4 text-center text-text-primary backdrop-blur-xs"
+          >
+            <div className="size-8 animate-spin rounded-full border-2 border-accent-500 border-t-transparent" />
+            <div className="text-body-2-medium tabular-nums text-text-primary">
+              正在預先快取：{cachedPct}% / {effectivePrecacheTarget}%
+            </div>
+            <Button
+              variant="primary"
+              size="xs"
+              data-testid="player-precache-skip-btn"
+              onClick={bypassPrecacheAndPlay}
+            >
+              立即播放
+            </Button>
+          </div>
+        )}
+
         {/* Screen Lock Anti-Accidental-Touch Overlay */}
         {isScreenLocked && (
           <div className="absolute inset-0 z-40 flex items-end justify-center bg-black/25 p-4">
@@ -1437,7 +1723,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       </div>
 
       {/* Compact BoardUI Player Utility Bar (Flutter OSD parity) */}
-      <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-separator-border bg-background-secondary-default px-2.5 py-1.5">
+      <div
+        data-testid="player-utility-bar"
+        className="flex flex-wrap items-center justify-between gap-1.5 border-t border-separator-border bg-background-secondary-default px-2.5 py-1.5"
+      >
         <div className="flex flex-wrap items-center gap-1.5">
           <button
             type="button"
@@ -1543,6 +1832,13 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         </div>
 
         <div className="flex items-center gap-1.5">
+          <span
+            data-testid="player-cached-percent-badge"
+            className="inline-flex items-center rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-semibold tabular-nums text-text-secondary"
+          >
+            已快取 {cachedPct}%
+          </span>
+
           <button
             type="button"
             aria-label={isScreenLocked ? "解除螢幕鎖定" : "鎖定螢幕"}

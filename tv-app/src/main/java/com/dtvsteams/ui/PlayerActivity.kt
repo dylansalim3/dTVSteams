@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -38,6 +39,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -52,11 +54,14 @@ import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.services.BackgroundAudioService
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
+import com.dtvsteams.services.MediaPrecacheManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.PlaybackRecord
 import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.SleepTimerManager
+import com.dtvsteams.services.TvDownloadStatus
 import com.dtvsteams.services.TvDrawables
 import com.dtvsteams.xiaobao.XiaobaoService
 import com.dtvsteams.ui.UiHelpers.dp
@@ -107,6 +112,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var audioOnlyTitleTxt: TextView
     private lateinit var audioOnlyProgressTxt: TextView
     private lateinit var loadingLayer: LinearLayout
+    private lateinit var loadingText: TextView
+    private lateinit var loadingSkipBtn: TextView
     private lateinit var errorLayer: LinearLayout
     private lateinit var errorText: TextView
     private lateinit var errorRetryBtn: TextView
@@ -123,6 +130,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleText: TextView
     private lateinit var partBadgeText: TextView
     private lateinit var favBtn: TextView
+    private lateinit var downloadBtn: TextView
     private lateinit var audioBtn: TextView
     private lateinit var timerBtn: TextView
     private lateinit var pipBtn: TextView
@@ -132,6 +140,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var seekBar: SeekBar
     private lateinit var posText: TextView
     private lateinit var durText: TextView
+    private lateinit var cachedPctBadge: TextView
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var showOsd = false
@@ -152,6 +161,12 @@ class PlayerActivity : AppCompatActivity() {
     private var pendingResumeApplied = false
     private var bufferingStartMs: Long = 0L
     private var requestedNotifThisSession = false
+    private var isPrecaching = false
+    private var precacheBypassed = false
+    private var precacheTargetPct = 0
+    private var precacheLastBufferedPosMs = -1L
+    private var precacheLastProgressAtMs = 0L
+    private var currentCachedPct = 0
 
     private val osdHideRunnable = Runnable { if (showOsd && !isScreenLocked) hideOsd() }
     private val skipIntroHideRunnable = Runnable {
@@ -181,6 +196,7 @@ class PlayerActivity : AppCompatActivity() {
 
     private val sleepTimerListener: () -> Unit = { runOnUiThread { updateTimerBadge() } }
     private val favoritesListener: () -> Unit = { runOnUiThread { updateFavoriteButton() } }
+    private val downloadsListener: () -> Unit = { runOnUiThread { updateDownloadButton() } }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,6 +231,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
         FavoritesManager.addListener(favoritesListener)
+        DownloadManager.addListener(downloadsListener)
 
         initPlayerForPart(currentPartIndex)
     }
@@ -298,7 +315,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         rootFrame.addView(audioOnlyLayer)
 
-        // Loading Layer
+        // Loading Layer (supports live pre-cache progress & skip action)
         loadingLayer = UiHelpers.makeCenteredLoadingView(
             ctx = this,
             message = "正在解析串流位址...",
@@ -306,6 +323,20 @@ class PlayerActivity : AppCompatActivity() {
         ).apply {
             visibility = View.VISIBLE
         }
+        loadingText = loadingLayer.getChildAt(1) as TextView
+        loadingSkipBtn = UiHelpers.makeFocusableButton(this, "▶ 立即播放", selected = true, compact = true) {
+            completePrecacheAndPlay()
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(this@PlayerActivity, 14)
+            }
+        }
+        loadingLayer.addView(loadingSkipBtn)
         rootFrame.addView(loadingLayer)
 
         // 4s Buffering Stall Recovery HUD
@@ -488,6 +519,14 @@ class PlayerActivity : AppCompatActivity() {
         favBtn = UiHelpers.makeFocusableButton(this, "♡ 收藏", compact = true) {
             FavoritesManager.toggleFavorite(currentEpisode)
         }
+        downloadBtn = UiHelpers.makeFocusableButton(this, "⬇ 下載", compact = true) {
+            mainHandler.removeCallbacks(osdHideRunnable)
+            Dialogs.showDownloadPickerDialog(this, currentEpisode)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(this@PlayerActivity, 6)
+            }
+        }
         audioBtn = UiHelpers.makeFocusableButton(this, "🎧 聽音頻", compact = true) {
             toggleAudioOnlyMode()
         }.apply {
@@ -530,7 +569,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        listOf(favBtn, audioBtn, timerBtn, shareBtn, settingsBtn, lockBtn).forEach { topActionRow.addView(it) }
+        listOf(favBtn, downloadBtn, audioBtn, timerBtn, shareBtn, settingsBtn, lockBtn).forEach { topActionRow.addView(it) }
         topBar.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isFocusable = false
@@ -557,6 +596,20 @@ class PlayerActivity : AppCompatActivity() {
         }
         posText = TextView(this).apply { text = "00:00"; textSize = 12f; setTextColor(Color.WHITE) }
         durText = TextView(this).apply { text = "00:00"; textSize = 12f; setTextColor(0xFFA3A3A3.toInt()) }
+        cachedPctBadge = TextView(this).apply {
+            text = "已快取 0%"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(t.accent)
+            setPadding(dp(this@PlayerActivity, 8), dp(this@PlayerActivity, 2), dp(this@PlayerActivity, 8), dp(this@PlayerActivity, 2))
+            background = TvDrawables.pill(0x26FFFFFF, t.borderDefault, dpf(this@PlayerActivity, 8f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginStart = dp(this@PlayerActivity, 8)
+            }
+        }
         seekBar = SeekBar(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(this@PlayerActivity, 8)
@@ -597,6 +650,7 @@ class PlayerActivity : AppCompatActivity() {
         seekRow.addView(posText)
         seekRow.addView(seekBar)
         seekRow.addView(durText)
+        seekRow.addView(cachedPctBadge)
         bottomBar.addView(seekRow)
 
         val ctrlRow = LinearLayout(this).apply {
@@ -610,7 +664,7 @@ class PlayerActivity : AppCompatActivity() {
                 marginStart = dp(this@PlayerActivity, 6)
             }
         }
-        playPauseBtn = UiHelpers.makeFocusableButton(this, "⏸ 暫停", selected = true, compact = true) { togglePlayPause() }.apply {
+        playPauseBtn = UiHelpers.makeFocusableButton(this, "⏸ 暫停", selected = false, compact = true) { togglePlayPause() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(this@PlayerActivity, 6)
             }
@@ -662,6 +716,7 @@ class PlayerActivity : AppCompatActivity() {
 
         updateHeaderUi()
         updateFavoriteButton()
+        updateDownloadButton()
         updateTimerBadge()
         rootFrame.post { rootFrame.requestFocus() }
     }
@@ -684,11 +739,25 @@ class PlayerActivity : AppCompatActivity() {
         favBtn.text = if (isFav) "♥ 已收藏" else "♡ 收藏"
     }
 
+    private fun updateDownloadButton() {
+        if (!::downloadBtn.isInitialized) return
+        val part = currentPart()
+        val label = part?.label.orEmpty()
+        val item = if (label.isNotEmpty()) DownloadManager.getItem(currentEpisode.id, label) else null
+        downloadBtn.text = when (item?.status) {
+            TvDownloadStatus.COMPLETED -> "✓ 已離線"
+            TvDownloadStatus.DOWNLOADING -> "⬇ ${item.progressPercent}%"
+            TvDownloadStatus.PAUSED -> "⬇ 已暫停"
+            else -> "⬇ 下載"
+        }
+    }
+
     private fun updateTimerBadge() {
         timerBtn.text = if (SleepTimerManager.isActive) "⏰ ${SleepTimerManager.badgeText}" else "⏰ 定時"
     }
 
     private fun initPlayerForPart(partIndex: Int, forceLiveResolve: Boolean = false) {
+        releasePlayerOnly(purgePrecache = true)
         currentPartIndex = partIndex
         pendingResumeApplied = false
         skipIntroDismissedForPart = false
@@ -696,15 +765,34 @@ class PlayerActivity : AppCompatActivity() {
         showAutoPlayHud = false
         isAutoAdvancing = false
         bufferingStartMs = 0L
+        isPrecaching = false
+        precacheBypassed = false
+        precacheTargetPct = 0
+        precacheLastBufferedPosMs = -1L
+        precacheLastProgressAtMs = 0L
+        currentCachedPct = 0
         stallFallbackHud.visibility = View.GONE
         autoPlayHud.visibility = View.GONE
         skipIntroBtn.visibility = View.GONE
         errorLayer.visibility = View.GONE
+        loadingText.text = "正在解析串流位址..."
+        loadingSkipBtn.visibility = View.GONE
+        cachedPctBadge.text = "已快取 0%"
+        seekBar.progress = 0
+        seekBar.secondaryProgress = 0
         hideOsd()
         loadingLayer.visibility = View.VISIBLE
         updateHeaderUi()
+        updateDownloadButton()
 
         val part = currentPart()
+        val localOffline = part?.let { DownloadManager.getLocalFile(currentEpisode.id, it.label) }
+        if (localOffline != null) {
+            Toast.makeText(this, "正在播放已下載的離線影片", Toast.LENGTH_SHORT).show()
+            startExoPlayer(Uri.fromFile(localOffline).toString(), emptyMap())
+            return
+        }
+
         lifecycleScope.launch {
             val streamUrl = withContext(Dispatchers.IO) {
                 resolvePartStreamUrl(part, forceLiveResolve)
@@ -776,12 +864,36 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun startExoPlayer(streamUrl: String, headers: Map<String, String>) {
-        releasePlayerOnly()
+    private fun completePrecacheAndPlay(player: ExoPlayer? = exoPlayer) {
+        if (!isPrecaching) return
+        isPrecaching = false
+        precacheBypassed = true
+        loadingSkipBtn.visibility = View.GONE
+        loadingText.text = "正在載入串流..."
+        val p = player ?: return
+        if (p.playbackState == Player.STATE_READY) {
+            loadingLayer.visibility = View.GONE
+        }
+        p.playWhenReady = true
+        if (!showOsd) rootFrame.requestFocus()
+    }
 
-        // Low-RAM LoadControl tuned for 1 GB RAM TV boxes (12 MB target buffer, 6s-15s window)
+    private fun startExoPlayer(streamUrl: String, headers: Map<String, String>) {
+        releasePlayerOnly(purgePrecache = false)
+
+        val isLocal = streamUrl.startsWith("file://") || streamUrl.startsWith("/")
+        val targetPct = if (isLocal) 0 else SettingsManager.precachePercent.coerceIn(0, 50)
+        precacheTargetPct = targetPct
+        isPrecaching = targetPct > 0
+        precacheBypassed = false
+        precacheLastBufferedPosMs = -1L
+        precacheLastProgressAtMs = System.currentTimeMillis()
+        currentCachedPct = if (isLocal) 100 else 0
+        cachedPctBadge.text = "已快取 ${currentCachedPct}%"
+
+        // Low-RAM LoadControl tuned for 1 GB RAM TV boxes (12 MB target RAM buffer; higher time cap during pre-cache)
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(6_000, 15_000, 1_500, 3_000)
+            .setBufferDurationsMs(6_000, if (isPrecaching) 120_000 else 15_000, 1_500, 3_000)
             .setTargetBufferBytes(12 * 1024 * 1024)
             .setPrioritizeTimeOverSizeThresholds(false)
             .build()
@@ -791,29 +903,52 @@ class PlayerActivity : AppCompatActivity() {
             .setDefaultRequestProperties(headers)
             .setAllowCrossProtocolRedirects(true)
 
+        val baseFactory = DefaultDataSource.Factory(this, httpFactory)
+        val dataSourceFactory = if (isLocal) {
+            baseFactory
+        } else {
+            MediaPrecacheManager.buildCacheDataSourceFactory(this, baseFactory)
+        }
+
         val player = ExoPlayer.Builder(this)
             .setLoadControl(loadControl)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(httpFactory))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(this).setDataSourceFactory(dataSourceFactory))
             .build()
 
         exoPlayer = player
         playerView.player = player
         player.playbackParameters = PlaybackParameters(playbackSpeed)
         player.setMediaItem(MediaItem.fromUri(streamUrl))
-        player.playWhenReady = true
+
+        if (isPrecaching) {
+            player.playWhenReady = false
+            loadingLayer.visibility = View.VISIBLE
+            loadingText.text = "正在預先快取：0% / ${precacheTargetPct}%"
+            loadingSkipBtn.visibility = View.VISIBLE
+            loadingSkipBtn.post { if (isPrecaching && loadingSkipBtn.visibility == View.VISIBLE) loadingSkipBtn.requestFocus() }
+        } else {
+            player.playWhenReady = true
+            loadingText.text = "正在載入串流..."
+            loadingSkipBtn.visibility = View.GONE
+        }
 
         player.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 when (state) {
                     Player.STATE_BUFFERING -> {
                         loadingLayer.visibility = View.VISIBLE
-                        if (bufferingStartMs == 0L) bufferingStartMs = System.currentTimeMillis()
+                        if (!isPrecaching && bufferingStartMs == 0L) {
+                            bufferingStartMs = System.currentTimeMillis()
+                        }
                     }
                     Player.STATE_READY -> {
                         bufferingStartMs = 0L
                         stallFallbackHud.visibility = View.GONE
-                        loadingLayer.visibility = View.GONE
                         errorLayer.visibility = View.GONE
+                        if (!isPrecaching || precacheBypassed) {
+                            loadingLayer.visibility = View.GONE
+                            loadingSkipBtn.visibility = View.GONE
+                        }
                         applyResumeIfNeeded(player)
                         startSkipIntroTimer()
                         updateProgressUi()
@@ -931,8 +1066,35 @@ class PlayerActivity : AppCompatActivity() {
 
         val pos = p.currentPosition.coerceAtLeast(0L)
         val dur = p.duration.coerceAtLeast(0L)
+        val bufferedPos = p.bufferedPosition.coerceAtLeast(0L)
+        val cachedPct = MediaPrecacheManager.computeCachedPercent(bufferedPos, dur, p.bufferedPercentage)
+        currentCachedPct = cachedPct
+        cachedPctBadge.text = "已快取 ${cachedPct}%"
+
+        if (isPrecaching && !precacheBypassed) {
+            loadingLayer.visibility = View.VISIBLE
+            loadingSkipBtn.visibility = View.VISIBLE
+            loadingText.text = "正在預先快取：${cachedPct}% / ${precacheTargetPct}%"
+            val nowMs = System.currentTimeMillis()
+            if (bufferedPos > precacheLastBufferedPosMs) {
+                precacheLastBufferedPosMs = bufferedPos
+                precacheLastProgressAtMs = nowMs
+            }
+            val reachedTarget = cachedPct >= precacheTargetPct
+            val stalledAtBufferCap = p.playbackState == Player.STATE_READY &&
+                bufferedPos > 0L &&
+                (nowMs - precacheLastProgressAtMs) >= 3500L
+            val unknownDurationReady = p.playbackState == Player.STATE_READY &&
+                dur <= 0L &&
+                (nowMs - precacheLastProgressAtMs) >= 2000L
+            if (reachedTarget || stalledAtBufferCap || unknownDurationReady) {
+                completePrecacheAndPlay(p)
+            }
+        }
+
         if (!isDraggingSeek && dur > 0L) {
             seekBar.progress = ((pos * 1000L) / dur).toInt().coerceIn(0, 1000)
+            seekBar.secondaryProgress = ((bufferedPos * 1000L) / dur).toInt().coerceIn(0, 1000)
             val posFormatted = PlaybackRecord.formatMs(pos)
             val durFormatted = PlaybackRecord.formatMs(dur)
             posText.text = posFormatted
@@ -1378,7 +1540,9 @@ class PlayerActivity : AppCompatActivity() {
             KeyEvent.KEYCODE_DPAD_RIGHT -> { seekRelative(10); true }
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN -> { showOsdNow(); true }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_SPACE -> {
-                if (isAudioOnlyMode && keyCode != KeyEvent.KEYCODE_SPACE) {
+                if (isPrecaching && loadingLayer.visibility == View.VISIBLE) {
+                    completePrecacheAndPlay()
+                } else if (isAudioOnlyMode && keyCode != KeyEvent.KEYCODE_SPACE) {
                     toggleAudioOnlyMode()
                 } else {
                     togglePlayPause()
@@ -1403,28 +1567,38 @@ class PlayerActivity : AppCompatActivity() {
         isExiting = true
         persistCurrentPosition(force = true)
         BackgroundAudioService.stop(this)
-        releasePlayerOnly()
+        releasePlayerOnly(purgePrecache = true)
         finish()
     }
 
-    private fun releasePlayerOnly() {
+    private fun releasePlayerOnly(purgePrecache: Boolean = false) {
         mainHandler.removeCallbacks(progressTickRunnable)
         mainHandler.removeCallbacks(osdHideRunnable)
         mainHandler.removeCallbacks(skipIntroHideRunnable)
         mainHandler.removeCallbacks(autoPlayRunnable)
+        isPrecaching = false
+        precacheBypassed = false
+        precacheTargetPct = 0
+        precacheLastBufferedPosMs = -1L
+        precacheLastProgressAtMs = 0L
+        currentCachedPct = 0
         exoPlayer?.let { p ->
             playerView.player = null
             p.release()
         }
         exoPlayer = null
+        if (purgePrecache) {
+            MediaPrecacheManager.clearDiskCacheAsync(this)
+        }
     }
 
     override fun onDestroy() {
         SleepTimerManager.removeListener(sleepTimerListener)
         SleepTimerManager.onExpired = null
         FavoritesManager.removeListener(favoritesListener)
+        DownloadManager.removeListener(downloadsListener)
         BackgroundAudioService.stop(this)
-        releasePlayerOnly()
+        releasePlayerOnly(purgePrecache = true)
         super.onDestroy()
     }
 }

@@ -2,6 +2,7 @@ package com.dtvsteams
 
 import android.app.Application
 import com.dtvsteams.core.ImageLoader
+import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
@@ -13,6 +14,7 @@ class DtvTvApplication : Application() {
         super.onCreate()
         ImageLoader.init(this)
         SettingsManager.init(this)
+        DownloadManager.init(this)
         FavoritesManager.init(this)
         PlaybackHistoryManager.init(this)
         SearchHistoryManager.init(this)
