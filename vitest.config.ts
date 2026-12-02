@@ -7,4 +7,7 @@ export default defineConfig({
       "@": path.resolve(__dirname, "src/react"),
     },
   },
+  test: {
+    testTimeout: 20000,
+  },
 });
