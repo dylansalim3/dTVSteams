@@ -110,6 +110,7 @@ export interface VideoJs10PlayerProps {
   isCurrentPartDownloaded?: boolean;
   isCurrentPartDownloading?: boolean;
   currentPartDownloadPct?: number;
+  onDeleteDownloadedPart?: () => void;
   onOpenSettings?: () => void;
   sleepTimerModeExternal?: SleepTimerMode;
   sleepRemainingSecondsExternal?: number;
@@ -198,6 +199,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   isCurrentPartDownloaded = false,
   isCurrentPartDownloading = false,
   currentPartDownloadPct = 0,
+  onDeleteDownloadedPart,
   onOpenSettings,
   sleepTimerModeExternal,
   sleepRemainingSecondsExternal,
@@ -251,8 +253,14 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [isSleepModalOpen, setIsSleepModalOpen] = useState<boolean>(false);
   const [statusToast, setStatusToast] = useState<string | null>(null);
   const [volumeHud, setVolumeHud] = useState<{ volumePct: number; muted: boolean } | null>(null);
+  const [completionCleanupBanner, setCompletionCleanupBanner] = useState<{
+    label: string;
+    onDelete: () => void;
+  } | null>(null);
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completionCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const completionCleanupShownForSrcRef = useRef<string>("");
   const seekFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const skipIntroTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stallTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -345,6 +353,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       if (skipIntroTimerRef.current) clearTimeout(skipIntroTimerRef.current);
       if (stallTimerRef.current) clearTimeout(stallTimerRef.current);
       if (statusToastTimerRef.current) clearTimeout(statusToastTimerRef.current);
+      if (completionCleanupTimerRef.current) clearTimeout(completionCleanupTimerRef.current);
       if (volumeHudTimerRef.current) clearTimeout(volumeHudTimerRef.current);
     };
   }, []);
@@ -611,6 +620,25 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     const video = videoRef.current;
     setIsPlaying(false);
     setAutoPlayCountdown(null);
+    if (
+      isCurrentPartDownloaded &&
+      onDeleteDownloadedPart &&
+      completionCleanupShownForSrcRef.current !== src
+    ) {
+      completionCleanupShownForSrcRef.current = src;
+      const deleteFn = onDeleteDownloadedPart;
+      setCompletionCleanupBanner({
+        label: resolvedPartLabel,
+        onDelete: deleteFn,
+      });
+      if (completionCleanupTimerRef.current) {
+        clearTimeout(completionCleanupTimerRef.current);
+      }
+      completionCleanupTimerRef.current = setTimeout(() => {
+        setCompletionCleanupBanner(null);
+        completionCleanupTimerRef.current = null;
+      }, 6000);
+    }
     if (video && episodeId) {
       const dur = video.duration || 0;
       const record: VideoJs10ResumeRecord = {
@@ -651,6 +679,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     showName,
     resolvedPartLabel,
     poster,
+    isCurrentPartDownloaded,
+    onDeleteDownloadedPart,
+    src,
     sleepTimerMode,
     isLastPart,
     autoPlayCancelledForPart,
@@ -1313,6 +1344,38 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border border-border-button-default bg-background-secondary-default/95 px-3 py-1 text-caption-1-semibold text-text-primary shadow-dropdown backdrop-blur-xs"
           >
             {statusToast}
+          </div>
+        )}
+
+        {/* Offline File Completion Cleanup Prompt (Mobile parity) */}
+        {completionCleanupBanner && !isScreenLocked && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="absolute bottom-14 start-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default/95 px-3 py-2 text-text-primary shadow-dropdown backdrop-blur-xs"
+          >
+            <span className="truncate text-caption-1-medium text-text-primary">
+              已看完「{completionCleanupBanner.label}」，可清理離線檔以節省空間
+            </span>
+            <Button
+              variant="primary"
+              size="xs"
+              onClick={() => {
+                const fn = completionCleanupBanner.onDelete;
+                setCompletionCleanupBanner(null);
+                fn();
+              }}
+            >
+              刪除檔案
+            </Button>
+            <button
+              type="button"
+              aria-label="關閉清理提示"
+              onClick={() => setCompletionCleanupBanner(null)}
+              className="cursor-pointer rounded-md p-1 text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
+            >
+              <RiCloseLine className="size-4" aria-hidden="true" />
+            </button>
           </div>
         )}
 

@@ -63,6 +63,7 @@ import {
   desktopSearchDuboku,
   desktopSearchKubb,
   desktopSearchXiaobao,
+  desktopUpsertHistory,
 } from "./platform.js";
 import {
   SleepTimerMode,
@@ -532,10 +533,8 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         ? desktopDownloads.find(
             (d) =>
               d.episodeId === offlineEpId &&
-              (d.partIndex === flatPartIdx ||
-                d.partIndex === epIdx ||
-                d.partLabel === fullLabel ||
-                d.partLabel === ep.label) &&
+              (d.partLabel === fullLabel ||
+                (!group.name && (d.partIndex === flatPartIdx || d.partIndex === epIdx || d.partLabel === ep.label))) &&
               d.status === "completed",
           )
         : undefined;
@@ -696,9 +695,28 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     return desktopDownloads.find(
       (d) =>
         d.episodeId === epId &&
-        (d.partIndex === epIdx || d.partLabel === fullLabel || d.partLabel === epLabel),
+        (d.partLabel === fullLabel || (!groupName && (d.partIndex === epIdx || d.partLabel === epLabel))),
     );
   };
+
+  useEffect(() => {
+    if (!selectedDetail) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (isBatchDownloadOpen || isDeleteSheetOpen || isFilterModalOpen || isPageJumpOpen) return;
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      ) {
+        return;
+      }
+      setSelectedDetail(null);
+      setResolvedStreamUrl("");
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedDetail, isBatchDownloadOpen, isDeleteSheetOpen, isFilterModalOpen, isPageJumpOpen]);
 
   const isHomeMode =
     !activeSearchQuery &&
@@ -1084,6 +1102,21 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           : undefined
                       }
                       onTimeUpdate={() => onUserDataChanged?.()}
+                      onSaveHistoryEntry={(record) => {
+                        if (desktopRuntime) {
+                          void desktopUpsertHistory(record).catch(() => {});
+                        }
+                      }}
+                      onDeleteDownloadedPart={
+                        desktopRuntime && activeDetailOffline?.status === "completed"
+                          ? () => {
+                              void desktopDeleteDownload(activeDetailOffline.id).then((list) => {
+                                onDesktopDownloadsChange(list);
+                                showToast(`已刪除離線檔案：${activeEpisode?.label || ""}`);
+                              });
+                            }
+                          : undefined
+                      }
                       onSwitchFallbackStream={() => {
                         if (selectedDetail.sourceGroups.length > 1) {
                           const nextGroupIdx =

@@ -79,7 +79,7 @@ pub fn apply_keep_screen_awake(enabled: bool) -> bool {
             let _ = c.wait();
         }
         if enabled {
-            if let Ok(child) = Command::new("systemd-inhibit")
+            let child_opt = Command::new("systemd-inhibit")
                 .args([
                     "--what=idle",
                     "--who=dTVSteams",
@@ -91,7 +91,25 @@ pub fn apply_keep_screen_awake(enabled: bool) -> bool {
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()
-            {
+                .ok()
+                .or_else(|| {
+                    Command::new("gnome-session-inhibit")
+                        .args([
+                            "--inhibit",
+                            "idle",
+                            "--app-id",
+                            "dTVSteams",
+                            "--reason",
+                            "Video playback active",
+                            "sleep",
+                            "86400",
+                        ])
+                        .stdout(Stdio::null())
+                        .stderr(Stdio::null())
+                        .spawn()
+                        .ok()
+                });
+            if let Some(child) = child_opt {
                 state.child = Some(child);
             }
         }

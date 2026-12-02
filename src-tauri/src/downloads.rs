@@ -64,8 +64,10 @@ fn now_millis() -> u64 {
 pub fn sanitize_filename_segment(input: &str) -> String {
     input
         .chars()
-        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect::<String>()
+        .trim()
+        .trim_end_matches('.')
         .trim()
         .to_string()
 }
@@ -312,17 +314,29 @@ async fn download_hls_to_ts(
                 let _ = file.flush().await;
                 return Ok(());
             }
-            let mut sreq = client.get(&seg.url).header(reqwest::header::REFERER, referer);
-            if !origin.is_empty() {
-                sreq = sreq.header(reqwest::header::ORIGIN, &origin);
-            }
-            let sres = sreq
-                .send()
-                .await
-                .map_err(|e| format!("下載切片 {} 失敗: {}", seg_idx + 1, e))?;
-            if !sres.status().is_success() {
-                return Err(format!("切片 {} 回應 HTTP {}", seg_idx + 1, sres.status()));
-            }
+            let mut seg_attempt = 0usize;
+            let sres = loop {
+                let mut sreq = client.get(&seg.url).header(reqwest::header::REFERER, referer);
+                if !origin.is_empty() {
+                    sreq = sreq.header(reqwest::header::ORIGIN, &origin);
+                }
+                match sreq.send().await {
+                    Ok(r) if r.status().is_success() => break r,
+                    Ok(r) => {
+                        seg_attempt += 1;
+                        if seg_attempt >= 3 || token.is_cancelled() {
+                            return Err(format!("切片 {} 回應 HTTP {}", seg_idx + 1, r.status()));
+                        }
+                    }
+                    Err(e) => {
+                        seg_attempt += 1;
+                        if seg_attempt >= 3 || token.is_cancelled() {
+                            return Err(format!("下載切片 {} 失敗: {}", seg_idx + 1, e));
+                        }
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+            };
             let offset = downloaded;
             let mut seg_bytes: u64 = 0;
             let mut stream = sres.bytes_stream();
@@ -913,7 +927,7 @@ mod tests {
         let name = build_download_filename("綜藝玩很大", "2026-11-08", "台北:對決", 1, "Part 2");
         assert_eq!(name, "綜藝玩很大_2026-11-08_Part 2.mp4");
 
-        let no_date = build_download_filename("飢餓遊戲", "", "嘉義/特別企劃?", 0, "");
+        let no_date = build_download_filename("飢餓遊戲", "", "嘉義/特別企劃?...", 0, "");
         assert_eq!(no_date, "飢餓遊戲_嘉義特別企劃_Part 1.mp4");
     }
 

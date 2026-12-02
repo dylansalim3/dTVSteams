@@ -79,6 +79,11 @@ pub fn run() {
             updater::download_and_open_installer,
             updater::open_external_url
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|_app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                power::apply_keep_screen_awake(false);
+            }
+        });
 }

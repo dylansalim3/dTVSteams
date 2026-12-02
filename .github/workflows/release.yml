@@ -1,4 +1,4 @@
-name: Release & Publish Android APK
+name: Release All Platforms (Mobile, TV, iOS, Desktop & Web)
 
 on:
   push:
@@ -7,7 +7,12 @@ on:
   workflow_dispatch:
     inputs:
       force_build:
-        description: 'Force build and attach APK to latest release even without a new Release PR'
+        description: 'Force build & attach Mobile APK, TV APK, iOS IPA, and Desktop installers to latest release'
+        required: false
+        type: boolean
+        default: false
+      force_web_deploy:
+        description: 'Force Cloudflare Pages Web deployment even if no Web files changed'
         required: false
         type: boolean
         default: false
@@ -18,14 +23,20 @@ permissions:
 
 jobs:
   release-please:
-    name: Release Please (Versioning & Changelog)
+    name: Release Please & Web Change Detection
     runs-on: ubuntu-latest
     outputs:
       release_created: ${{ steps.release.outputs['flutter_app--release_created'] || steps.release.outputs.release_created || steps.release.outputs.releases_created }}
-      tag_name: ${{ steps.release.outputs['flutter_app--tag_name'] || steps.release.outputs.tag_name }}
-      version: ${{ steps.release.outputs['flutter_app--version'] || steps.release.outputs.version }}
+      tag_name: ${{ steps.meta.outputs.tag }}
+      version: ${{ steps.meta.outputs.version }}
       upload_url: ${{ steps.release.outputs['flutter_app--upload_url'] || steps.release.outputs.upload_url }}
+      web_changed: ${{ steps.webcheck.outputs.web_changed }}
     steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - name: Run Release Please Action
         id: release
         uses: googleapis/release-please-action@v4
@@ -33,8 +44,64 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
+      - name: Resolve Release Tag & Version
+        id: meta
+        shell: bash
+        run: |
+          TAG="${{ steps.release.outputs['flutter_app--tag_name'] || steps.release.outputs.tag_name || '' }}"
+          VERSION="${{ steps.release.outputs['flutter_app--version'] || steps.release.outputs.version || '' }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
+          fi
+          if [ -z "$VERSION" ] && [ -n "$TAG" ]; then
+            VERSION="${TAG#v}"
+          fi
+          if [ -z "$VERSION" ]; then
+            VERSION=$(grep -E '^version:' flutter_app/pubspec.yaml | head -n1 | sed -E 's/version:[[:space:]]*([^+[:space:]]+).*/\1/')
+          fi
+          [ -z "$TAG" ] && TAG="v$VERSION"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Detect Web Changes Since Previous Release
+        id: webcheck
+        shell: bash
+        run: |
+          CURRENT_TAG="${{ steps.meta.outputs.tag }}"
+          PREV_TAG=$(git tag --sort=-v:refname | grep -Fxv "$CURRENT_TAG" | head -n1 || true)
+          WEB_PATHS=(
+            "src/react"
+            "functions"
+            "public"
+            "catalog-core"
+            "scripts/build.mjs"
+            "scripts/build-videojs10.mjs"
+            "scripts/thumbnail-generator.mjs"
+            "wrangler.toml"
+            "package.json"
+            "package-lock.json"
+            "tsconfig.json"
+            "postcss.config.mjs"
+          )
+
+          if [ -z "$PREV_TAG" ]; then
+            echo "No previous release tag found before $CURRENT_TAG; marking web_changed=true"
+            echo "web_changed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED_FILES=$(git diff --name-only "$PREV_TAG..HEAD" -- "${WEB_PATHS[@]}")
+          if [ -n "$CHANGED_FILES" ]; then
+            echo "Web changes detected since $PREV_TAG:"
+            echo "$CHANGED_FILES"
+            echo "web_changed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No Web changes since $PREV_TAG; skipping Cloudflare Pages deploy."
+            echo "web_changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
   build-and-release-apk:
-    name: Build & Release Android APK
+    name: Build & Release Android Mobile + TV APKs
     needs: release-please
     if: ${{ needs.release-please.outputs.release_created == 'true' || inputs.force_build == true }}
     runs-on: ubuntu-latest
@@ -119,18 +186,8 @@ jobs:
       - name: Prepare Release Artifacts & Checksums
         id: prep
         run: |
-          TAG="${{ needs.release-please.outputs.tag_name || '' }}"
-          if [ -z "$TAG" ]; then
-            TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
-          fi
-          VERSION="${{ needs.release-please.outputs.version || '' }}"
-          if [ -z "$VERSION" ]; then
-            VERSION="${TAG#v}"
-          fi
-          if [ -z "$VERSION" ]; then
-            VERSION=$(grep -E '^version:' flutter_app/pubspec.yaml | head -n1 | sed -E 's/version:[[:space:]]*([^+[:space:]]+).*/\1/')
-          fi
-          [ -z "$TAG" ] && TAG="v$VERSION"
+          TAG="${{ needs.release-please.outputs.tag_name }}"
+          VERSION="${{ needs.release-please.outputs.version }}"
           echo "tag=$TAG" >> $GITHUB_OUTPUT
           echo "version=$VERSION" >> $GITHUB_OUTPUT
 
@@ -138,17 +195,12 @@ jobs:
           NATIVE_TV_APK="$(pwd)/tv-app/build/outputs/apk/release/tv-app-release.apk"
           cd "$OUTPUT_DIR"
 
-          # Mobile APKs
           cp app-mobile-release.apk "dTVSteams-v${VERSION}.apk"
           cp app-mobile-release.apk "dTVSteams-release.apk"
-
-          # Dedicated Lightweight Native Android TV APKs
           cp "$NATIVE_TV_APK" "dTVSteams-tv-v${VERSION}.apk"
           cp "$NATIVE_TV_APK" "dTVSteams-tv-release.apk"
 
-          # Compute SHA-256 Checksums
           sha256sum dTVSteams-*.apk app-mobile-release.apk > checksums-sha256.txt
-          echo "Generated Checksums:"
           cat checksums-sha256.txt
 
       - name: Upload APK Assets Directly to GitHub Release
@@ -157,8 +209,6 @@ jobs:
         run: |
           TAG="${{ steps.prep.outputs.tag }}"
           OUTPUT_DIR="flutter_app/build/app/outputs/flutter-apk"
-
-          echo "Attaching Mobile & TV APKs to GitHub Release tag: $TAG"
           gh release upload "$TAG" \
             "$OUTPUT_DIR/dTVSteams-v${{ steps.prep.outputs.version }}.apk" \
             "$OUTPUT_DIR/dTVSteams-release.apk" \
@@ -175,3 +225,189 @@ jobs:
             flutter_app/build/app/outputs/flutter-apk/dTVSteams-*.apk
             flutter_app/build/app/outputs/flutter-apk/checksums-sha256.txt
           retention-days: 30
+
+  build-and-release-ios:
+    name: Build & Release iOS Unsigned IPA
+    needs: [release-please, build-and-release-apk]
+    if: ${{ (needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) }}
+    runs-on: macos-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install Dependencies
+        run: |
+          cd flutter_app
+          flutter pub get
+
+      - name: Build Unsigned iOS App
+        run: |
+          cd flutter_app
+          flutter build ios --release --no-codesign
+
+      - name: Package & Upload Unsigned IPA
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ needs.release-please.outputs.tag_name }}"
+          VERSION="${{ needs.release-please.outputs.version }}"
+          APP_DIR="flutter_app/build/ios/iphoneos/Runner.app"
+          if [ ! -d "$APP_DIR" ]; then
+            echo "::error::Built Runner.app not found at $APP_DIR"
+            exit 1
+          fi
+
+          OUT_DIR="flutter_app/build/ios/ipa-out"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR/Payload"
+          cp -R "$APP_DIR" "$OUT_DIR/Payload/Runner.app"
+          cd "$OUT_DIR"
+          zip -qry "dTVSteams-v${VERSION}-ios-unsigned.ipa" Payload
+          cp "dTVSteams-v${VERSION}-ios-unsigned.ipa" "dTVSteams-ios-unsigned.ipa"
+          shasum -a 256 dTVSteams-*.ipa > ios-checksums-sha256.txt
+
+          gh release upload "$TAG" \
+            "dTVSteams-v${VERSION}-ios-unsigned.ipa" \
+            "dTVSteams-ios-unsigned.ipa" \
+            "ios-checksums-sha256.txt" \
+            --clobber
+
+  build-and-release-desktop:
+    name: Build & Release Desktop (${{ matrix.label }})
+    needs: [release-please, build-and-release-apk]
+    if: ${{ (needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - label: macOS Universal
+            os: macos-latest
+            targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
+            args: '--target universal-apple-darwin'
+          - label: Windows x64
+            os: windows-latest
+            targets: 'x86_64-pc-windows-msvc'
+            args: '--target x86_64-pc-windows-msvc'
+          - label: Linux x64
+            os: ubuntu-22.04
+            targets: 'x86_64-unknown-linux-gnu'
+            args: ''
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Linux Tauri & GStreamer dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libfuse2 \
+            xdg-utils \
+            gstreamer1.0-plugins-good \
+            gstreamer1.0-plugins-bad \
+            gstreamer1.0-libav
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Setup Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.targets }}
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Align Desktop version with release tag
+        shell: bash
+        run: |
+          VERSION="${{ needs.release-please.outputs.version }}"
+          node -e "
+            const fs = require('fs');
+            const v = '${VERSION}';
+            const conf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
+            conf.version = v;
+            fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(conf, null, 2) + '\n');
+            let cargo = fs.readFileSync('src-tauri/Cargo.toml', 'utf8');
+            cargo = cargo.replace(/^version\s*=\s*\"[^\"]+\"/m, 'version = \"' + v + '\"');
+            fs.writeFileSync('src-tauri/Cargo.toml', cargo);
+          "
+
+      - name: Run Rust unit tests
+        working-directory: src-tauri
+        run: cargo test
+
+      - name: Build Tauri installers & attach to Release
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ needs.release-please.outputs.tag_name }}
+          releaseName: 'dTVSteams ${{ needs.release-please.outputs.tag_name }}'
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  deploy-web:
+    name: Deploy Web (Cloudflare Pages on Web Changes)
+    needs: release-please
+    if: ${{ (needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) && (needs.release-please.outputs.web_changed == 'true' || inputs.force_web_deploy == true) }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Verify Web Lint, Tests & Production Build
+        run: |
+          npm run lint
+          npm test -- --run
+          npm run build
+
+      - name: Deploy to Cloudflare Pages
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID GitHub Secrets are not configured; skipping CI deploy to Cloudflare Pages."
+            exit 0
+          fi
+          npx wrangler pages deploy dist --project-name=dtvsteams --commit-dirty=true

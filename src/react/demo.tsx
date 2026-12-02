@@ -1709,6 +1709,16 @@ function App() {
                           isCurrentPartDownloaded={Boolean(completedOffline)}
                           isCurrentPartDownloading={activeDownloadItem?.status === "downloading"}
                           currentPartDownloadPct={currentPartPct}
+                          onDeleteDownloadedPart={
+                            desktopRuntime && completedOffline
+                              ? () => {
+                                  void desktopDeleteDownload(completedOffline.id).then((list) => {
+                                    setDesktopDownloads(list);
+                                    setStatusMessage(`已刪除離線檔案：${activePart.label}`);
+                                  });
+                                }
+                              : undefined
+                          }
                           onOpenSettings={() => setIsDesktopSettingsOpen(true)}
                           sleepTimerModeExternal={sleepTimerMode}
                           sleepRemainingSecondsExternal={sleepRemainingSeconds}

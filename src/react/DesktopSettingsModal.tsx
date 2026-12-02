@@ -202,7 +202,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               </h2>
               <p className="text-caption-1-regular text-text-secondary">
                 {isDesktopRuntime
-                  ? "dTVSteams v1.8.0 · 預設首頁、21 款雙模主題、離線目錄與自動更新"
+                  ? `dTVSteams v${updateInfo?.currentVersion || "1.15.0"} · 預設首頁、21 款雙模主題、離線目錄與自動更新`
                   : "dTVSteams · 預設首頁、21 款雙模主題與播放偏好"}
               </p>
             </div>
@@ -481,7 +481,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                 <div>
                   <div className="text-body-2-medium text-text-primary">dTVSteams 綜藝影音串流平台</div>
                   <div className="text-caption-1-regular tabular-nums text-text-secondary">
-                    目前安裝版本: v{updateInfo?.currentVersion || "1.5.0"}
+                    目前安裝版本: v{updateInfo?.currentVersion || "1.15.0"}
                   </div>
                 </div>
               </div>

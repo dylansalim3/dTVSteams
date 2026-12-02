@@ -1,9 +1,6 @@
 name: Release Desktop (macOS, Windows & Linux)
 
 on:
-  push:
-    tags:
-      - 'v*'
   workflow_dispatch:
     inputs:
       create_release:

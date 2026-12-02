@@ -354,6 +354,18 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     // Theater HUD has no Share button
     expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
 
+    // Completing offline downloaded Part 2 offers one-click cleanup matching mobile SnackBar
+    const completedVideoEl = container.querySelector("video")!;
+    Object.defineProperty(completedVideoEl, "duration", { value: 600, writable: true });
+    fireEvent.ended(completedVideoEl);
+    expect(screen.getByText(/已看完「Part 2」，可清理離線檔以節省空間/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "刪除檔案" }));
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(([cmd]) => cmd === "delete_downloaded_file"),
+      ).toBe(true);
+    });
+
     // Open Desktop Settings modal -> verify 21 themes, defaultHomePage, keepScreenAwake toggle, Sleep Timer row, Storage Reset, & update check
     fireEvent.click(screen.getByRole("button", { name: "桌面設定與主題" }));
     await waitFor(() => {
