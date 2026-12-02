@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/download_manager.dart';
 import '../services/settings_manager.dart';
@@ -925,6 +926,7 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
   }
 
   Widget _buildUpdateAvailableCard(BuildContext context, UpdateManager mgr, AppUpdateInfo update) {
+    final isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
     return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
@@ -1046,7 +1048,24 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
             // Action Buttons
             Row(
               children: [
-                if (mgr.isDownloaded) ...[
+                if (isIos) ...[
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppColors.accent,
+                        foregroundColor: AppColors.onAccent,
+                        minimumSize: const Size(0, 44),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+                      ),
+                      onPressed: () => mgr.openIpaDownloadInBrowser(),
+                      icon: const Icon(Icons.open_in_browser, size: 18),
+                      label: const Text(
+                        '前往下載 .ipa（Safari / SideStore）',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ),
+                ] else if (mgr.isDownloaded) ...[
                   Expanded(
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(
@@ -1103,7 +1122,9 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                   const SizedBox(width: AppSpacing.sm),
                   Expanded(
                     child: Text(
-                      '提示：若系統提示「安裝套件無效」或「套件與現有套件衝突」，代表手機現有版本與本次正式版簽名不相容。請先手動解除安裝舊版後再安裝，之後的版本即可直接覆蓋更新。',
+                      isIos
+                          ? '提示：iOS 無法在 App 內直接覆蓋安裝。點擊上方按鈕用 Safari 下載 .ipa 後，於「檔案」分享至 SideStore 或 AltStore 重新簽章安裝即可保留資料並完成更新。'
+                          : '提示：若系統提示「安裝套件無效」或「套件與現有套件衝突」，代表手機現有版本與本次正式版簽名不相容。請先手動解除安裝舊版後再安裝，之後的版本即可直接覆蓋更新。',
                       style: TextStyle(color: AppColors.textSecondary, fontSize: 11, height: 1.4),
                     ),
                   ),
@@ -1216,11 +1237,18 @@ class _NewVersionDialog extends StatelessWidget {
             Navigator.of(context).pop();
             // Open full update sheet
             AboutUpdateDialog.show(context, updateManager);
-            if (!updateManager.isDownloading && !updateManager.isDownloaded) {
+            final isIos = !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS;
+            if (isIos) {
+              updateManager.openIpaDownloadInBrowser();
+            } else if (!updateManager.isDownloading && !updateManager.isDownloaded) {
               updateManager.startDownload();
             }
           },
-          child: const Text('立即更新 (背景下載)'),
+          child: Text(
+            !kIsWeb && defaultTargetPlatform == TargetPlatform.iOS
+                ? '前往下載 .ipa'
+                : '立即更新 (背景下載)',
+          ),
         ),
       ],
     );

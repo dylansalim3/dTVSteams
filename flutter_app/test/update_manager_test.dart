@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -172,6 +173,67 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
     });
+
+    test('selectReleaseAsset selects unsigned .ipa on iOS and ignores .apk assets', () {
+      final assets = [
+        {
+          'name': 'dTVSteams-release.apk',
+          'browser_download_url': 'https://example.com/app.apk',
+          'size': 50000000,
+        },
+        {
+          'name': 'dTVSteams-v1.17.0-ios-unsigned.ipa',
+          'browser_download_url': 'https://example.com/v1.17.0.ipa',
+          'size': 41000000,
+        },
+        {
+          'name': 'dTVSteams-ios-unsigned.ipa',
+          'browser_download_url': 'https://example.com/latest.ipa',
+          'size': 41000000,
+        },
+      ];
+
+      final pickedIos = UpdateManager.selectReleaseAsset(assets, isTv: false, isIos: true);
+      expect(pickedIos.$1, equals('https://example.com/latest.ipa'));
+      expect(pickedIos.$2, equals(41000000));
+
+      final pickedAndroid = UpdateManager.selectReleaseAsset(assets, isTv: false, isIos: false);
+      expect(pickedAndroid.$1, equals('https://example.com/app.apk'));
+    });
+
+    test('checkForUpdate with isIosOverride picks .ipa asset for Safari/SideStore handoff', () async {
+      final mockReleaseJson = jsonEncode({
+        'tag_name': 'v1.17.0',
+        'name': 'v1.17.0',
+        'body': 'iOS IPA release',
+        'html_url': 'https://github.com/dylansalim3/dTVSteams/releases/tag/v1.17.0',
+        'assets': [
+          {
+            'name': 'dTVSteams-release.apk',
+            'browser_download_url': 'https://example.com/app.apk',
+            'size': 50000000,
+          },
+          {
+            'name': 'dTVSteams-ios-unsigned.ipa',
+            'browser_download_url': 'https://example.com/dTVSteams-ios-unsigned.ipa',
+            'size': 42000000,
+          },
+        ],
+      });
+
+      final mockClient = MockClient((_) async => http.Response(mockReleaseJson, 200));
+      final manager = UpdateManager();
+      final info = await manager.checkForUpdate(
+        manual: true,
+        client: mockClient,
+        currentVersionOverride: '1.16.0',
+        isIosOverride: true,
+      );
+
+      expect(info, isNotNull);
+      expect(info!.hasUpdate, isTrue);
+      expect(info.apkDownloadUrl, equals('https://example.com/dTVSteams-ios-unsigned.ipa'));
+    });
   });
 
   group('AboutUpdateDialog Widget Tests', () {
@@ -200,6 +262,54 @@ void main() {
 
       final sheetBox = tester.getRect(find.text('關於與版本更新'));
       expect(sheetBox.top, greaterThanOrEqualTo(100.0));
+    });
+
+    testWidgets('Renders Safari/SideStore IPA handoff CTA on iOS when update is available',
+        (WidgetTester tester) async {
+      debugDefaultTargetPlatformOverride = TargetPlatform.iOS;
+      try {
+        final mockReleaseJson = jsonEncode({
+          'tag_name': 'v99.0.0',
+          'name': 'v99.0.0',
+          'body': 'iOS OTA test',
+          'html_url': 'https://github.com/dylansalim3/dTVSteams/releases/tag/v99.0.0',
+          'assets': [
+            {
+              'name': 'dTVSteams-ios-unsigned.ipa',
+              'browser_download_url': 'https://example.com/dTVSteams-ios-unsigned.ipa',
+              'size': 42000000,
+            },
+          ],
+        });
+        final manager = UpdateManager();
+        await tester.runAsync(() async {
+          await manager.checkForUpdate(
+            manual: true,
+            client: MockClient((_) async => http.Response(mockReleaseJson, 200)),
+            currentVersionOverride: '1.16.0',
+            isIosOverride: true,
+          );
+        });
+
+        await tester.pumpWidget(MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => AboutUpdateDialog.show(ctx, manager),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ));
+
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('前往下載 .ipa（Safari / SideStore）'), findsOneWidget);
+        expect(find.text('背景下載更新 (Download)'), findsNothing);
+      } finally {
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 }

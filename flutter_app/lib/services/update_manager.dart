@@ -64,9 +64,9 @@ class AppUpdateInfo {
       );
 }
 
-/// Service managing remote update discovery, background downloads, and native Android APK installation.
+/// Service managing remote update discovery, background downloads, and native Android APK / iOS IPA handoff.
 class UpdateManager extends ChangeNotifier {
-  static const String fallbackAppVersion = '1.0.11';
+  static const String fallbackAppVersion = '1.17.0';
   static String _nativeVersion = fallbackAppVersion;
   static int _nativeVersionCode = 12;
 
@@ -178,6 +178,7 @@ class UpdateManager extends ChangeNotifier {
     bool manual = false,
     http.Client? client,
     String? currentVersionOverride,
+    bool? isIosOverride,
   }) async {
     // Ensure native version and cached state are loaded before comparing versions
     if (_initFuture != null) {
@@ -228,10 +229,13 @@ class UpdateManager extends ChangeNotifier {
           ? DateTime.tryParse(publishedAtStr) ?? DateTime.now()
           : DateTime.now();
 
-      // Find APK download asset (matching TV vs Mobile flavor when both exist)
-      final picked = selectReleaseApkAsset(
+      final bool isIos = isIosOverride ?? (!kIsWeb && Platform.isIOS);
+
+      // Find platform release asset (.ipa on iOS; TV or Mobile .apk on Android)
+      final picked = selectReleaseAsset(
         data['assets'] as List<dynamic>? ?? [],
         isTv: DeviceProfile().isTvDevice,
+        isIos: isIos,
       );
       final String apkUrl = picked.$1;
       final int apkSize = picked.$2;
@@ -253,7 +257,9 @@ class UpdateManager extends ChangeNotifier {
       _updateAvailable = hasUpdate;
       _lastCheckedAt = DateTime.now();
 
-      if (!hasUpdate) {
+      if (isIos) {
+        _downloadedApkPath = null;
+      } else if (!hasUpdate) {
         _downloadedApkPath = null;
         try {
           final staleApk = await _getUpdateApkFile(version: cleanTag);
@@ -287,6 +293,9 @@ class UpdateManager extends ChangeNotifier {
 
   /// Streams the remote APK file to local cache with live progress tracking
   Future<bool> startDownload({http.Client? client, String? targetPath}) async {
+    if (!kIsWeb && Platform.isIOS) {
+      return openIpaDownloadInBrowser();
+    }
     if (_latestUpdate == null || _latestUpdate!.apkDownloadUrl.isEmpty) {
       _errorMessage = '未找到可用的 APK 安裝包下載連結';
       notifyListeners();
@@ -429,11 +438,13 @@ class UpdateManager extends ChangeNotifier {
   }
 
   /// Opens the release page or direct download in external web browser as safety net
-  Future<bool> openBrowserFallback() async {
-    final url = _latestUpdate?.releaseHtmlUrl ?? 'https://github.com/$githubRepo/releases';
-    if (!kIsWeb && Platform.isAndroid) {
+  Future<bool> openBrowserFallback({String? url}) async {
+    final targetUrl = (url != null && url.isNotEmpty)
+        ? url
+        : (_latestUpdate?.releaseHtmlUrl ?? 'https://github.com/$githubRepo/releases');
+    if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
-        final result = await _channel.invokeMethod<bool>('openBrowserUrl', {'url': url});
+        final result = await _channel.invokeMethod<bool>('openBrowserUrl', {'url': targetUrl});
         return result ?? false;
       } catch (e) {
         debugPrint('[UpdateManager] openBrowserFallback failed: $e');
@@ -441,6 +452,16 @@ class UpdateManager extends ChangeNotifier {
       }
     }
     return false;
+  }
+
+  /// Opens Safari on iOS directly to the latest `.ipa` download (or GitHub Release page)
+  /// so the user can import/re-sign it via SideStore or AltStore.
+  Future<bool> openIpaDownloadInBrowser() {
+    final directIpa = _latestUpdate?.apkDownloadUrl ?? '';
+    final target = directIpa.toLowerCase().endsWith('.ipa')
+        ? directIpa
+        : (_latestUpdate?.releaseHtmlUrl ?? 'https://github.com/$githubRepo/releases');
+    return openBrowserFallback(url: target);
   }
 
   /// User dismissed prompt for this version
@@ -469,6 +490,43 @@ class UpdateManager extends ChangeNotifier {
     }
 
     return false;
+  }
+
+  /// Selects the appropriate release asset URL & size for iOS (`.ipa`),
+  /// Android TV (`dTVSteams-tv-release.apk`), or Android Mobile (`dTVSteams-release.apk`).
+  static (String, int) selectReleaseAsset(
+    List<dynamic> assets, {
+    required bool isTv,
+    bool isIos = false,
+  }) {
+    if (isIos) {
+      final ipaAssets = <({String name, String url, int size})>[];
+      for (final raw in assets) {
+        if (raw is! Map) continue;
+        final name = raw['name'] as String? ?? '';
+        if (!name.toLowerCase().endsWith('.ipa')) continue;
+        ipaAssets.add((
+          name: name,
+          url: raw['browser_download_url'] as String? ?? '',
+          size: (raw['size'] as num?)?.toInt() ?? 0,
+        ));
+      }
+      for (final asset in ipaAssets) {
+        if (asset.name == 'dTVSteams-ios-unsigned.ipa') {
+          return (asset.url, asset.size);
+        }
+      }
+      for (final asset in ipaAssets) {
+        if (asset.name.toLowerCase().contains('unsigned')) {
+          return (asset.url, asset.size);
+        }
+      }
+      if (ipaAssets.isNotEmpty) {
+        return (ipaAssets.first.url, ipaAssets.first.size);
+      }
+      return ('', 0);
+    }
+    return selectReleaseApkAsset(assets, isTv: isTv);
   }
 
   /// Selects the appropriate release APK URL & size for either the dedicated
