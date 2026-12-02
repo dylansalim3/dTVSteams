@@ -161,10 +161,11 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
           ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_STORE_PASSWORD }}
         run: |
+          VERSION="${{ needs.release-please.outputs.version }}"
           cd flutter_app
-          flutter build apk --release --flavor mobile --dart-define=FLUTTER_TV_APP=false
+          flutter build apk --release --flavor mobile --dart-define=FLUTTER_TV_APP=false --build-name="$VERSION"
           cd ..
-          ./gradlew :tv-app:assembleRelease
+          ./gradlew :tv-app:assembleRelease -PtvVersionName="$VERSION"
 
       - name: Verify Release APK Signatures
         run: |
@@ -250,8 +251,9 @@ jobs:
 
       - name: Build Unsigned iOS App
         run: |
+          VERSION="${{ needs.release-please.outputs.version }}"
           cd flutter_app
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --build-name="$VERSION"
 
       - name: Package & Upload Unsigned IPA
         env:
