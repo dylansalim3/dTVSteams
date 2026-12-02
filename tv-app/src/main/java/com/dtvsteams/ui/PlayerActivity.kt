@@ -299,25 +299,19 @@ class PlayerActivity : AppCompatActivity() {
         rootFrame.addView(audioOnlyLayer)
 
         // Loading Layer
-        loadingLayer = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setBackgroundColor(0x99000000.toInt())
+        loadingLayer = UiHelpers.makeCenteredLoadingView(
+            ctx = this,
+            message = "正在解析串流位址...",
+            dimBackground = true
+        ).apply {
             visibility = View.VISIBLE
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            addView(ProgressBar(this@PlayerActivity))
-            addView(TextView(this@PlayerActivity).apply {
-                text = "正在解析串流位址..."
-                textSize = 15f
-                setTextColor(Color.WHITE)
-                setPadding(0, dp(this@PlayerActivity, 10), 0, 0)
-            })
         }
         rootFrame.addView(loadingLayer)
 
         // 4s Buffering Stall Recovery HUD
         stallFallbackHud = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(dp(this@PlayerActivity, 16), dp(this@PlayerActivity, 12), dp(this@PlayerActivity, 16), dp(this@PlayerActivity, 12))
             background = TvDrawables.pill(0xE6171717.toInt(), t.warning, dpf(this@PlayerActivity, 14f))
             visibility = View.GONE
@@ -330,9 +324,14 @@ class PlayerActivity : AppCompatActivity() {
                 textSize = 13f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
                 setPadding(0, 0, 0, dp(this@PlayerActivity, 8))
             })
-            val row = LinearLayout(this@PlayerActivity).apply { orientation = LinearLayout.HORIZONTAL }
+            val row = LinearLayout(this@PlayerActivity).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+            }
             stallResolveBtn = UiHelpers.makeFocusableButton(this@PlayerActivity, "↻ 重新解析串流", selected = true, compact = true) {
                 stallFallbackHud.visibility = View.GONE
                 initPlayerForPart(currentPartIndex, forceLiveResolve = true)

@@ -7,7 +7,9 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.dtvsteams.catalog.CatalogEpisode
 import com.dtvsteams.catalog.Parser
@@ -238,6 +240,51 @@ object UiHelpers {
                 val detected = ep.showId.ifEmpty { Parser.detectShowId("${ep.title} ${ep.id}") }
                 onOpenTvChannel(detected.ifEmpty { ShowChannels.defaultChannel.id })
             }
+        }
+    }
+
+    fun makeCenteredLoadingView(
+        ctx: Context,
+        message: String = "正在載入中...",
+        dimBackground: Boolean = false
+    ): LinearLayout {
+        val t = theme
+        val textColor = if (dimBackground) Color.WHITE else t.textSecondary
+        return LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            if (dimBackground) {
+                setBackgroundColor(0x99000000.toInt())
+            }
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            ).apply {
+                gravity = Gravity.CENTER
+            }
+            addView(ProgressBar(ctx).apply {
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                }
+            })
+            addView(TextView(ctx).apply {
+                text = message
+                textSize = 15f
+                setTextColor(textColor)
+                gravity = Gravity.CENTER
+                textAlignment = View.TEXT_ALIGNMENT_CENTER
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    topMargin = dp(ctx, 10)
+                }
+            })
         }
     }
 }

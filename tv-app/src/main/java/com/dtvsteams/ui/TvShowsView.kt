@@ -71,7 +71,7 @@ class TvShowsView(
     private lateinit var sortBtn: TextView
     private lateinit var statusText: TextView
     private lateinit var recycler: RecyclerView
-    private lateinit var loadingView: ProgressBar
+    private lateinit var loadingView: LinearLayout
     private lateinit var emptyView: LinearLayout
     private lateinit var paginationBar: LinearLayout
 
@@ -254,12 +254,7 @@ class TvShowsView(
             setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 8))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
         }
-        loadingView = ProgressBar(activity).apply {
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
-            }
-        }
+        loadingView = UiHelpers.makeCenteredLoadingView(activity, "正在載入節目清單...")
         emptyView = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER

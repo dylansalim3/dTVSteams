@@ -155,7 +155,7 @@ class VodPortalView(
     private lateinit var homeScroll: ScrollView
     private lateinit var homeContainer: LinearLayout
     private lateinit var gridRecycler: RecyclerView
-    private lateinit var loadingView: ProgressBar
+    private lateinit var loadingView: LinearLayout
     private lateinit var emptyOrErrorView: LinearLayout
     private lateinit var emptyOrErrorText: TextView
     private lateinit var emptyRetryBtn: TextView
@@ -347,12 +347,7 @@ class VodPortalView(
             clipToPadding = false
             setPadding(dp(activity, 4), dp(activity, 4), dp(activity, 4), dp(activity, 8))
         }
-        loadingView = ProgressBar(activity).apply {
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
-            }
-        }
+        loadingView = UiHelpers.makeCenteredLoadingView(activity, "正在載入影視內容...")
         emptyOrErrorView = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
@@ -1197,7 +1192,7 @@ class VodDetailView(
     private var isOverviewExpanded = false
     private var lastDetailError = false
 
-    private lateinit var loadingView: ProgressBar
+    private lateinit var loadingView: LinearLayout
     private lateinit var scrollContent: LinearLayout
     private lateinit var playPrimaryBtn: TextView
     private lateinit var favBtn: TextView
@@ -1260,12 +1255,7 @@ class VodDetailView(
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
         }
         scrollContent = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        loadingView = ProgressBar(activity).apply {
-            visibility = View.GONE
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                gravity = Gravity.CENTER
-            }
-        }
+        loadingView = UiHelpers.makeCenteredLoadingView(activity, "正在載入影片詳情...")
         frame.addView(ScrollView(activity).apply {
             isFocusable = false
             addView(scrollContent)
