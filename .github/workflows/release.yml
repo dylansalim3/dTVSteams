@@ -231,7 +231,7 @@ jobs:
     name: Build & Release iOS Unsigned IPA
     needs: [release-please, build-and-release-apk]
     if: ${{ (needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) }}
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -292,7 +292,7 @@ jobs:
       matrix:
         include:
           - label: macOS Universal
-            os: macos-latest
+            os: macos-15-intel
             targets: 'aarch64-apple-darwin,x86_64-apple-darwin'
             args: '--target universal-apple-darwin'
           - label: Windows x64

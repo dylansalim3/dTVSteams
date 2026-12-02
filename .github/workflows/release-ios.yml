@@ -14,7 +14,7 @@ permissions:
 jobs:
   build-ios-unsigned-ipa:
     name: Build iOS Unsigned IPA (Sideload)
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -34,8 +34,18 @@ jobs:
 
       - name: Build Unsigned iOS App
         run: |
+          TAG="${{ github.event.release.tag_name || inputs.tag || '' }}"
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || git describe --tags --abbrev=0 2>/dev/null || echo "")
+          fi
+          VERSION="${TAG#v}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(grep -E '^version:' flutter_app/pubspec.yaml | head -n1 | sed -E 's/version:[[:space:]]*([^+[:space:]]+).*/\1/')
+          fi
           cd flutter_app
-          flutter build ios --release --no-codesign
+          flutter build ios --release --no-codesign --build-name="$VERSION"
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Package Unsigned IPA
         id: prep
