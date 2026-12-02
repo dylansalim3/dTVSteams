@@ -1214,7 +1214,7 @@ function App() {
 
   return (
     <DirectionProvider locale="zh-Hant">
-      <div className="min-h-screen bg-background-full text-text-primary">
+      <div className="min-h-screen overflow-x-clip bg-background-full text-text-primary">
         {/* Mobile-Mirrored Top App Bar */}
         <header className="sticky top-0 z-30 border-b border-separator-border bg-background-secondary-default/95 backdrop-blur-md">
           <div

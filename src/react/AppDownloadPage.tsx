@@ -135,6 +135,12 @@ export interface AppDownloadPageProps {
   initialTab?: PlatformSetupTab;
 }
 
+const InlineCode: React.FC<{ children: React.ReactNode }> = ({ children }) => (
+  <code className="break-all rounded bg-background-tertiary-default px-1 py-0.5 text-[11px] font-medium text-text-primary">
+    {children}
+  </code>
+);
+
 export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
   onBack,
   initialTab,
@@ -214,7 +220,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
     <main
       aria-label="各平台應用程式下載與安裝教學"
       className={cx(
-        "mx-auto flex flex-col gap-5 pb-14",
+        "mx-auto flex w-full min-w-0 flex-col gap-5 pb-14",
         isDesktop ? "max-w-5xl px-5 py-6" : "max-w-3xl px-3 py-4",
       )}
     >
@@ -229,7 +235,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           返回節目清單
         </Button>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="ghost"
             size="small"
@@ -252,8 +258,8 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
       </div>
 
       {/* Hero Banner */}
-      <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-card">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+      <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div className="flex min-w-0 flex-1 flex-col gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Chip variant="caption" color="rose">
@@ -287,41 +293,49 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
       </section>
 
       {/* Platform Selector */}
-      <SegmentedControl
-        aria-label="選擇裝置平台"
-        selectedKeys={[activeTab]}
-        onSelectionChange={(keys) => {
-          const next = Array.from(keys)[0] as PlatformSetupTab | undefined;
-          if (next) setActiveTab(next);
-        }}
-        className="w-full"
-      >
-        <SegmentedControlItem id="ios" className="flex-1">
-          <span className="inline-flex items-center gap-1.5">
-            <RiAppleLine className="size-4" aria-hidden="true" />
-            <span>iOS (iPhone / iPad)</span>
-          </span>
-        </SegmentedControlItem>
-        <SegmentedControlItem id="android" className="flex-1">
-          <span className="inline-flex items-center gap-1.5">
-            <RiAndroidLine className="size-4" aria-hidden="true" />
-            <span>Android (電視盒 / 手機)</span>
-          </span>
-        </SegmentedControlItem>
-        <SegmentedControlItem id="desktop" className="flex-1">
-          <span className="inline-flex items-center gap-1.5">
-            <RiComputerLine className="size-4" aria-hidden="true" />
-            <span>桌面版 (Win / Mac / Linux)</span>
-          </span>
-        </SegmentedControlItem>
-      </SegmentedControl>
+      <div className="w-full max-w-full overflow-x-auto">
+        <SegmentedControl
+          aria-label="選擇裝置平台"
+          selectedKeys={[activeTab]}
+          onSelectionChange={(keys) => {
+            const next = Array.from(keys)[0] as PlatformSetupTab | undefined;
+            if (next) setActiveTab(next);
+          }}
+          className="flex w-full min-w-0"
+        >
+          <SegmentedControlItem id="ios" className="min-w-0 flex-1 px-2 sm:px-2.5">
+            <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
+              <RiAppleLine className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                iOS<span className="hidden sm:inline"> (iPhone / iPad)</span>
+              </span>
+            </span>
+          </SegmentedControlItem>
+          <SegmentedControlItem id="android" className="min-w-0 flex-1 px-2 sm:px-2.5">
+            <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
+              <RiAndroidLine className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                Android<span className="hidden sm:inline"> (電視盒 / 手機)</span>
+              </span>
+            </span>
+          </SegmentedControlItem>
+          <SegmentedControlItem id="desktop" className="min-w-0 flex-1 px-2 sm:px-2.5">
+            <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
+              <RiComputerLine className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                桌面版<span className="hidden sm:inline"> (Win / Mac / Linux)</span>
+              </span>
+            </span>
+          </SegmentedControlItem>
+        </SegmentedControl>
+      </div>
 
       {/* iOS Tab — Prioritizing SideStore & AltStore Step-by-Step */}
       {activeTab === "ios" ? (
         <div className="flex flex-col gap-4">
           {/* Direct IPA Download Card */}
-          <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-card">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+          <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 flex-1 items-start gap-3">
                 <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-accent-500/40 bg-accent-500/15 text-[var(--color-accent-foreground)]">
                   <RiAppleLine className="size-6" aria-hidden="true" />
@@ -336,9 +350,11 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                     </Chip>
                   </div>
                   <p className="mt-1 text-body-2-regular text-text-secondary">
-                    無需購買 Apple 付費開發者帳號（$99/年），先下載下方 `.ipa`，再使用下方的 **SideStore（首選）** 或 **AltStore** 簽章安裝。
+                    無需購買 Apple 付費開發者帳號（$99/年），先下載下方 <InlineCode>.ipa</InlineCode>，再使用下方的{" "}
+                    <strong className="font-semibold text-text-primary">SideStore（首選）</strong> 或{" "}
+                    <strong className="font-semibold text-text-primary">AltStore</strong> 簽章安裝。
                   </p>
-                  <p className="mt-1 text-caption-1-regular tabular-nums text-text-tertiary">
+                  <p className="mt-1 break-words text-caption-1-regular tabular-nums text-text-tertiary">
                     {release.iosUnsignedIpa
                       ? `${release.iosUnsignedIpa.name} · ${formatBytesCompact(release.iosUnsignedIpa.size)}`
                       : "檔名：dTVSteams-ios-unsigned.ipa（於 GitHub Releases 最新版本取得）"}
@@ -346,15 +362,15 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
                 {release.iosUnsignedIpa ? (
                   <a
                     href={iosIpaDownloadUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90 sm:w-auto sm:py-2"
                   >
-                    <RiDownloadLine className="size-4" aria-hidden="true" />
+                    <RiDownloadLine className="size-4 shrink-0" aria-hidden="true" />
                     <span>下載 iOS .ipa</span>
                   </a>
                 ) : (
@@ -362,9 +378,9 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                     href={release.releaseUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90"
+                    className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90 sm:w-auto sm:py-2"
                   >
-                    <RiExternalLinkLine className="size-4" aria-hidden="true" />
+                    <RiExternalLinkLine className="size-4 shrink-0" aria-hidden="true" />
                     <span>前往 GitHub Releases 檢查 .ipa</span>
                   </a>
                 )}
@@ -405,14 +421,14 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           {/* Priority 1: SideStore Step-by-Step Guide */}
           <section
             aria-label="SideStore 優先安裝教學"
-            className="rounded-3xl border border-accent-500/50 bg-background-secondary-default p-5 shadow-card"
+            className="rounded-3xl border border-accent-500/50 bg-background-secondary-default p-4 shadow-card sm:p-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-8 items-center justify-center rounded-xl bg-accent-500 text-body-2-medium font-bold text-[var(--color-text-on-accent)]">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent-500 text-body-2-medium font-bold text-[var(--color-text-on-accent)]">
                   1
                 </span>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-title-3-semibold text-text-primary">
                       方法一（首選）：使用 SideStore 安裝與無線自動續簽
@@ -421,7 +437,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                       推薦・初次設定後免電腦
                     </Chip>
                   </div>
-                  <p className="text-caption-1-regular text-text-secondary">
+                  <p className="mt-0.5 text-caption-1-regular text-text-secondary">
                     只需第一次在 Windows / Mac 用 USB 配對，之後直接在 iPhone / iPad 上透過 Wi‑Fi 完成 7 天自動續簽。
                   </p>
                 </div>
@@ -430,7 +446,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 href="https://sidestore.io/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
               >
                 <span>SideStore 官網</span>
                 <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
@@ -453,11 +469,22 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 },
                 {
                   title: "安裝並啟動 StosVPN 與匯入配對檔",
-                  body: "於電腦用 jitterbugpair 產生 `.mobiledevicepairing` 配對檔傳至手機；從 App Store 安裝 StosVPN 並開啟連線 → 打開 SideStore App 匯入該配對檔並點「Refresh All」。",
+                  body: (
+                    <>
+                      於電腦用 jitterbugpair 產生 <InlineCode>.mobiledevicepairing</InlineCode>{" "}
+                      配對檔傳至手機；從 App Store 安裝 StosVPN 並開啟連線 → 打開 SideStore App 匯入該配對檔並點「Refresh All」。
+                    </>
+                  ),
                 },
                 {
                   title: "匯入 dTVSteams-ios-unsigned.ipa 開始觀看",
-                  body: "用 Safari 點上方按鈕下載 `.ipa` 檔案 → 在「檔案」App 選擇分享到「SideStore」（或在 SideStore 右上角「＋」選取 `.ipa`）即可簽章安裝。日後只要開著 Wi‑Fi + StosVPN，在 SideStore 內點續簽或搭配 iOS「捷徑自動化」即可完全免電腦。",
+                  body: (
+                    <>
+                      用 Safari 點上方按鈕下載 <InlineCode>.ipa</InlineCode>{" "}
+                      檔案 → 在「檔案」App 選擇分享到「SideStore」（或在 SideStore 右上角「＋」選取{" "}
+                      <InlineCode>.ipa</InlineCode>）即可簽章安裝。日後只要開著 Wi‑Fi + StosVPN，在 SideStore 內點續簽或搭配 iOS「捷徑自動化」即可完全免電腦。
+                    </>
+                  ),
                 },
               ].map((step, i) => (
                 <li
@@ -483,14 +510,14 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           {/* Priority 2: AltStore Step-by-Step Guide */}
           <section
             aria-label="AltStore 安裝教學"
-            className="rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-card"
+            className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5">
-                <span className="flex size-8 items-center justify-center rounded-xl border border-border-button-default bg-background-tertiary-default text-body-2-medium font-bold text-text-primary">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-tertiary-default text-body-2-medium font-bold text-text-primary">
                   2
                 </span>
-                <div>
+                <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-title-3-semibold text-text-primary">
                       方法二：使用 AltStore 安裝（家中常開電腦自動續簽）
@@ -499,7 +526,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                       Wi‑Fi 同網自動續簽
                     </Chip>
                   </div>
-                  <p className="text-caption-1-regular text-text-secondary">
+                  <p className="mt-0.5 text-caption-1-regular text-text-secondary">
                     適合平常會開啟 Windows / Mac 電腦的使用者，只要電腦與 iPhone/iPad 在同一條 Wi‑Fi 即會背景續簽。
                   </p>
                 </div>
@@ -508,7 +535,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 href="https://altstore.io/"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
               >
                 <span>AltStore 官網</span>
                 <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
@@ -530,8 +557,14 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                   body: "前往「設定 → 隱私權與安全性 → 開發者模式」開啟，並在「一般 → VPN 與裝置管理」信任自己的 Apple ID。",
                 },
                 {
-                  title: "下載 `.ipa` 並在 AltStore「My Apps」安裝",
-                  body: "確認電腦 AltServer 保持開啟且手機連上同一組 Wi‑Fi → 用 Safari 下載 `dTVSteams-ios-unsigned.ipa` → 於 AltStore「My Apps」按左上角「＋」選取 `.ipa` 安裝完成。",
+                  title: "下載 .ipa 並在 AltStore「My Apps」安裝",
+                  body: (
+                    <>
+                      確認電腦 AltServer 保持開啟且手機連上同一組 Wi‑Fi → 用 Safari 下載{" "}
+                      <InlineCode>dTVSteams-ios-unsigned.ipa</InlineCode> → 於 AltStore「My Apps」按左上角「＋」選取{" "}
+                      <InlineCode>.ipa</InlineCode> 安裝完成。
+                    </>
+                  ),
                 },
               ].map((step, i) => (
                 <li
@@ -556,12 +589,12 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
 
           {/* Method 3: Safari PWA */}
           <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-start gap-3">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-separator-border bg-background-primary-default text-foreground-icon-secondary">
                   <RiWifiLine className="size-4.5" aria-hidden="true" />
                 </div>
-                <div>
+                <div className="min-w-0 flex-1">
                   <h3 className="text-headline-medium text-text-primary">
                     不想每 7 天重簽？直接使用 Safari「加入主畫面」網頁版
                   </h3>
@@ -570,7 +603,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                   </p>
                 </div>
               </div>
-              <Button variant="secondary" size="small" onClick={onBack}>
+              <Button variant="secondary" size="small" onClick={onBack} className="w-full shrink-0 sm:w-auto">
                 立即在瀏覽器觀看
               </Button>
             </div>
@@ -595,10 +628,10 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 </div>
                 <div>
                   <h2 className="text-title-3-semibold text-text-primary">
-                    Android TV 電視盒專用版 (`dTVSteams TV`)
+                    Android TV 電視盒專用版 (dTVSteams TV)
                   </h2>
                   <p className="mt-1 text-caption-1-regular text-text-secondary">
-                    獨立套件 `com.dtvsteams.dtvsteams.tv`：支援 Android TV 首頁橫幅、遙控器方向鍵（D-Pad）焦點導航、過掃描安全邊距與大螢幕圖片牆排版。
+                    獨立套件 <InlineCode>com.dtvsteams.dtvsteams.tv</InlineCode>：支援 Android TV 首頁橫幅、遙控器方向鍵（D-Pad）焦點導航、過掃描安全邊距與大螢幕圖片牆排版。
                   </p>
                 </div>
                 <ul className="space-y-1.5 text-caption-1-regular text-text-secondary">
@@ -647,10 +680,10 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 </div>
                 <div>
                   <h2 className="text-title-3-semibold text-text-primary">
-                    Android 手機 / 平板版 (`dTVSteams`)
+                    Android 手機 / 平板版 (dTVSteams)
                   </h2>
                   <p className="mt-1 text-caption-1-regular text-text-secondary">
-                    針對觸控操作最佳化（`com.dtvsteams.dtvsteams`），支援單手瀏覽、子母畫面 (PiP)、背景聽劇模式與前景極速分段離線下載。
+                    針對觸控操作最佳化（<InlineCode>com.dtvsteams.dtvsteams</InlineCode>），支援單手瀏覽、子母畫面 (PiP)、背景聽劇模式與前景極速分段離線下載。
                   </p>
                 </div>
                 <ul className="space-y-1.5 text-caption-1-regular text-text-secondary">
@@ -688,15 +721,22 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           </div>
 
           {/* Android Step-by-Step Guide */}
-          <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-5">
+          <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
             <h3 className="text-headline-medium text-text-primary">
               Android 電視盒 / 手機安裝步驟
             </h3>
             <ol className="mt-3 space-y-2.5">
               {[
                 "手機安裝：點上方「下載 Android 手機 APK」，完成後於通知列點擊 APK 並允許瀏覽器「安裝未知的應用程式」。",
-                "電視盒安裝方法 A（免電腦）：在電視盒裝好「Downloader (AFTVnews)」或電視瀏覽器，輸入 GitHub Releases 連結直接下載 `dTVSteams-tv-release.apk` 安裝。",
-                "電視盒安裝方法 B（USB / ADB）：先用電腦下載 APK 放入隨身碟插上電視盒安裝，或透過 `adb connect <電視盒IP>` 後執行 `adb install dTVSteams-tv-release.apk`。",
+                <>
+                  電視盒安裝方法 A（免電腦）：在電視盒裝好「Downloader (AFTVnews)」或電視瀏覽器，輸入 GitHub Releases 連結直接下載{" "}
+                  <InlineCode>dTVSteams-tv-release.apk</InlineCode> 安裝。
+                </>,
+                <>
+                  電視盒安裝方法 B（USB / ADB）：先用電腦下載 APK 放入隨身碟插上電視盒安裝，或透過{" "}
+                  <InlineCode>adb connect &lt;電視盒IP&gt;</InlineCode> 後執行{" "}
+                  <InlineCode>adb install dTVSteams-tv-release.apk</InlineCode>。
+                </>,
               ].map((txt, idx) => (
                 <li
                   key={idx}
@@ -705,7 +745,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                   <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-background-tertiary-default text-[11px] font-bold tabular-nums text-text-primary">
                     {idx + 1}
                   </span>
-                  <span>{txt}</span>
+                  <span className="min-w-0 flex-1">{txt}</span>
                 </li>
               ))}
             </ol>
@@ -716,9 +756,9 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
       {/* Desktop Tab — Windows / macOS / Linux */}
       {activeTab === "desktop" ? (
         <div className="flex flex-col gap-4">
-          <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-5 shadow-card">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
+          <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5">
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0 flex-1">
                 <h2 className="text-title-3-semibold text-text-primary">
                   桌面版應用程式 (Windows / macOS / Linux)
                 </h2>
@@ -730,9 +770,9 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 href={release.releaseUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90"
+                className="inline-flex w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-accent-500 px-4 py-2.5 text-body-2-medium font-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90 sm:w-auto sm:py-2"
               >
-                <RiDownloadCloud2Line className="size-4" aria-hidden="true" />
+                <RiDownloadCloud2Line className="size-4 shrink-0" aria-hidden="true" />
                 <span>查看全部桌面版安裝檔</span>
               </a>
             </div>
@@ -766,7 +806,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
               </div>
             ) : (
               <div className="mt-4 rounded-2xl border border-separator-border bg-background-primary-default p-4 text-caption-1-regular text-text-secondary">
-                目前此版本頁尚未附帶桌面版打包檔，請點擊右上方「查看全部桌面版安裝檔」前往 GitHub Releases 檢視歷史桌面發行版本（如 `v1.5.0`）。
+                目前此版本頁尚未附帶桌面版打包檔，請點擊上方「查看全部桌面版安裝檔」前往 GitHub Releases 檢視歷史桌面發行版本（如 v1.5.0）。
               </div>
             )}
 
@@ -778,7 +818,8 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                   Windows 安裝提示
                 </div>
                 <p className="mt-1 text-caption-1-regular text-text-secondary">
-                  下載 `.exe` 或 `.msi` 執行安裝。若跳出 Microsoft Defender SmartScreen 提醒，請點「其他資訊 → 仍要執行」即可完成安裝。
+                  下載 <InlineCode>.exe</InlineCode> 或 <InlineCode>.msi</InlineCode>{" "}
+                  執行安裝。若跳出 Microsoft Defender SmartScreen 提醒，請點「其他資訊 → 仍要執行」即可完成安裝。
                 </p>
               </div>
               <div className="rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
@@ -787,10 +828,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 </div>
                 <p className="mt-1 text-caption-1-regular text-text-secondary">
                   將 App 拖入「應用程式」後若提示無法驗證開發者，請至「系統設定 → 隱私權與安全性」點擊「強制打開」，或在終端機執行{" "}
-                  <code className="rounded bg-background-secondary-default px-1 py-0.5 text-[11px]">
-                    xattr -cr /Applications/dTVSteams.app
-                  </code>
-                  。
+                  <InlineCode>xattr -cr /Applications/dTVSteams.app</InlineCode>。
                 </p>
               </div>
             </div>

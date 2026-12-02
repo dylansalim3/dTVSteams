@@ -721,19 +721,27 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(window.location.search).toContain("page=apps");
 
     // Verify iOS tab prioritizes SideStore first, then AltStore, and explains iPhone + iPad dual-Apple-ID setup
-    fireEvent.click(screen.getByRole("radio", { name: /iOS/ }));
+    const iosRadio = screen.getByRole("radio", { name: /iOS/ });
+    const androidRadio = screen.getByRole("radio", { name: /Android/ });
+    const desktopRadio = screen.getByRole("radio", { name: /桌面版/ });
+    expect(iosRadio.className).toContain("min-w-0");
+    expect(androidRadio.className).toContain("min-w-0");
+    expect(desktopRadio.className).toContain("min-w-0");
+    fireEvent.click(iosRadio);
     expect(screen.getByText(/方法一（首選）：使用 SideStore/)).toBeTruthy();
     expect(screen.getByText(/方法二：使用 AltStore/)).toBeTruthy();
     expect(screen.getByText(/同時擁有 iPhone \+ iPad 必看/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /下載 iOS \.ipa/ })).toBeTruthy();
+    expect(screen.queryByText(/\*\*SideStore/)).toBeNull();
+    expect(screen.queryByText(/`\.ipa`/)).toBeNull();
 
     // Verify Android tab offers both TV Box APK & Mobile APK
-    fireEvent.click(screen.getByRole("radio", { name: /Android/ }));
+    fireEvent.click(androidRadio);
     expect(screen.getByRole("link", { name: "下載 Android TV APK" })).toBeTruthy();
     expect(screen.getByRole("link", { name: "下載 Android 手機 APK" })).toBeTruthy();
 
     // Verify Desktop tab lists GitHub desktop installer asset
-    fireEvent.click(screen.getByRole("radio", { name: /桌面版/ }));
+    fireEvent.click(desktopRadio);
     expect(screen.getByText("dTVSteams_1.14.0_x64-setup.exe")).toBeTruthy();
 
     // Back button returns cleanly to episode catalog
