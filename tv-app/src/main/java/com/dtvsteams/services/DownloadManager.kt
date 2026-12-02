@@ -163,6 +163,13 @@ object DownloadManager {
         }.getOrDefault(0L)
     }
 
+    fun downloadDirPath(): String = downloadsDir?.absolutePath.orEmpty()
+
+    fun deleteByEpisode(episodeId: String) {
+        val targetIds = items.values.filter { it.episodeId == episodeId }.map { it.id }
+        targetIds.forEach { delete(it) }
+    }
+
     fun getItem(episodeId: String, partLabel: String): TvDownloadItem? =
         items.values.firstOrNull { it.episodeId == episodeId && it.partLabel == partLabel }
 

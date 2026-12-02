@@ -37,7 +37,7 @@ export interface DesktopSettings {
   autoPlayNext: boolean;
   keepScreenAwake?: boolean;
   defaultHomePage?: DefaultHomePage;
-  precachePercent?: number;
+  precacheEnabled?: boolean;
 }
 
 export interface PortalVodItem {

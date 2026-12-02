@@ -8,10 +8,12 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import com.dtvsteams.catalog.CatalogEpisode
 import com.dtvsteams.catalog.CatalogPart
+import com.dtvsteams.catalog.Parser
 import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
@@ -36,6 +38,7 @@ class LibraryView(
     }
 
     private var currentTab = initialTab.coerceIn(0, 2)
+    private var selectedDownloadEpisodeId: String? = null
     private val expandedSources = MediaSourceKind.entries.associateWith { true }.toMutableMap()
 
     private lateinit var backBtn: TextView
@@ -119,6 +122,7 @@ class LibraryView(
         tabs.forEachIndexed { idx, label ->
             val btn = UiHelpers.makeFocusableButton(activity, label, selected = idx == currentTab, compact = true) {
                 currentTab = idx
+                selectedDownloadEpisodeId = null
                 renderTabAndBody(focusTabIdx = idx)
             }.apply {
                 layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -138,17 +142,73 @@ class LibraryView(
         focusTarget?.requestFocus()
     }
 
+    private fun resolveDownloadPoster(episodeId: String): String {
+        val fromFav = FavoritesManager.favoriteEpisodes().firstOrNull { it.id == episodeId }
+        if (fromFav != null) {
+            return fromFav.poster.ifEmpty { fromFav.backdrop }
+        }
+        val fromHist = PlaybackHistoryManager.allRecordsSorted().firstOrNull { it.episodeId == episodeId }
+        return fromHist?.effectiveThumbnail.orEmpty()
+    }
+
     private fun renderDownloadsTab() {
         val t = SettingsManager.activeTheme
         val list = DownloadManager.allItemsSorted()
+
+        val selectedId = selectedDownloadEpisodeId
+        if (selectedId != null) {
+            val selectedItems = list.filter { it.episodeId == selectedId }
+                .sortedBy { it.partIndex }
+            if (selectedItems.isNotEmpty()) {
+                renderDownloadShowEpisodes(selectedId, selectedItems)
+                return
+            }
+            selectedDownloadEpisodeId = null
+        }
+
+        val groupedMap = linkedMapOf<String, MutableList<com.dtvsteams.services.TvDownloadItem>>()
+        for (item in list) {
+            groupedMap.getOrPut(item.episodeId) { mutableListOf() }.add(item)
+        }
         val usedMb = DownloadManager.totalDownloadedBytes() / (1024.0 * 1024.0)
         val availGb = DownloadManager.availableStorageBytes() / (1024.0 * 1024.0 * 1024.0)
+        val activeCount = DownloadManager.activeCount()
+        val pausedCount = list.count { it.status == TvDownloadStatus.PAUSED || it.status == TvDownloadStatus.IDLE }
+        val dirPath = DownloadManager.downloadDirPath()
 
-        bodyContainer.addView(TextView(activity).apply {
-            text = "已下載：%.1f MB   ·   裝置可用空間：%.1f GB".format(usedMb, availGb)
-            textSize = 12f
-            setTextColor(t.textSecondary)
-            setPadding(0, 0, 0, dp(activity, 8))
+        // Storage Summary Card (matching Mobile DownloadsScreen storage header)
+        bodyContainer.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(activity, 14), dp(activity, 12), dp(activity, 14), dp(activity, 12))
+            background = TvDrawables.pill(t.surfaceSecondary, t.borderSeparator, dpf(activity, 14f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(activity, 10)
+            }
+            addView(TextView(activity).apply {
+                text = "💾 本機離線空間"
+                textSize = 12f
+                setTextColor(t.textSecondary)
+            })
+            val statusParts = mutableListOf<String>()
+            if (activeCount > 0) statusParts.add("$activeCount 下載中")
+            if (pausedCount > 0) statusParts.add("$pausedCount 已暫停")
+            val statusSuffix = if (statusParts.isEmpty()) "" else " (${statusParts.joinToString(" · ")})"
+            addView(TextView(activity).apply {
+                text = "%.1f MB • %d 部節目%s   ·   裝置可用 %.1f GB".format(usedMb, groupedMap.size, statusSuffix, availGb)
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.textPrimary)
+                setPadding(0, dp(activity, 2), 0, dp(activity, 4))
+            })
+            if (dirPath.isNotEmpty()) {
+                addView(TextView(activity).apply {
+                    text = "📁 $dirPath"
+                    textSize = 11f
+                    setTextColor(t.textSecondary)
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.MIDDLE
+                })
+            }
         })
 
         if (list.isEmpty()) {
@@ -160,7 +220,7 @@ class LibraryView(
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 0, 0, dp(activity, 10))
         }
-        if (DownloadManager.activeCount() > 0) {
+        if (activeCount > 0) {
             actionBar.addView(UiHelpers.makeSecondaryButton(activity, "⏸ 全部暫停") {
                 DownloadManager.pauseAll()
             }.apply {
@@ -181,7 +241,179 @@ class LibraryView(
         })
         bodyContainer.addView(actionBar)
 
-        for (item in list) {
+        bodyContainer.addView(TextView(activity).apply {
+            text = "✓ 已下載節目清單 (${groupedMap.size})"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(t.textPrimary)
+            setPadding(0, 0, 0, dp(activity, 6))
+        })
+
+        val bySource = groupedMap.entries.groupBy { (_, items) ->
+            val first = items.first()
+            UiHelpers.detectMediaSource(first.showId, first.episodeId, first.showName, first.partUrl)
+        }
+        for (src in MediaSourceKind.entries) {
+            val entries = bySource[src] ?: continue
+            addCollapsibleSection(src, entries.size) {
+                for ((epId, items) in entries) {
+                    val first = items.first()
+                    val showName = first.showName.ifEmpty { first.showId }
+                    val cleanTitle = if (src != MediaSourceKind.TV && showName.isNotEmpty()) {
+                        Parser.stripShowNameFromTitle(first.episodeTitle, showName)
+                    } else {
+                        first.episodeTitle
+                    }
+                    val totalBytes = items.sumOf {
+                        if (it.status == TvDownloadStatus.COMPLETED && File(it.localFilePath).exists()) {
+                            File(it.localFilePath).length().coerceAtLeast(it.downloadedBytes)
+                        } else {
+                            it.downloadedBytes
+                        }
+                    }
+                    val showActive = items.count { it.status == TvDownloadStatus.DOWNLOADING }
+                    val showPaused = items.count { it.status == TvDownloadStatus.PAUSED || it.status == TvDownloadStatus.IDLE }
+                    val segs = mutableListOf<String>()
+                    if (showActive > 0) segs.add("$showActive 下載中")
+                    if (showPaused > 0) segs.add("$showPaused 已暫停")
+                    val countLabel = if (segs.isEmpty()) "${items.size} 集" else "${items.size} 集 (${segs.joinToString(" · ")})"
+                    val subLabel = if (totalBytes > 0L) "$countLabel | %.1f MB".format(totalBytes / (1024.0 * 1024.0)) else countLabel
+
+                    val row = LinearLayout(activity).apply {
+                        orientation = LinearLayout.HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                        background = TvDrawables.focusableSurface(t.surfaceSecondary, t.borderSeparator, t.accent, t.surfacePrimary, dpf(activity, 12f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            bottomMargin = dp(activity, 6)
+                        }
+                    }
+                    val thumb = ImageView(activity).apply {
+                        scaleType = ImageView.ScaleType.CENTER_CROP
+                        setBackgroundColor(t.surfaceSunken)
+                        layoutParams = LinearLayout.LayoutParams(dp(activity, 108), dp(activity, 62))
+                    }
+                    ImageLoader.load(thumb, resolveDownloadPoster(epId), reqWidth = 200, reqHeight = 120)
+                    row.addView(thumb)
+
+                    val col = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(activity, 12), 0, dp(activity, 8), 0)
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                    }
+                    col.addView(TextView(activity).apply {
+                        text = cleanTitle
+                        textSize = 14f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(t.textPrimary)
+                        maxLines = 1
+                        ellipsize = TextUtils.TruncateAt.END
+                    })
+                    col.addView(TextView(activity).apply {
+                        text = subLabel
+                        textSize = 12f
+                        setTextColor(if (showActive > 0) t.accentForeground else t.textSecondary)
+                    })
+                    row.addView(col)
+
+                    row.addView(UiHelpers.makeFocusableButton(activity, "開啟集數 (${items.size}) ›", selected = true, compact = true) {
+                        selectedDownloadEpisodeId = epId
+                        renderTabAndBody()
+                    }.apply {
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(activity, 6)
+                        }
+                    })
+                    row.addView(UiHelpers.makeSecondaryButton(activity, "🗑 刪除") {
+                        Dialogs.showConfirmDialog(
+                            activity,
+                            "刪除節目離線檔案？",
+                            "確定要刪除「$cleanTitle」的全部 ${items.size} 個離線分集嗎？",
+                            confirmLabel = "刪除"
+                        ) {
+                            DownloadManager.deleteByEpisode(epId)
+                        }
+                    })
+                    bodyContainer.addView(row)
+                }
+            }
+        }
+    }
+
+    private fun renderDownloadShowEpisodes(
+        episodeId: String,
+        items: List<com.dtvsteams.services.TvDownloadItem>
+    ) {
+        val t = SettingsManager.activeTheme
+        val first = items.first()
+        val src = UiHelpers.detectMediaSource(first.showId, first.episodeId, first.showName, first.partUrl)
+        val showName = first.showName.ifEmpty { first.showId }
+        val cleanTitle = if (src != MediaSourceKind.TV && showName.isNotEmpty()) {
+            Parser.stripShowNameFromTitle(first.episodeTitle, showName)
+        } else {
+            first.episodeTitle
+        }
+        val posterUrl = resolveDownloadPoster(episodeId)
+        val fullParts = items.map { CatalogPart(label = it.partLabel, url = it.partUrl, streamUrl = it.streamUrl) }
+        val fullEpisode = CatalogEpisode(
+            id = first.episodeId,
+            title = first.episodeTitle,
+            date = first.date,
+            url = first.partUrl,
+            showId = first.showId,
+            showName = first.showName,
+            poster = posterUrl,
+            parts = fullParts
+        )
+
+        val headerRow = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+            background = TvDrawables.pill(t.surfaceSecondary, t.borderSeparator, dpf(activity, 12f))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                bottomMargin = dp(activity, 10)
+            }
+        }
+        headerRow.addView(UiHelpers.makeSecondaryButton(activity, "← 返回節目清單") {
+            selectedDownloadEpisodeId = null
+            renderTabAndBody()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(activity, 10)
+            }
+        })
+        headerRow.addView(LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            addView(TextView(activity).apply {
+                text = cleanTitle
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.textPrimary)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            addView(TextView(activity).apply {
+                text = if (showName.isNotEmpty()) "$showName · 共 ${items.size} 集" else "共 ${items.size} 集"
+                textSize = 12f
+                setTextColor(t.textSecondary)
+            })
+        })
+        headerRow.addView(UiHelpers.makeSecondaryButton(activity, "🗑 刪除整部") {
+            Dialogs.showConfirmDialog(
+                activity,
+                "刪除節目離線檔案？",
+                "確定要刪除「$cleanTitle」的全部 ${items.size} 個離線分集嗎？",
+                confirmLabel = "刪除"
+            ) {
+                selectedDownloadEpisodeId = null
+                DownloadManager.deleteByEpisode(episodeId)
+            }
+        })
+        bodyContainer.addView(headerRow)
+
+        items.forEachIndexed { idx, item ->
             val row = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
@@ -191,15 +423,21 @@ class LibraryView(
                     bottomMargin = dp(activity, 6)
                 }
             }
+            val thumb = ImageView(activity).apply {
+                scaleType = ImageView.ScaleType.CENTER_CROP
+                setBackgroundColor(t.surfaceSunken)
+                layoutParams = LinearLayout.LayoutParams(dp(activity, 108), dp(activity, 62))
+            }
+            ImageLoader.load(thumb, posterUrl, reqWidth = 200, reqHeight = 120)
+            row.addView(thumb)
 
             val col = LinearLayout(activity).apply {
                 orientation = LinearLayout.VERTICAL
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                    marginEnd = dp(activity, 10)
-                }
+                setPadding(dp(activity, 12), 0, dp(activity, 8), 0)
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             }
             col.addView(TextView(activity).apply {
-                text = "${item.episodeTitle} · ${item.partLabel}"
+                text = item.partLabel
                 textSize = 14f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(t.textPrimary)
@@ -210,36 +448,36 @@ class LibraryView(
             val totMb = item.totalBytes / (1024.0 * 1024.0)
             val speedMb = item.speedBytesPerSec / (1024.0 * 1024.0)
             val statusTxt = when (item.status) {
-                TvDownloadStatus.COMPLETED -> "✓ 已下載 · %.1f MB".format(dlMb)
+                TvDownloadStatus.COMPLETED -> "已下載 | %.1f MB".format(dlMb)
                 TvDownloadStatus.DOWNLOADING -> if (item.totalBytes > 0) {
-                    "下載中 ${item.progressPercent}% (%.1f / %.1f MB · %.1f MB/s)".format(dlMb, totMb, speedMb)
+                    "下載中 ${item.progressPercent}%% | %.1f / %.1f MB · %.1f MB/s".format(dlMb, totMb, speedMb)
                 } else {
                     "下載中 %.1f MB · %.1f MB/s".format(dlMb, speedMb)
                 }
-                TvDownloadStatus.PAUSED -> "已暫停 ${item.progressPercent}% (%.1f MB)".format(dlMb)
-                TvDownloadStatus.FAILED -> "失敗：${item.error ?: "請重試"}"
-                TvDownloadStatus.IDLE -> "等待中..."
+                TvDownloadStatus.PAUSED -> "已暫停 ${item.progressPercent}%% (%.1f MB)".format(dlMb)
+                TvDownloadStatus.FAILED -> "下載失敗：${item.error ?: "點擊重試"}"
+                TvDownloadStatus.IDLE -> "排隊等待中"
             }
             col.addView(TextView(activity).apply {
                 text = statusTxt
                 textSize = 12f
                 setTextColor(if (item.status == TvDownloadStatus.COMPLETED) t.accentForeground else t.textSecondary)
             })
+            if (item.status == TvDownloadStatus.DOWNLOADING || item.status == TvDownloadStatus.PAUSED) {
+                col.addView(ProgressBar(activity, null, android.R.attr.progressBarStyleHorizontal).apply {
+                    max = 100
+                    progress = item.progressPercent
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 4)).apply {
+                        topMargin = dp(activity, 5)
+                    }
+                })
+            }
             row.addView(col)
 
             val fileReady = item.status == TvDownloadStatus.COMPLETED && File(item.localFilePath).exists()
             if (fileReady) {
                 row.addView(UiHelpers.makeFocusableButton(activity, "▶ 離線播放", selected = true, compact = true) {
-                    val offlineEp = CatalogEpisode(
-                        id = item.episodeId,
-                        title = item.episodeTitle,
-                        date = item.date,
-                        url = item.partUrl,
-                        showId = item.showId,
-                        showName = item.showName,
-                        parts = listOf(CatalogPart(label = item.partLabel, url = item.partUrl, streamUrl = item.streamUrl))
-                    )
-                    onPlayEpisode(offlineEp, 0)
+                    onPlayEpisode(fullEpisode, idx)
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginEnd = dp(activity, 6)
@@ -254,7 +492,7 @@ class LibraryView(
                     }
                 })
             } else {
-                row.addView(UiHelpers.makeFocusableButton(activity, "↻ 繼續下載", compact = true) {
+                row.addView(UiHelpers.makeFocusableButton(activity, if (item.status == TvDownloadStatus.FAILED) "↻ 重試" else "↻ 繼續下載", compact = true) {
                     DownloadManager.resume(activity, item.id)
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -268,6 +506,15 @@ class LibraryView(
             })
             bodyContainer.addView(row)
         }
+
+        bodyContainer.addView(UiHelpers.makeSecondaryButton(activity, "查看詳情與更多集數") {
+            onOpenSourceDetail(fullEpisode)
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                topMargin = dp(activity, 12)
+                gravity = Gravity.CENTER_HORIZONTAL
+            }
+        })
     }
 
     private fun renderFavoritesTab(focusSectionSource: MediaSourceKind? = null): View? {

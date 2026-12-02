@@ -1069,10 +1069,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                       isLastPart={selectedEpisodeIdx >= activeEpisodes.length - 1}
                       autoPlay
                       autoPlayEnabled={webSettings.autoPlayNext}
-                      precachePercent={
-                        activeDetailOffline?.status === "completed" && desktopRuntime
-                          ? 0
-                          : webSettings.precachePercent
+                      precacheEnabled={
+                        !(activeDetailOffline?.status === "completed" && desktopRuntime) &&
+                        (webSettings.precacheEnabled ?? true)
                       }
                       keepScreenAwake={keepScreenAwake}
                       theaterMode={false}

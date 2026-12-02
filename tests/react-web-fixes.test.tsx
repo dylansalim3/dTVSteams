@@ -259,7 +259,12 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
     });
 
-    const videoEl = container.querySelector("video")!;
+    fireEvent.click(screen.getByText(/2026-11-22 台北 最新特輯/));
+    const videoEl = (await waitFor(() => {
+      const el = container.querySelector("video");
+      expect(el).not.toBeNull();
+      return el!;
+    })) as HTMLVideoElement;
     Object.defineProperty(videoEl, "duration", { value: 600, writable: true });
 
     // Part 1 ends -> advances to Part 2 of Episode 1
@@ -904,16 +909,15 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     }
   });
 
-  it("pre-caches to configured % before auto-play, supports skip, and hides cached % badge when player controls hide", () => {
-    vi.useFakeTimers();
+  it("pre-caches in background while playing without blocking, shows cached % below player, and respects off toggle", () => {
     const playMock = vi.fn(async () => {});
-    const { container } = render(
+    const { container, rerender } = render(
       <VideoJs10Player
         src="./media/sample-part1.mp4"
         episodeId="https://srgoideas.com/precache-test/"
         partIndex={0}
         autoPlay={true}
-        precachePercent={15}
+        precacheEnabled={true}
       />,
     );
 
@@ -927,62 +931,36 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       value: {
         length: 1,
         start: () => 0,
-        end: () => 20, // 20 / 200 = 10% (< 15%)
+        end: () => 20, // 20 / 200 = 10%
       },
       configurable: true,
     });
 
-    // Trigger progress at 10% -> still holds playback
-    fireEvent(videoEl, new Event("progress"));
-    expect(screen.getByTestId("player-precache-overlay").textContent).toContain("10% / 15%");
-    expect(screen.getByTestId("player-cached-percent-badge").textContent).toContain("已快取 10%");
-    expect(playMock).not.toHaveBeenCalled();
-
-    // Advance buffer to 30s (15% == target) -> triggers playback & clears pre-cache overlay
-    Object.defineProperty(videoEl, "buffered", {
-      value: {
-        length: 1,
-        start: () => 0,
-        end: () => 30, // 30 / 200 = 15%
-      },
-      configurable: true,
-    });
-    fireEvent(videoEl, new Event("progress"));
-    expect(playMock).toHaveBeenCalledTimes(1);
+    // Non-blocking: no overlay blocks playback, preload="auto", playback starts directly
     expect(screen.queryByTestId("player-precache-overlay")).toBeNull();
+    expect(videoEl.getAttribute("preload")).toBe("auto");
 
-    // Cached percentage badge stays below the player in the utility bar (not inside video viewport)
+    fireEvent(videoEl, new Event("progress"));
     fireEvent.playing(videoEl);
     const badge = screen.getByTestId("player-cached-percent-badge");
     const utilityBar = screen.getByTestId("player-utility-bar");
     const viewport = container.querySelector("div.relative.aspect-video")!;
-    expect(badge.textContent).toContain("已快取 15%");
+    expect(badge.textContent).toContain("已快取 10%");
     expect(utilityBar.contains(badge)).toBe(true);
     expect(viewport.contains(badge)).toBe(false);
 
-    vi.useRealTimers();
-  });
-
-  it("allows skipping Web pre-cache immediately via 立即播放 button", () => {
-    const playMock = vi.fn(async () => {});
-    const { container } = render(
+    // Switching precache off uses preload="metadata" and shows 預先快取：關閉
+    rerender(
       <VideoJs10Player
         src="./media/sample-part1.mp4"
-        episodeId="https://srgoideas.com/precache-skip/"
+        episodeId="https://srgoideas.com/precache-test/"
         partIndex={0}
         autoPlay={true}
-        precachePercent={25}
+        precacheEnabled={false}
       />,
     );
-    const videoEl = container.querySelector("video")! as HTMLVideoElement & {
-      play: () => Promise<void>;
-    };
-    videoEl.play = playMock;
-
-    expect(screen.getByTestId("player-precache-overlay")).toBeTruthy();
-    fireEvent.click(screen.getByTestId("player-precache-skip-btn"));
-    expect(playMock).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId("player-precache-overlay")).toBeNull();
+    expect(videoEl.getAttribute("preload")).toBe("metadata");
+    expect(screen.getByTestId("player-cached-percent-badge").textContent).toContain("預先快取：關閉");
   });
 
   it("purges active pre-cache when switching to next video or closing player", () => {
@@ -992,7 +970,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
         episodeId="https://srgoideas.com/precache-purge/"
         partIndex={0}
         autoPlay={true}
-        precachePercent={15}
+        precacheEnabled={true}
       />,
     );
     const videoEl = container.querySelector("video")! as HTMLVideoElement & {
@@ -1008,7 +986,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
         episodeId="https://srgoideas.com/precache-purge-2/"
         partIndex={1}
         autoPlay={true}
-        precachePercent={15}
+        precacheEnabled={true}
       />,
     );
     expect(removeAttrSpy).toHaveBeenCalledWith("src");
@@ -1034,5 +1012,34 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     const videoEl = container.querySelector("video");
     expect(videoEl).not.toBeNull();
     expect(videoEl?.hasAttribute("crossorigin")).toBe(false);
+  });
+
+  it("opens TV Shows player as its own dedicated page on Web and returns cleanly to list", async () => {
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 })),
+    );
+
+    const { container } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Starts on list page without inline player; list heading is visible
+    expect(screen.queryByRole("region", { name: "影片播放器" })).toBeNull();
+    expect(screen.getByText(/最新劇集與節目/)).toBeTruthy();
+
+    // Clicking an episode opens dedicated player page and hides the episode list
+    fireEvent.click(screen.getAllByText(/2026-11-22 台北 最新特輯/)[0]);
+    expect(await screen.findByRole("region", { name: "影片播放器" })).toBeTruthy();
+    expect(container.querySelector("video")).not.toBeNull();
+    expect(screen.queryByText(/最新劇集與節目/)).toBeNull();
+
+    // Clicking 返回集數清單 exits player page back to TV shows list
+    fireEvent.click(screen.getByRole("button", { name: "返回集數清單" }));
+    expect(screen.queryByRole("region", { name: "影片播放器" })).toBeNull();
+    expect(await screen.findByText(/最新劇集與節目/)).toBeTruthy();
   });
 });

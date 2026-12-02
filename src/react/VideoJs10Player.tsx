@@ -114,7 +114,7 @@ export interface VideoJs10PlayerProps {
   nextPlayLabel?: string;
   autoPlay?: boolean;
   autoPlayEnabled?: boolean;
-  precachePercent?: number;
+  precacheEnabled?: boolean;
   keepScreenAwake?: boolean;
   controls?: boolean;
   theaterMode?: boolean;
@@ -204,7 +204,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   nextPlayLabel,
   autoPlay = false,
   autoPlayEnabled = true,
-  precachePercent = 5,
+  precacheEnabled = true,
   keepScreenAwake = true,
   controls = false,
   theaterMode = false,
@@ -258,13 +258,8 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [mediaTime, setMediaTime] = useState<number>(0);
   const [mediaDuration, setMediaDuration] = useState<number>(0);
-  const effectivePrecacheTarget = isCurrentPartDownloaded
-    ? 0
-    : Math.max(0, Math.min(50, Math.round(precachePercent)));
+  const isPrecacheActive = Boolean(precacheEnabled && !isCurrentPartDownloaded);
   const [cachedPct, setCachedPct] = useState<number>(() => (isCurrentPartDownloaded ? 100 : 0));
-  const [isPrecaching, setIsPrecaching] = useState<boolean>(() =>
-    Boolean(autoPlay && effectivePrecacheTarget > 0),
-  );
   const [areOverlayControlsVisible, setAreOverlayControlsVisible] = useState<boolean>(true);
   const [isStallFallbackVisible, setIsStallFallbackVisible] = useState<boolean>(false);
   const [autoPlayCountdown, setAutoPlayCountdown] = useState<number | null>(null);
@@ -283,6 +278,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   } | null>(null);
 
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoStartedSrcRef = useRef<string | null>(null);
   const completionCleanupTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const completionCleanupShownForSrcRef = useRef<string>("");
   const seekFeedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -291,9 +287,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const statusToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumeHudTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const overlayHideTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const precacheBypassedRef = useRef<boolean>(false);
-  const precacheLastBufferedEndRef = useRef<number>(0);
-  const precacheLastGrowthAtRef = useRef<number>(Date.now());
   const preFastForwardSpeedRef = useRef<number>(1.0);
   const isPointerDownRef = useRef<boolean>(false);
   const pointerDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -352,67 +345,27 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     [],
   );
 
-  const bypassPrecacheAndPlay = useCallback(() => {
-    precacheBypassedRef.current = true;
-    setIsPrecaching(false);
-    const video = videoRef.current;
-    if (video && typeof video.play === "function") {
-      try {
-        const res = video.play();
-        if (res && typeof (res as Promise<void>).catch === "function") {
-          (res as Promise<void>).catch(() => {});
-        }
-      } catch {}
-    }
-  }, []);
-
   const refreshCachedProgress = useCallback(() => {
     if (isCurrentPartDownloaded) {
       setCachedPct(100);
-      if (isPrecaching) {
-        setIsPrecaching(false);
-      }
       return;
     }
     const video = videoRef.current;
     if (!video) return;
-    const nextPct = computeMediaBufferedPercent(video);
-    setCachedPct(nextPct);
-
-    if (!isPrecaching || precacheBypassedRef.current) return;
-    let maxEnd = 0;
-    const ranges = video.buffered;
-    if (ranges) {
-      for (let i = 0; i < ranges.length; i += 1) {
-        const end = ranges.end(i);
-        if (Number.isFinite(end) && end > maxEnd) maxEnd = end;
-      }
-    }
-    if (maxEnd > precacheLastBufferedEndRef.current) {
-      precacheLastBufferedEndRef.current = maxEnd;
-      precacheLastGrowthAtRef.current = Date.now();
-    }
-    const now = Date.now();
-    const plateauedAtCap =
-      video.readyState >= 3 && maxEnd > 0 && now - precacheLastGrowthAtRef.current >= 2500;
-    const unknownDurationReady =
-      (!Number.isFinite(video.duration) || video.duration <= 0) && video.readyState >= 2;
-    if (nextPct >= effectivePrecacheTarget || plateauedAtCap || unknownDurationReady) {
-      bypassPrecacheAndPlay();
-    }
-  }, [isCurrentPartDownloaded, isPrecaching, effectivePrecacheTarget, bypassPrecacheAndPlay]);
+    setCachedPct(computeMediaBufferedPercent(video));
+  }, [isCurrentPartDownloaded]);
 
   useEffect(() => {
     scheduleOverlayControlsHide(isPlaying);
   }, [isPlaying, scheduleOverlayControlsHide]);
 
   useEffect(() => {
-    if (!isPrecaching) return;
+    if (!isPrecacheActive) return;
     const interval = setInterval(() => {
       refreshCachedProgress();
-    }, 300);
+    }, 500);
     return () => clearInterval(interval);
-  }, [isPrecaching, refreshCachedProgress]);
+  }, [isPrecacheActive, refreshCachedProgress]);
 
   // Ensure legacy iOS WebKit inline attributes, speed, stall listeners, and reload on src changes
   useEffect(() => {
@@ -427,9 +380,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     if (prevSrcRef.current !== src) {
       const hadPrevSrc = Boolean(prevSrcRef.current);
       prevSrcRef.current = src;
-      precacheBypassedRef.current = false;
-      precacheLastBufferedEndRef.current = 0;
-      precacheLastGrowthAtRef.current = Date.now();
+      autoStartedSrcRef.current = null;
       // Purge previous video's pre-cache / buffered media when switching part, episode, or show
       if (hadPrevSrc) {
         if (typeof video.pause === "function") {
@@ -452,7 +403,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         }
       }
       setCachedPct(isCurrentPartDownloaded ? 100 : 0);
-      setIsPrecaching(Boolean(autoPlay && effectivePrecacheTarget > 0));
       if (skipIntroTimerRef.current) {
         clearTimeout(skipIntroTimerRef.current);
         skipIntroTimerRef.current = null;
@@ -462,6 +412,13 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       setAutoPlayCountdown(null);
       setAutoPlayCancelledForPart(false);
       clearStallWatchdog();
+    }
+
+    if (autoPlay && src && !useHlsJs && video.paused && autoStartedSrcRef.current !== src) {
+      autoStartedSrcRef.current = src;
+      if (typeof video.play === "function") {
+        void Promise.resolve(video.play()).catch(() => {});
+      }
     }
 
     const onWaitingOrStalled = () => startStallWatchdog();
@@ -494,10 +451,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     };
   }, [
     src,
+    autoPlay,
     isIos,
     playbackSpeed,
-    autoPlay,
-    effectivePrecacheTarget,
     isCurrentPartDownloaded,
     useHlsJs,
     clearStallWatchdog,
@@ -517,9 +473,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     const hls = new Hls({
       enableWorker: true,
       lowLatencyMode: false,
-      maxBufferLength: 60,
-      maxMaxBufferLength: 180,
-      backBufferLength: 30,
+      maxBufferLength: isPrecacheActive ? 180 : 20,
+      maxMaxBufferLength: isPrecacheActive ? 600 : 30,
+      backBufferLength: isPrecacheActive ? 30 : 15,
     });
     hlsRef.current = hls;
 
@@ -528,7 +484,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     });
     hls.on(Hls.Events.MANIFEST_PARSED, () => {
       refreshCachedProgress();
-      if (autoPlay && (effectivePrecacheTarget === 0 || precacheBypassedRef.current)) {
+      if (autoPlay) {
         try {
           const p = video.play();
           if (p && typeof (p as Promise<void>).catch === "function") {
@@ -574,7 +530,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         hlsRef.current = null;
       }
     };
-  }, [src, useHlsJs, autoPlay, effectivePrecacheTarget, refreshCachedProgress]);
+  }, [src, useHlsJs, autoPlay, isPrecacheActive, refreshCachedProgress]);
 
   // Clear timers & purge any active pre-cache / media buffer when player closes
   useEffect(() => {
@@ -814,9 +770,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       onTimeUpdate(currentTime, duration);
     }
     refreshCachedProgress();
-    if (isPrecaching && currentTime > 0) {
-      setIsPrecaching(false);
-    }
 
     if (!episodeId || duration <= 0 || isNaN(currentTime) || currentTime < 3) return;
 
@@ -1250,14 +1203,14 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                     ? "此分段已下載完成"
                     : isCurrentPartDownloading
                       ? "分段下載中"
-                      : "下載目前分段"
+                      : "選擇下載分段"
                 }
                 title={
                   isCurrentPartDownloaded
                     ? "已下載完成"
                     : isCurrentPartDownloading
                       ? `下載中 ${currentPartDownloadPct}%`
-                      : "下載此分段"
+                      : "選擇要下載的分段"
                 }
                 onClick={onTriggerDownload}
                 className={cx(
@@ -1352,10 +1305,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                   ref={videoRef}
                   src={useHlsJs ? undefined : src}
                   poster={poster}
-                  preload={isIos ? "metadata" : "auto"}
+                  preload={isIos ? "metadata" : isPrecacheActive ? "auto" : "metadata"}
                   playsInline
                   crossOrigin={shouldUseAnonymousCors ? "anonymous" : undefined}
-                  autoPlay={Boolean(autoPlay) && effectivePrecacheTarget === 0}
+                  autoPlay={Boolean(autoPlay)}
                   controls={Boolean(controls) && !isScreenLocked}
                   style={{ objectFit: currentAspectMode.objectFit }}
                   onTimeUpdate={handleTimeUpdate}
@@ -1363,16 +1316,21 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                   onWaiting={startStallWatchdog}
                   onPlaying={() => {
                     setIsPlaying(true);
-                    setIsPrecaching(false);
                     clearStallWatchdog();
                   }}
                   onCanPlay={() => {
                     clearStallWatchdog();
                     refreshCachedProgress();
+                    const v = videoRef.current;
+                    if (autoPlay && src && !useHlsJs && v && v.paused && autoStartedSrcRef.current !== src) {
+                      autoStartedSrcRef.current = src;
+                      if (typeof v.play === "function") {
+                        void Promise.resolve(v.play()).catch(() => {});
+                      }
+                    }
                   }}
                   onPlay={() => {
                     setIsPlaying(true);
-                    setIsPrecaching(false);
                     clearStallWatchdog();
                     if (onPlay) onPlay();
                   }}
@@ -1682,27 +1640,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
           </div>
         )}
 
-        {/* Pre-cache progress gate before playback starts */}
-        {isPrecaching && !isScreenLocked && !isAudioOnlyMode && (
-          <div
-            data-testid="player-precache-overlay"
-            className="absolute inset-0 z-35 flex flex-col items-center justify-center gap-3 bg-background-secondary-default/90 p-4 text-center text-text-primary backdrop-blur-xs"
-          >
-            <div className="size-8 animate-spin rounded-full border-2 border-accent-500 border-t-transparent" />
-            <div className="text-body-2-medium tabular-nums text-text-primary">
-              正在預先快取：{cachedPct}% / {effectivePrecacheTarget}%
-            </div>
-            <Button
-              variant="primary"
-              size="xs"
-              data-testid="player-precache-skip-btn"
-              onClick={bypassPrecacheAndPlay}
-            >
-              立即播放
-            </Button>
-          </div>
-        )}
-
         {/* Screen Lock Anti-Accidental-Touch Overlay */}
         {isScreenLocked && (
           <div className="absolute inset-0 z-40 flex items-end justify-center bg-black/25 p-4">
@@ -1836,7 +1773,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             data-testid="player-cached-percent-badge"
             className="inline-flex items-center rounded-lg border border-separator-border bg-background-primary-default px-2 py-1 text-caption-1-semibold tabular-nums text-text-secondary"
           >
-            已快取 {cachedPct}%
+            {isCurrentPartDownloaded || precacheEnabled
+              ? `已快取 ${cachedPct}%`
+              : "預先快取：關閉"}
           </span>
 
           <button

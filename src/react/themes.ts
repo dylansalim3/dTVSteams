@@ -40,14 +40,12 @@ export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   { id: "xiaobao", label: "小寶影院", description: "Xiaobao 多線路免廣告影劇" },
 ];
 
-export const PRECACHE_PERCENT_PRESETS = [0, 5, 10, 15, 25, 50] as const;
-
 export interface WebSettingsState {
   themeId: string;
   brightness: ThemeBrightness;
   autoPlayNext: boolean;
   defaultHomePage: DefaultHomePage;
-  precachePercent: number;
+  precacheEnabled: boolean;
 }
 
 export const WEB_SETTINGS_STORAGE_KEY = "dtv_web_settings";
@@ -58,7 +56,7 @@ const DEFAULT_WEB_SETTINGS: WebSettingsState = {
   brightness: "dark",
   autoPlayNext: true,
   defaultHomePage: "tv",
-  precachePercent: 5,
+  precacheEnabled: true,
 };
 
 function parseHexRgb(hex: string): [number, number, number] {
@@ -1014,16 +1012,19 @@ export function readWebSettings(): WebSettingsState {
       parsed.defaultHomePage === "xiaobao"
         ? parsed.defaultHomePage
         : "tv";
-    const precachePercent =
-      typeof parsed.precachePercent === "number" && Number.isFinite(parsed.precachePercent)
-        ? Math.max(0, Math.min(50, Math.round(parsed.precachePercent)))
-        : 5;
+    const legacyPrecache = (parsed as { precachePercent?: unknown }).precachePercent;
+    const precacheEnabled =
+      typeof parsed.precacheEnabled === "boolean"
+        ? parsed.precacheEnabled
+        : typeof legacyPrecache === "number"
+          ? legacyPrecache > 0
+          : true;
     return {
       themeId: resolvedTheme,
       brightness,
       autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : true,
       defaultHomePage,
-      precachePercent,
+      precacheEnabled,
     };
   } catch {
     return { ...DEFAULT_WEB_SETTINGS };

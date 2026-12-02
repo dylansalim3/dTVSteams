@@ -4,6 +4,7 @@ import android.app.Application
 import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
+import com.dtvsteams.services.MediaPrecacheManager
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
 import com.dtvsteams.services.SettingsManager
@@ -14,6 +15,8 @@ class DtvTvApplication : Application() {
         super.onCreate()
         ImageLoader.init(this)
         SettingsManager.init(this)
+        // Purge any ephemeral stream pre-cache leftover if the app process was previously killed.
+        MediaPrecacheManager.clearDiskCacheAsync(this)
         DownloadManager.init(this)
         FavoritesManager.init(this)
         PlaybackHistoryManager.init(this)

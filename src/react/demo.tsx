@@ -532,9 +532,7 @@ function App() {
         setCurrentChannel(initialChannel);
         setSelectedEpId(epParam);
         setPartIndex(targetPartIdx);
-        if (desktopRuntime) {
-          setIsTheaterOpen(true);
-        }
+        setIsTheaterOpen(true);
       }
     }
 
@@ -621,10 +619,12 @@ function App() {
             brightness: s.brightness,
             autoPlayNext: typeof s.autoPlayNext === "boolean" ? s.autoPlayNext : prev.autoPlayNext,
             defaultHomePage: nextHome,
-            precachePercent:
-              typeof s.precachePercent === "number"
-                ? Math.max(0, Math.min(50, Math.round(s.precachePercent)))
-                : prev.precachePercent,
+            precacheEnabled:
+              typeof s.precacheEnabled === "boolean"
+                ? s.precacheEnabled
+                : typeof (s as unknown as { precachePercent?: unknown }).precachePercent === "number"
+                  ? ((s as unknown as { precachePercent: number }).precachePercent > 0)
+                  : prev.precacheEnabled,
           }));
           if (!hasManuallySwitchedPortalRef.current) {
             setActivePortal(nextHome);
@@ -986,6 +986,7 @@ function App() {
     setSelectedEpId("");
     setPartIndex(0);
     setCurrentPage(1);
+    setIsTheaterOpen(false);
     void loadChannelPage(ch, 1);
   };
 
@@ -1204,7 +1205,8 @@ function App() {
     }
     setSelectedEpId(target.episodeId);
     setPartIndex(Math.max(0, target.partIndex || 0));
-    if (desktopRuntime) setIsTheaterOpen(true);
+    setUserTriggeredPlay(true);
+    setIsTheaterOpen(true);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -1389,249 +1391,8 @@ function App() {
             isDesktop ? "max-w-7xl px-5 py-4" : "max-w-3xl px-3 py-3",
           )}
         >
-          {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
-          <div
-            className="flex flex-col gap-2"
-            onFocus={() => setIsSearchPanelOpen(true)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && searchQuery.trim()) {
-                recordSearchHistory(searchQuery);
-                setIsSearchPanelOpen(false);
-              }
-            }}
-          >
-            <SearchField
-              aria-label="搜尋集數、日期或地點"
-              placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
-              shape="rounded"
-              size="medium"
-              value={searchQuery}
-              onChange={(val) => {
-                setSearchQuery(val);
-                setCurrentPage(1);
-              }}
-            />
-
-            {isSearchPanelOpen ? (
-              <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 text-caption-1-semibold text-text-secondary">
-                    <RiHistoryLine className="size-3.5" aria-hidden="true" />
-                    <span>最近搜尋與熱門關鍵字</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {searchHistory.length > 0 ? (
-                      <button
-                        type="button"
-                        onClick={clearAllSearchHistory}
-                        className="cursor-pointer rounded-md px-1.5 py-0.5 text-caption-1-medium text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                      >
-                        清除紀錄
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      aria-label="收合搜尋建議"
-                      onClick={() => setIsSearchPanelOpen(false)}
-                      className="cursor-pointer rounded-md p-1 text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                    >
-                      <RiCloseLine className="size-4" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {searchHistory.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {searchHistory.map((item) => (
-                      <div
-                        key={item}
-                        className="inline-flex items-center rounded-lg border border-separator-border bg-background-primary-default"
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setSearchQuery(item);
-                            setCurrentPage(1);
-                            recordSearchHistory(item);
-                            setIsSearchPanelOpen(false);
-                          }}
-                          className="cursor-pointer px-2.5 py-1 text-caption-1-medium text-text-primary hover:text-[var(--color-accent-foreground)]"
-                        >
-                          {item}
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`移除搜尋紀錄 ${item}`}
-                          onClick={() => removeSearchHistoryItem(item)}
-                          className="cursor-pointer pe-2 text-text-tertiary hover:text-text-primary"
-                        >
-                          <RiCloseLine className="size-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center gap-1 text-caption-1-medium text-text-secondary">
-                    <RiFireLine className="size-3.5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                    熱門：
-                  </span>
-                  {DEFAULT_HOT_TAGS.map((tag) => (
-                    <button
-                      key={tag}
-                      type="button"
-                      onClick={() => {
-                        setSearchQuery(tag);
-                        setCurrentPage(1);
-                        recordSearchHistory(tag);
-                        setIsSearchPanelOpen(false);
-                      }}
-                      className="cursor-pointer rounded-full border border-separator-border bg-background-tertiary-default px-2.5 py-0.5 text-caption-1-medium text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
-                    >
-                      {tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Year Filter Chips & Sort Order Switcher */}
-            <div className="flex items-center gap-2">
-              <div
-                role="group"
-                aria-label="年份篩選"
-                className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
-              >
-                {YEAR_OPTIONS.map((year) => {
-                  const isSelected = selectedYear === year;
-                  return (
-                    <button
-                      key={year}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => {
-                        setSelectedYear(year);
-                        setCurrentPage(1);
-                      }}
-                      className={cx(
-                        "shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 text-caption-1-semibold tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                        isSelected
-                          ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                          : "border-separator-border bg-background-secondary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
-                      )}
-                    >
-                      {year}
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                aria-label="切換集數排序"
-                aria-pressed={isSortAscending}
-                onClick={() => setIsSortAscending((prev) => !prev)}
-                className={cx(
-                  "flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-caption-1-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                  isSortAscending
-                    ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                    : "border-separator-border bg-background-secondary-default text-text-primary hover:border-border-button-hover",
-                )}
-              >
-                {isSortAscending ? (
-                  <RiArrowUpLine className="size-3.5" aria-hidden="true" />
-                ) : (
-                  <RiArrowDownLine className="size-3.5" aria-hidden="true" />
-                )}
-                <span>{isSortAscending ? "舊到新" : "新到舊"}</span>
-              </button>
-            </div>
-          </div>
-
-          {catalogError ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default px-3.5 py-2.5">
-              <span className="text-caption-1-regular text-text-secondary">{catalogError}</span>
-              <Button
-                variant="secondary"
-                size="small"
-                leadingIcon={RiRefreshLine}
-                onClick={() => void loadChannelPage(currentChannel, currentPage)}
-              >
-                重試連線
-              </Button>
-            </div>
-          ) : null}
-
-          {desktopRuntime && startupUpdatePrompt?.hasUpdate ? (
-            <div
-              role="region"
-              aria-label="桌面新版更新通知"
-              className="flex flex-col gap-2 rounded-2xl border border-accent-500/40 bg-background-secondary-default px-3.5 py-2.5 shadow-card"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-caption-1-semibold text-text-primary">
-                  <RiDownloadCloud2Line
-                    className="size-4 text-[var(--color-accent-foreground)]"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    發現桌面新版本 v{startupUpdatePrompt.latestVersion}（目前 v
-                    {startupUpdatePrompt.currentVersion}）
-                  </span>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    variant="primary"
-                    size="xs"
-                    disabled={isInstallingStartupUpdate}
-                    onClick={() => {
-                      if (!startupUpdatePrompt.downloadUrl || isInstallingStartupUpdate) return;
-                      setIsInstallingStartupUpdate(true);
-                      setStartupUpdatePct(0);
-                      void desktopDownloadAndOpenInstaller(startupUpdatePrompt.downloadUrl)
-                        .catch(() => {
-                          setIsDesktopSettingsOpen(true);
-                        })
-                        .finally(() => {
-                          setIsInstallingStartupUpdate(false);
-                        });
-                    }}
-                  >
-                    {isInstallingStartupUpdate
-                      ? `下載安裝中 ${startupUpdatePct ?? 0}%`
-                      : "下載並安裝"}
-                  </Button>
-                  <Button
-                    variant="secondary"
-                    size="xs"
-                    onClick={() => setIsDesktopSettingsOpen(true)}
-                  >
-                    更新詳情
-                  </Button>
-                  <button
-                    type="button"
-                    aria-label="稍後提醒更新"
-                    onClick={() => setStartupUpdatePrompt(null)}
-                    className="cursor-pointer rounded-md px-2 py-1 text-caption-1-medium text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
-                  >
-                    稍後提醒
-                  </button>
-                </div>
-              </div>
-              {isInstallingStartupUpdate && startupUpdatePct !== null ? (
-                <div className="h-1 w-full overflow-hidden rounded-full bg-separator-border">
-                  <div
-                    className="h-full bg-accent-500 transition-all"
-                    style={{ width: `${Math.min(100, startupUpdatePct)}%` }}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
-
-          {/* Video Player Card: Dedicated Theater view on Desktop (opens on episode selection), Inline on Web */}
-          {!desktopRuntime || isTheaterOpen ? (
+          {/* Dedicated Video Player Page on both Desktop & Web when an episode is selected; otherwise TV Shows List Page */}
+          {isTheaterOpen ? (
             <section
               aria-label="影片播放器"
               className="rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card"
@@ -1705,13 +1466,13 @@ function App() {
                           partIndex={safePartIndex}
                           isLastPart={safePartIndex >= parts.length - 1}
                           autoPlayEnabled={webSettings.autoPlayNext}
-                          precachePercent={completedOffline ? 0 : webSettings.precachePercent}
+                          precacheEnabled={!completedOffline && (webSettings.precacheEnabled ?? true)}
                           keepScreenAwake={keepScreenAwake}
-                          theaterMode={desktopRuntime}
+                          theaterMode={isTheaterOpen}
                           onExitTheater={() => setIsTheaterOpen(false)}
                           isFavorite={isActiveFav}
                           onToggleFavorite={() => handleToggleFavorite(activeEp)}
-                          onTriggerDownload={() => handleDownloadPart(activeEp, safePartIndex)}
+                          onTriggerDownload={() => setDownloadTargetEp(activeEp)}
                           isCurrentPartDownloaded={Boolean(completedOffline)}
                           isCurrentPartDownloading={activeDownloadItem?.status === "downloading"}
                           currentPartDownloadPct={currentPartPct}
@@ -1740,7 +1501,7 @@ function App() {
                             }
                             return undefined;
                           })()}
-                          autoPlay={desktopRuntime || userTriggeredPlay}
+                          autoPlay={desktopRuntime || userTriggeredPlay || isTheaterOpen}
                           onTimeUpdate={() => setHistoryEntries(readHistoryList())}
                           onSaveHistoryEntry={(record) => {
                             if (desktopRuntime) {
@@ -1803,10 +1564,251 @@ function App() {
                 );
               })()}
             </section>
-          ) : null}
+          ) : (
+            <>
+              {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
+              <div
+                className="flex flex-col gap-2"
+                onFocus={() => setIsSearchPanelOpen(true)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && searchQuery.trim()) {
+                    recordSearchHistory(searchQuery);
+                    setIsSearchPanelOpen(false);
+                  }
+                }}
+              >
+                <SearchField
+                  aria-label="搜尋集數、日期或地點"
+                  placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
+                  shape="rounded"
+                  size="medium"
+                  value={searchQuery}
+                  onChange={(val) => {
+                    setSearchQuery(val);
+                    setCurrentPage(1);
+                  }}
+                />
 
-          {/* Section Header Strip (identical to Flutter) */}
-          <section className="flex flex-col gap-2.5 pt-1">
+                {isSearchPanelOpen ? (
+                  <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 text-caption-1-semibold text-text-secondary">
+                        <RiHistoryLine className="size-3.5" aria-hidden="true" />
+                        <span>最近搜尋與熱門關鍵字</span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {searchHistory.length > 0 ? (
+                          <button
+                            type="button"
+                            onClick={clearAllSearchHistory}
+                            className="cursor-pointer rounded-md px-1.5 py-0.5 text-caption-1-medium text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                          >
+                            清除紀錄
+                          </button>
+                        ) : null}
+                        <button
+                          type="button"
+                          aria-label="收合搜尋建議"
+                          onClick={() => setIsSearchPanelOpen(false)}
+                          className="cursor-pointer rounded-md p-1 text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                        >
+                          <RiCloseLine className="size-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {searchHistory.length > 0 ? (
+                      <div className="flex flex-wrap gap-1.5">
+                        {searchHistory.map((item) => (
+                          <div
+                            key={item}
+                            className="inline-flex items-center rounded-lg border border-separator-border bg-background-primary-default"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSearchQuery(item);
+                                setCurrentPage(1);
+                                recordSearchHistory(item);
+                                setIsSearchPanelOpen(false);
+                              }}
+                              className="cursor-pointer px-2.5 py-1 text-caption-1-medium text-text-primary hover:text-[var(--color-accent-foreground)]"
+                            >
+                              {item}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`移除搜尋紀錄 ${item}`}
+                              onClick={() => removeSearchHistoryItem(item)}
+                              className="cursor-pointer pe-2 text-text-tertiary hover:text-text-primary"
+                            >
+                              <RiCloseLine className="size-3.5" aria-hidden="true" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-caption-1-medium text-text-secondary">
+                        <RiFireLine className="size-3.5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                        熱門：
+                      </span>
+                      {DEFAULT_HOT_TAGS.map((tag) => (
+                        <button
+                          key={tag}
+                          type="button"
+                          onClick={() => {
+                            setSearchQuery(tag);
+                            setCurrentPage(1);
+                            recordSearchHistory(tag);
+                            setIsSearchPanelOpen(false);
+                          }}
+                          className="cursor-pointer rounded-full border border-separator-border bg-background-tertiary-default px-2.5 py-0.5 text-caption-1-medium text-text-secondary transition-colors hover:border-border-button-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                        >
+                          {tag}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
+                {/* Year Filter Chips & Sort Order Switcher */}
+                <div className="flex items-center gap-2">
+                  <div
+                    role="group"
+                    aria-label="年份篩選"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
+                  >
+                    {YEAR_OPTIONS.map((year) => {
+                      const isSelected = selectedYear === year;
+                      return (
+                        <button
+                          key={year}
+                          type="button"
+                          aria-pressed={isSelected}
+                          onClick={() => {
+                            setSelectedYear(year);
+                            setCurrentPage(1);
+                          }}
+                          className={cx(
+                            "shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 text-caption-1-semibold tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                            isSelected
+                              ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                              : "border-separator-border bg-background-secondary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+                          )}
+                        >
+                          {year}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    aria-label="切換集數排序"
+                    aria-pressed={isSortAscending}
+                    onClick={() => setIsSortAscending((prev) => !prev)}
+                    className={cx(
+                      "flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-caption-1-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                      isSortAscending
+                        ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                        : "border-separator-border bg-background-secondary-default text-text-primary hover:border-border-button-hover",
+                    )}
+                  >
+                    {isSortAscending ? (
+                      <RiArrowUpLine className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <RiArrowDownLine className="size-3.5" aria-hidden="true" />
+                    )}
+                    <span>{isSortAscending ? "舊到新" : "新到舊"}</span>
+                  </button>
+                </div>
+              </div>
+
+              {catalogError ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default px-3.5 py-2.5">
+                  <span className="text-caption-1-regular text-text-secondary">{catalogError}</span>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    leadingIcon={RiRefreshLine}
+                    onClick={() => void loadChannelPage(currentChannel, currentPage)}
+                  >
+                    重試連線
+                  </Button>
+                </div>
+              ) : null}
+
+              {desktopRuntime && startupUpdatePrompt?.hasUpdate ? (
+                <div
+                  role="region"
+                  aria-label="桌面新版更新通知"
+                  className="flex flex-col gap-2 rounded-2xl border border-accent-500/40 bg-background-secondary-default px-3.5 py-2.5 shadow-card"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-caption-1-semibold text-text-primary">
+                      <RiDownloadCloud2Line
+                        className="size-4 text-[var(--color-accent-foreground)]"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        發現桌面新版本 v{startupUpdatePrompt.latestVersion}（目前 v
+                        {startupUpdatePrompt.currentVersion}）
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Button
+                        variant="primary"
+                        size="xs"
+                        disabled={isInstallingStartupUpdate}
+                        onClick={() => {
+                          if (!startupUpdatePrompt.downloadUrl || isInstallingStartupUpdate) return;
+                          setIsInstallingStartupUpdate(true);
+                          setStartupUpdatePct(0);
+                          void desktopDownloadAndOpenInstaller(startupUpdatePrompt.downloadUrl)
+                            .catch(() => {
+                              setIsDesktopSettingsOpen(true);
+                            })
+                            .finally(() => {
+                              setIsInstallingStartupUpdate(false);
+                            });
+                        }}
+                      >
+                        {isInstallingStartupUpdate
+                          ? `下載安裝中 ${startupUpdatePct ?? 0}%`
+                          : "下載並安裝"}
+                      </Button>
+                      <Button
+                        variant="secondary"
+                        size="xs"
+                        onClick={() => setIsDesktopSettingsOpen(true)}
+                      >
+                        更新詳情
+                      </Button>
+                      <button
+                        type="button"
+                        aria-label="稍後提醒更新"
+                        onClick={() => setStartupUpdatePrompt(null)}
+                        className="cursor-pointer rounded-md px-2 py-1 text-caption-1-medium text-text-secondary hover:bg-background-tertiary-default hover:text-text-primary"
+                      >
+                        稍後提醒
+                      </button>
+                    </div>
+                  </div>
+                  {isInstallingStartupUpdate && startupUpdatePct !== null ? (
+                    <div className="h-1 w-full overflow-hidden rounded-full bg-separator-border">
+                      <div
+                        className="h-full bg-accent-500 transition-all"
+                        style={{ width: `${Math.min(100, startupUpdatePct)}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+
+              {/* Section Header Strip (identical to Flutter) */}
+              <section className="flex flex-col gap-2.5 pt-1">
             <div className="flex items-center justify-between gap-2 px-0.5">
               <div className="flex items-center gap-2">
                 <h1 className="text-headline-medium tracking-tight text-text-primary">
@@ -1946,7 +1948,7 @@ function App() {
                     setSelectedEpId(ep.id);
                     setPartIndex(smartPart);
                     setUserTriggeredPlay(true);
-                    if (desktopRuntime) setIsTheaterOpen(true);
+                    setIsTheaterOpen(true);
                     window.scrollTo({ top: 0, behavior: "smooth" });
                   };
 
@@ -1954,7 +1956,7 @@ function App() {
                     <div className="flex flex-wrap gap-1.5">
                       {(ep.parts || []).map((part, pIdx) => {
                         const isPlayingPart =
-                          isSelected && safePartIndex === pIdx && (!desktopRuntime || isTheaterOpen);
+                          isSelected && safePartIndex === pIdx && isTheaterOpen;
                         const dlItem = desktopRuntime
                           ? desktopDownloads.find(
                               (d) =>
@@ -1996,7 +1998,7 @@ function App() {
                                 setSelectedEpId(ep.id);
                                 setPartIndex(pIdx);
                                 setUserTriggeredPlay(true);
-                                if (desktopRuntime) setIsTheaterOpen(true);
+                                setIsTheaterOpen(true);
                                 window.scrollTo({ top: 0, behavior: "smooth" });
                               }}
                               className={cx(
@@ -2328,6 +2330,8 @@ function App() {
               </button>
             </nav>
           </section>
+            </>
+          )}
         </main>
         )}
 
@@ -2520,7 +2524,8 @@ function App() {
             setActivePortal("tv");
             setSelectedEpId(item.episodeId);
             setPartIndex(item.partIndex);
-            if (desktopRuntime) setIsTheaterOpen(true);
+            setUserTriggeredPlay(true);
+            setIsTheaterOpen(true);
             setIsLibraryModalOpen(false);
           }}
           onConfirmAction={setConfirmDialog}

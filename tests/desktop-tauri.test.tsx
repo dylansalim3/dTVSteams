@@ -556,7 +556,7 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
           autoPlayNext: true,
           keepScreenAwake: true,
           defaultHomePage: "tv",
-          precachePercent: 5,
+          precacheEnabled: true,
         };
       }
       if (cmd === "update_desktop_settings") {
@@ -567,7 +567,7 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
           autoPlayNext: true,
           keepScreenAwake: true,
           defaultHomePage: "tv",
-          precachePercent: (args?.patch as Record<string, unknown>)?.precachePercent ?? 5,
+          precacheEnabled: (args?.patch as Record<string, unknown>)?.precacheEnabled ?? true,
         };
       }
       if (cmd === "get_storage_info") {
@@ -601,23 +601,112 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
           brightness: "dark",
           autoPlayNext: true,
           defaultHomePage: "tv",
-          precachePercent: 5,
+          precacheEnabled: true,
         }}
         onUpdateWebSettings={onUpdateMock}
         isDesktopRuntime={true}
       />,
     );
 
-    expect(screen.getByTestId("settings-precache-value").textContent).toBe("5%");
-    const radio25 = screen.getByRole("radio", { name: "25%" });
-    fireEvent.click(radio25);
-    expect(onUpdateMock).toHaveBeenCalledWith({ precachePercent: 25 });
+    expect(screen.getByTestId("settings-precache-toggle").textContent).toContain("已開啟");
+    const precacheSwitch = screen.getByRole("switch", { name: "切換播放預先快取" });
+    fireEvent.click(precacheSwitch);
+    expect(onUpdateMock).toHaveBeenCalledWith({ precacheEnabled: false });
     await waitFor(() => {
       expect(
         invokeMock.mock.calls.some(
           ([cmd, args]) =>
             cmd === "update_desktop_settings" &&
-            (args as { patch?: { precachePercent?: number } })?.patch?.precachePercent === 25,
+            (args as { patch?: { precacheEnabled?: boolean } })?.patch?.precacheEnabled === false,
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("opens part-picker download dialog when clicking player download button in Desktop mode", async () => {
+    const invokeMock = vi.fn(async (cmd: string, _args?: unknown) => {
+      if (cmd === "get_desktop_settings") {
+        return {
+          downloadDir: "C:/Downloads/dTVSteams",
+          themeId: "boardui",
+          brightness: "dark",
+          autoPlayNext: true,
+          keepScreenAwake: true,
+          defaultHomePage: "tv",
+          precachePercent: 5,
+        };
+      }
+      if (cmd === "get_media_server_port") return 45123;
+      if (cmd === "get_user_data") {
+        return { favorites: [], history: [], searchHistory: [] };
+      }
+      if (cmd === "fetch_channel_page") {
+        return {
+          episodes: [
+            {
+              id: "ep-picker-1",
+              title: "綜藝玩很大 2026-11-29 分段下載測試",
+              date: "2026-11-29",
+              url: "https://srgoideas.com/ep-picker-1/",
+              showId: "mr_player",
+              showName: "綜藝玩很大",
+              parts: [
+                { label: "Part 1", url: "https://srgoideas.com/ep-picker-1/" },
+                { label: "Part 2", url: "https://srgoideas.com/ep-picker-1/2/" },
+                { label: "Part 3", url: "https://srgoideas.com/ep-picker-1/3/" },
+              ],
+            },
+          ],
+        };
+      }
+      if (cmd === "enqueue_episode_downloads") return [];
+      if (cmd === "plugin:event|listen") return 1;
+      return [];
+    });
+    (window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: invokeMock,
+      transformCallback: () => 1,
+      metadata: {
+        currentWindow: { label: "main" },
+        currentWebview: { label: "main" },
+      },
+    };
+
+    render(<App />);
+
+    // Open Theater player in Desktop mode by clicking an episode card
+    const cardHeading = await screen.findByText("2026-11-29 分段下載測試");
+    fireEvent.click(cardHeading);
+
+    // Click player-side download button -> should open part-picker dialog instead of immediate single download
+    const playerDownloadBtn = await screen.findByRole("button", { name: "選擇下載分段" });
+    fireEvent.click(playerDownloadBtn);
+
+    const dialog = await screen.findByRole("dialog", { name: "下載集數確認" });
+    expect(dialog.textContent).toContain("Part 1");
+    expect(dialog.textContent).toContain("Part 2");
+    expect(dialog.textContent).toContain("Part 3");
+
+    // Not immediately enqueued until user chooses a part or confirms all
+    expect(
+      invokeMock.mock.calls.some(([cmd]) => cmd === "enqueue_episode_downloads"),
+    ).toBe(false);
+
+    // Click download on Part 2 specifically
+    const partButtons = Array.from(dialog.querySelectorAll("button")).filter(
+      (b) => b.textContent?.trim() === "下載",
+    );
+    expect(partButtons.length).toBe(3);
+    fireEvent.click(partButtons[1]);
+
+    await waitFor(() => {
+      expect(
+        invokeMock.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "enqueue_episode_downloads" &&
+            Array.isArray((args as { partIndices?: number[] })?.partIndices) &&
+            (args as { partIndices?: number[] }).partIndices?.[0] === 1 &&
+            (args as { partIndices?: number[] }).partIndices?.length === 1,
         ),
       ).toBe(true);
     });

@@ -158,6 +158,11 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           size: 0,
           browser_download_url: `https://github.com/${GITHUB_REPO}/releases/latest/download/dTVSteams-release.apk`,
         },
+        {
+          name: "dTVSteams_1.16.0_x64-setup.exe",
+          size: 0,
+          browser_download_url: `https://github.com/${GITHUB_REPO}/releases/latest/download/dTVSteams_1.16.0_x64-setup.exe`,
+        },
       ],
     }),
   );

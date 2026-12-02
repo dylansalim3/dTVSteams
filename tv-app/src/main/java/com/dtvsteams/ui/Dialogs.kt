@@ -980,61 +980,7 @@ object Dialogs {
             addToggle("背景播放 (鎖屏繼續播放音訊)", SettingsManager.backgroundPlay) { SettingsManager.setBackgroundPlay(it) }
             addToggle("播放中保持螢幕常亮", SettingsManager.keepScreenAwake) { SettingsManager.setKeepScreenAwake(it) }
             addToggle("自動連續播放下一段 / 下一集", SettingsManager.autoPlayNext) { SettingsManager.setAutoPlayNext(it) }
-
-            val precacheHeader = TextView(activity).apply {
-                text = "開播前預先快取 (Pre-cache)：${if (SettingsManager.precachePercent == 0) "關閉" else "${SettingsManager.precachePercent}%"}"
-                textSize = 13f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(t.textPrimary)
-                setPadding(0, dp(activity, 4), 0, dp(activity, 6))
-            }
-            container.addView(precacheHeader)
-
-            val precacheRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, 0, 0, dp(activity, 10))
-            }
-            val precacheBtns = mutableMapOf<Int, TextView>()
-            fun refreshPrecacheButtons() {
-                val cur = SettingsManager.precachePercent
-                precacheHeader.text = "開播前預先快取 (Pre-cache)：${if (cur == 0) "關閉" else "${cur}%"}"
-                precacheBtns.forEach { (pct, btn) ->
-                    val selected = pct == cur
-                    btn.setTextColor(TvDrawables.textColorSelector(if (selected) t.onAccent else t.textPrimary, t.onAccent))
-                    btn.background = TvDrawables.focusableButton(
-                        bgColor = if (selected) t.accent else t.surfacePrimary,
-                        borderColor = if (selected) t.accent else t.borderDefault,
-                        focusBgColor = t.accent,
-                        focusBorderColor = Color.WHITE,
-                        radiusPx = dpf(activity, 10f)
-                    )
-                }
-            }
-            SettingsManager.PRECACHE_PRESETS.forEach { pct ->
-                val label = if (pct == 0) "關閉" else "${pct}%"
-                val chip = UiHelpers.makeFocusableButton(
-                    activity,
-                    label,
-                    selected = pct == SettingsManager.precachePercent,
-                    compact = true
-                ) {
-                    SettingsManager.setPrecachePercent(pct)
-                    refreshPrecacheButtons()
-                }.apply {
-                    layoutParams = LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    ).apply {
-                        marginEnd = dp(activity, 6)
-                    }
-                }
-                precacheBtns[pct] = chip
-                precacheRow.addView(chip)
-            }
-            container.addView(HorizontalScrollView(activity).apply {
-                isHorizontalScrollBarEnabled = false
-                addView(precacheRow)
-            })
+            addToggle("播放預先快取 (Pre-cache，減少卡頓)", SettingsManager.precacheEnabled) { SettingsManager.setPrecacheEnabled(it) }
 
             container.addView(UiHelpers.makeSecondaryButton(
                 activity,

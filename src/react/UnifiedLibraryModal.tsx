@@ -332,80 +332,31 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           ? `暫停 ${group.pausedCount}`
           : null;
 
-    if (!isDesktop) {
-      return (
-        <div
-          key={group.episodeId}
-          className="flex items-center justify-between gap-2.5 rounded-xl border border-separator-border bg-background-secondary-default p-2 transition-colors hover:border-border-button-hover"
-        >
-          <button
-            type="button"
-            onClick={() => setSelectedShowId(group.episodeId)}
-            className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-start"
-          >
-            {renderMobileThumbnail({
-              posterUrl: group.posterUrl,
-              title: group.title,
-              bottomBadge: badge,
-            })}
-            <div className="min-w-0 flex-1">
-              <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
-                {group.title}
-              </div>
-              <div className="mt-1 truncate text-caption-1-regular tabular-nums text-text-secondary">
-                {subtitle}
-              </div>
-            </div>
-          </button>
-          <div className="flex shrink-0 items-center gap-0.5">
-            <IconButton
-              size="small"
-              icon={RiDeleteBin6Line}
-              aria-label={`選擇刪除 ${group.title}`}
-              onClick={() =>
-                setDeleteSheetConfig({
-                  title: "選擇要刪除的集數",
-                  subtitle: group.title,
-                  showEpisodeTitle: false,
-                  items: group.items,
-                })
-              }
-            />
-            <IconButton
-              size="small"
-              icon={RiArrowRightSLine}
-              aria-label={`查看 ${group.title} 下載集數`}
-              onClick={() => setSelectedShowId(group.episodeId)}
-            />
-          </div>
-        </div>
-      );
-    }
-
     return (
       <div
         key={group.episodeId}
-        className="group flex flex-col gap-2 rounded-2xl border border-separator-border bg-background-secondary-default p-2.5 transition-colors hover:border-border-button-hover"
+        className="flex items-center justify-between gap-2.5 rounded-xl border border-separator-border bg-background-secondary-default p-2 transition-colors hover:border-border-button-hover"
       >
         <button
           type="button"
           onClick={() => setSelectedShowId(group.episodeId)}
-          className="flex cursor-pointer flex-col gap-2 text-start"
+          className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-start"
         >
-          {renderDesktopPictureThumbnail({
+          {renderMobileThumbnail({
             posterUrl: group.posterUrl,
             title: group.title,
-            topRightBadge: `${group.items.length} 集`,
             bottomBadge: badge,
           })}
-          <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
-            {group.title}
+          <div className="min-w-0 flex-1">
+            <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
+              {group.title}
+            </div>
+            <div className="mt-1 truncate text-caption-1-regular tabular-nums text-text-secondary">
+              {subtitle}
+            </div>
           </div>
         </button>
-        <div className="flex items-center justify-between gap-2">
-          <span className="truncate text-caption-1-regular tabular-nums text-text-secondary">
-            {subtitle}
-          </span>
+        <div className="flex shrink-0 items-center gap-0.5">
           <IconButton
             size="small"
             icon={RiDeleteBin6Line}
@@ -418,6 +369,12 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
                 items: group.items,
               })
             }
+          />
+          <IconButton
+            size="small"
+            icon={RiArrowRightSLine}
+            aria-label={`查看 ${group.title} 下載集數`}
+            onClick={() => setSelectedShowId(group.episodeId)}
           />
         </div>
       </div>
@@ -463,13 +420,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           </Button>
         </div>
 
-        <div
-          className={cx(
-            isDesktop
-              ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
-              : "flex flex-col gap-2",
-          )}
-        >
+        <div className="flex flex-col gap-2">
           {group.items.map((item) => {
             const pct =
               item.totalBytes > 0
@@ -605,61 +556,32 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
               </div>
             );
 
-            if (!isDesktop) {
-              return (
-                <div
-                  key={item.id}
-                  className="flex items-center justify-between gap-2.5 rounded-xl border border-separator-border bg-background-primary-default p-2"
-                >
-                  <button
-                    type="button"
-                    onClick={handlePrimaryTap}
-                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-start"
-                  >
-                    {renderMobileThumbnail({
-                      posterUrl: group.posterUrl,
-                      title: item.partLabel,
-                      progress: item.status === "downloading" ? pct / 100 : null,
-                      centerOverlay: overlayIcon,
-                    })}
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-body-2-medium font-semibold text-text-primary">
-                        {item.partLabel}
-                      </div>
-                      <div className="mt-1 truncate text-caption-1-regular tabular-nums text-text-secondary">
-                        {subtitle}
-                      </div>
-                    </div>
-                  </button>
-                  {actionControls}
-                </div>
-              );
-            }
-
             return (
               <div
                 key={item.id}
-                className="group flex flex-col gap-2 rounded-2xl border border-separator-border bg-background-primary-default p-2.5"
+                className="flex items-center justify-between gap-2.5 rounded-xl border border-separator-border bg-background-primary-default p-2 transition-colors hover:border-border-button-hover"
               >
                 <button
                   type="button"
                   onClick={handlePrimaryTap}
-                  className="flex cursor-pointer flex-col gap-2 text-start"
+                  className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-start"
                 >
-                  {renderDesktopPictureThumbnail({
+                  {renderMobileThumbnail({
                     posterUrl: group.posterUrl,
                     title: item.partLabel,
                     progress: item.status === "downloading" ? pct / 100 : null,
                     centerOverlay: overlayIcon,
                   })}
-                  <div className="truncate text-body-2-medium font-semibold text-text-primary">
-                    {item.partLabel}
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-body-2-medium font-semibold text-text-primary">
+                      {item.partLabel}
+                    </div>
+                    <div className="mt-1 truncate text-caption-1-regular tabular-nums text-text-secondary">
+                      {subtitle}
+                    </div>
                   </div>
                 </button>
-                <div className="truncate text-caption-1-regular tabular-nums text-text-secondary">
-                  {subtitle}
-                </div>
-                <div className="flex justify-end">{actionControls}</div>
+                {actionControls}
               </div>
             );
           })}
@@ -1023,18 +945,21 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           </p>
         ) : (
           <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2 px-1">
+              <RiCheckLine
+                className="size-4 text-[var(--color-accent-foreground)]"
+                aria-hidden="true"
+              />
+              <span className="text-body-2-medium font-semibold tabular-nums text-text-primary">
+                已下載節目清單 ({groupedShows.length})
+              </span>
+            </div>
             {nonEmptySources.map((source) => {
               const bucket = showsBySource.get(source)!;
               return renderCollapsibleSection(
                 source,
                 bucket.length,
-                <div
-                  className={cx(
-                    isDesktop
-                      ? "grid grid-cols-2 gap-3 lg:grid-cols-3"
-                      : "flex flex-col gap-2",
-                  )}
-                >
+                <div className="flex flex-col gap-2">
                   {bucket.map((group) => renderShowGroupItem(group))}
                 </div>,
               );

@@ -229,6 +229,8 @@ describe("Web Download Helpers & Multi-Part Prompt", () => {
       );
 
       const appRender = render(<App />);
+      const part1Chip = await appRender.findByRole("button", { name: /Part 1/ });
+      fireEvent.click(part1Chip);
       await waitFor(() => {
         const appVideo = appRender.container.querySelector("video");
         expect(appVideo?.getAttribute("src") || "").toContain("proxy=true");

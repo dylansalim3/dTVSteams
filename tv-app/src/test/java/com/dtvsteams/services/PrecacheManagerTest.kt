@@ -1,26 +1,20 @@
 package com.dtvsteams.services
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrecacheManagerTest {
     @Test
-    fun settingsDefaultAndClampingWork() {
-        SettingsManager.setPrecachePercent(5)
-        assertEquals(5, SettingsManager.precachePercent)
-        assertEquals(listOf(0, 5, 10, 15, 25, 50), SettingsManager.PRECACHE_PRESETS)
+    fun settingsDefaultAndToggleWork() {
+        assertTrue(SettingsManager.precacheEnabled)
 
-        SettingsManager.setPrecachePercent(25)
-        assertEquals(25, SettingsManager.precachePercent)
+        SettingsManager.setPrecacheEnabled(false)
+        assertFalse(SettingsManager.precacheEnabled)
 
-        SettingsManager.setPrecachePercent(99)
-        assertEquals(50, SettingsManager.precachePercent)
-
-        SettingsManager.setPrecachePercent(-10)
-        assertEquals(0, SettingsManager.precachePercent)
-
-        // Restore default
-        SettingsManager.setPrecachePercent(5)
+        SettingsManager.setPrecacheEnabled(true)
+        assertTrue(SettingsManager.precacheEnabled)
     }
 
     @Test

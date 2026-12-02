@@ -39,7 +39,6 @@ import {
 import {
   DEFAULT_HOME_PAGE_OPTIONS,
   DefaultHomePage,
-  PRECACHE_PERCENT_PRESETS,
   THEME_PAIRS,
   WebSettingsState,
 } from "./themes.js";
@@ -152,10 +151,11 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
     }
   };
 
-  const handlePrecachePercentChange = (precachePercent: number) => {
-    onUpdateWebSettings({ precachePercent });
+  const handleTogglePrecache = () => {
+    const next = !(webSettings.precacheEnabled ?? true);
+    onUpdateWebSettings({ precacheEnabled: next });
     if (isDesktopRuntime) {
-      void desktopUpdateSettings({ precachePercent }).catch(() => {});
+      void desktopUpdateSettings({ precacheEnabled: next }).catch(() => {});
     }
   };
 
@@ -286,45 +286,29 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
 
             <Divider />
 
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-body-2-medium text-text-primary">開播前預先快取 (Pre-cache)</div>
-                  <div className="text-caption-1-regular text-text-secondary">
-                    線上串流播放前先快取至指定百分比，可減少卡頓
-                  </div>
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-body-2-medium text-text-primary">播放預先快取 (Pre-cache)</div>
+                <div className="text-caption-1-regular text-text-secondary">
+                  播放串流時於背景預先快取目前影片，離開播放器、切換劇集或關閉 App 時清除
                 </div>
-                <span
-                  data-testid="settings-precache-value"
-                  className="text-caption-1-semibold tabular-nums text-[var(--color-accent-foreground)]"
-                >
-                  {(webSettings.precachePercent ?? 5) === 0
-                    ? "關閉"
-                    : `${webSettings.precachePercent ?? 5}%`}
-                </span>
               </div>
-              <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-6" role="radiogroup" aria-label="開播前預先快取百分比">
-                {PRECACHE_PERCENT_PRESETS.map((pct) => {
-                  const selected = (webSettings.precachePercent ?? 5) === pct;
-                  return (
-                    <button
-                      key={pct}
-                      type="button"
-                      role="radio"
-                      aria-checked={selected}
-                      onClick={() => handlePrecachePercentChange(pct)}
-                      className={cx(
-                        "cursor-pointer rounded-xl border px-2.5 py-1.5 text-center text-caption-1-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-                        selected
-                          ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                          : "border-separator-border bg-background-secondary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
-                      )}
-                    >
-                      {pct === 0 ? "關閉" : `${pct}%`}
-                    </button>
-                  );
-                })}
-              </div>
+              <button
+                type="button"
+                role="switch"
+                data-testid="settings-precache-toggle"
+                aria-checked={webSettings.precacheEnabled ?? true}
+                aria-label="切換播放預先快取"
+                onClick={handleTogglePrecache}
+                className={cx(
+                  "shrink-0 cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                  (webSettings.precacheEnabled ?? true)
+                    ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                    : "border-separator-border bg-background-secondary-default text-text-secondary",
+                )}
+              >
+                {(webSettings.precacheEnabled ?? true) ? "已開啟" : "已關閉"}
+              </button>
             </div>
 
             <Divider />

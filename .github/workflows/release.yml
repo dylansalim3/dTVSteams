@@ -381,6 +381,21 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
 
+      - name: Upload Desktop Installers as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dTVSteams-v${{ needs.release-please.outputs.version }}-${{ runner.os }}
+          path: |
+            src-tauri/target/**/release/bundle/nsis/*.exe
+            src-tauri/target/**/release/bundle/msi/*.msi
+            src-tauri/target/**/release/bundle/dmg/*.dmg
+            src-tauri/target/**/release/bundle/macos/*.app.tar.gz
+            src-tauri/target/**/release/bundle/appimage/*.AppImage
+            src-tauri/target/**/release/bundle/deb/*.deb
+            src-tauri/target/**/release/bundle/rpm/*.rpm
+          if-no-files-found: warn
+          retention-days: 30
+
   deploy-web:
     name: Deploy Web (Cloudflare Pages on Web Changes)
     needs: release-please

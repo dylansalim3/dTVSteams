@@ -194,12 +194,13 @@ void main() {
       expect(find.text('播放時保持螢幕常亮 (防止休眠)'), findsOneWidget);
       expect(find.text('自動連續播放下一段 / 下一集'), findsOneWidget);
 
-      // Verify switches are toggled on by default (background play, keep awake, auto play next)
-      expect(find.byType(Switch), findsNWidgets(3));
+      // Verify switches are toggled on by default (background play, keep awake, auto play next, precache)
+      expect(find.byType(Switch), findsNWidgets(4));
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
       expect(switches[0].value, isTrue);
       expect(switches[1].value, isTrue);
       expect(switches[2].value, isTrue);
+      expect(switches[3].value, isTrue);
 
       // Scroll and tap to toggle background play off
       await tester.ensureVisible(find.byType(Switch).first);
@@ -370,16 +371,14 @@ void main() {
       expect(find.byType(DubokuScreen), findsOneWidget);
     });
 
-    test('SettingsManager precachePercent defaults to 5 and clamps 0..50', () async {
+    test('SettingsManager precacheEnabled defaults to true and toggles cleanly', () async {
       final manager = SettingsManager();
       manager.resetForTesting();
-      expect(manager.precachePercent, 5);
-      await manager.setPrecachePercent(25);
-      expect(manager.precachePercent, 25);
-      await manager.setPrecachePercent(120);
-      expect(manager.precachePercent, 50);
-      await manager.setPrecachePercent(-10);
-      expect(manager.precachePercent, 0);
+      expect(manager.precacheEnabled, true);
+      await manager.setPrecacheEnabled(false);
+      expect(manager.precacheEnabled, false);
+      await manager.setPrecacheEnabled(true);
+      expect(manager.precacheEnabled, true);
       manager.resetForTesting();
     });
 

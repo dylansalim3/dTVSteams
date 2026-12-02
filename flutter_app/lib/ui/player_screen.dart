@@ -128,12 +128,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   bool _completionCleanupShownForThisPart = false;
   DateTime? _bufferingStartTime;
 
-  // Pre-cache before playback state
-  bool _isPrecaching = false;
-  bool _precacheBypassed = false;
-  int _precacheTargetPct = 0;
-  int _precacheCachedPct = 0;
-
   // TV remote / D-pad focus nodes
   final FocusNode _playerSurfaceFocusNode = FocusNode(debugLabel: 'player_surface');
   final FocusNode _centerPlayPauseFocusNode = FocusNode(debugLabel: 'player_center_play_pause');
@@ -743,54 +737,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     return ((maxEnd.inMilliseconds * 100) / duration.inMilliseconds).round().clamp(0, 100);
   }
 
-  Future<void> _waitForPrecache(VideoPlayerController controller, int targetPct) async {
-    if (!mounted || _isExiting || targetPct <= 0) return;
-    setState(() {
-      _isPrecaching = true;
-      _precacheBypassed = false;
-      _precacheTargetPct = targetPct;
-      _precacheCachedPct = _computeBufferedPercent(
-        controller.value.buffered,
-        controller.value.duration,
-      );
-    });
-
-    final startTime = DateTime.now();
-    var lastGrowthTime = startTime;
-    var lastMaxBufferedMs = -1;
-
-    while (mounted && !_isExiting && _isPrecaching && !_precacheBypassed) {
-      final dur = controller.value.duration;
-      final buffered = controller.value.buffered;
-      var maxMs = 0;
-      for (final r in buffered) {
-        if (r.end.inMilliseconds > maxMs) maxMs = r.end.inMilliseconds;
-      }
-      if (maxMs > lastMaxBufferedMs) {
-        lastMaxBufferedMs = maxMs;
-        lastGrowthTime = DateTime.now();
-      }
-      final pct = _computeBufferedPercent(buffered, dur);
-      if (pct != _precacheCachedPct && mounted) {
-        setState(() => _precacheCachedPct = pct);
-      }
-
-      final now = DateTime.now();
-      final reachedTarget = pct >= targetPct;
-      final stalledAtCap = maxMs > 0 && now.difference(lastGrowthTime) >= const Duration(seconds: 4);
-      final unknownDurationReady = dur <= Duration.zero && now.difference(startTime) >= const Duration(seconds: 2);
-      final safetyTimeout = now.difference(startTime) >= const Duration(seconds: 20);
-      if (reachedTarget || stalledAtCap || unknownDurationReady || safetyTimeout) {
-        break;
-      }
-      await Future.delayed(const Duration(milliseconds: 250));
-    }
-
-    if (mounted) {
-      setState(() => _isPrecaching = false);
-    }
-  }
-
   Future<void> _initPlayerForPart(int partIndex, {bool forceLiveResolve = true}) async {
     _osdTimer?.cancel();
     final oldController = _controller;
@@ -801,10 +747,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _isLoading = true;
       _errorMessage = null;
       _showOsd = true;
-      _isPrecaching = false;
-      _precacheBypassed = false;
-      _precacheTargetPct = 0;
-      _precacheCachedPct = 0;
     });
 
     if (oldController != null) {
@@ -979,23 +921,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         return;
       }
 
-      // Pre-cache online stream up to configured percentage before starting playback
-      final targetPct = _settingsManager.precachePercent.clamp(0, 50);
-      if (targetPct > 0) {
-        await _waitForPrecache(controller, targetPct);
-        if (!mounted || _isExiting) {
-          await controller.dispose();
-          return;
-        }
-      }
-
+      // Non-blocking: start playback immediately and buffer ahead in background when enabled.
       await controller.play();
 
       if (mounted) {
         setState(() {
           _controller = controller;
           _isLoading = false;
-          _isPrecaching = false;
           _isAutoAdvancing = false;
         });
         _startEntrySkipIntroTimer();
@@ -1530,9 +1462,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   @override
   void dispose() {
     _isExiting = true;
-    _isPrecaching = false;
-    _precacheBypassed = true;
-    _precacheCachedPct = 0;
     _autoPipActive = false;
     appRouteObserver.unsubscribe(this);
     AppSystemUi.restoreNormalChrome();
@@ -1700,59 +1629,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   onChanged: (val) => _settingsManager.setAutoPlayNext(val),
                                 ),
                                 const Divider(color: Colors.white12, height: 1),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          const Expanded(
-                                            child: Text(
-                                              '開播前預先快取 (Pre-cache)',
-                                              style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600),
-                                            ),
-                                          ),
-                                          Text(
-                                            _settingsManager.precachePercent == 0
-                                                ? '關閉'
-                                                : '${_settingsManager.precachePercent}%',
-                                            style: const TextStyle(
-                                              color: Color(0xFFE50914),
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.bold,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 6,
-                                        children: SettingsManager.precachePresets.map((pct) {
-                                          final selected = _settingsManager.precachePercent == pct;
-                                          return ChoiceChip(
-                                            label: Text(
-                                              pct == 0 ? '關閉' : '$pct%',
-                                              style: TextStyle(
-                                                color: selected ? Colors.white : Colors.white70,
-                                                fontSize: 12,
-                                                fontWeight: selected ? FontWeight.bold : FontWeight.normal,
-                                              ),
-                                            ),
-                                            selected: selected,
-                                            selectedColor: const Color(0xFFE50914),
-                                            backgroundColor: Colors.white10,
-                                            side: BorderSide(color: selected ? const Color(0xFFE50914) : Colors.white24),
-                                            visualDensity: VisualDensity.compact,
-                                            materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                            onSelected: (_) => _settingsManager.setPrecachePercent(pct),
-                                          );
-                                        }).toList(),
-                                      ),
-                                    ],
-                                  ),
+                                CompactSwitchTile(
+                                  title: '播放預先快取 (Pre-cache)',
+                                  subtitle: '線上串流播放時於背景預先快取後續片段，關閉或切換集數時自動清除快取',
+                                  titleColor: Colors.white,
+                                  subtitleColor: Colors.white60,
+                                  value: _settingsManager.precacheEnabled,
+                                  onChanged: (val) => _settingsManager.setPrecacheEnabled(val),
                                 ),
                                 const Divider(color: Colors.white12, height: 1),
                                 ListTile(
@@ -2524,7 +2407,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         ? 100
         : (isInitialized
             ? _computeBufferedPercent(controller.value.buffered, duration)
-            : _precacheCachedPct);
+            : 0);
     final isCurPartDownloading = currentPart != null &&
         _downloadManager.isDownloading(_currentEpisode.id, currentPart.label,
             showId: _currentEpisode.showId, title: _currentEpisode.title);
@@ -2590,40 +2473,19 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                   Center(
                     child: _isAudioOnlyMode
                         ? _buildRadioPlayerView(controller)
-                        : (_isPrecaching || !isInitialized
-                            ? (_isLoading || _isPrecaching
+                        : (!isInitialized
+                            ? (_isLoading
                                 ? Column(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
                                       const CircularProgressIndicator(color: Color(0xFFE50914)),
                                       const SizedBox(height: 16),
-                                      Text(
-                                        _isPrecaching
-                                            ? '正在預先快取：$_precacheCachedPct% / $_precacheTargetPct%'
-                                            : '正在連線即時串流... (Connecting live stream)',
-                                        key: const ValueKey('player_precache_status'),
+                                      const Text(
+                                        '正在連線即時串流... (Connecting live stream)',
+                                        key: ValueKey('player_precache_status'),
                                         textAlign: TextAlign.center,
-                                        style: const TextStyle(color: Colors.white70, fontSize: 13),
+                                        style: TextStyle(color: Colors.white70, fontSize: 13),
                                       ),
-                                      if (_isPrecaching) ...[
-                                        const SizedBox(height: 14),
-                                        ElevatedButton.icon(
-                                          key: const ValueKey('player_precache_skip_btn'),
-                                          style: ElevatedButton.styleFrom(
-                                            backgroundColor: const Color(0xFFE50914),
-                                            foregroundColor: Colors.white,
-                                            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                                          ),
-                                          onPressed: () {
-                                            setState(() {
-                                              _precacheBypassed = true;
-                                              _isPrecaching = false;
-                                            });
-                                          },
-                                          icon: const Icon(Icons.play_arrow, size: 18),
-                                          label: const Text('立即播放', style: TextStyle(fontWeight: FontWeight.bold)),
-                                        ),
-                                      ],
                                     ],
                                   )
                                 : Container(color: Colors.black))
@@ -3215,7 +3077,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                             border: Border.all(color: Colors.white24),
                                           ),
                                           child: Text(
-                                            '已快取 $cachedPercent%',
+                                            isLocalPlayback || _settingsManager.precacheEnabled
+                                                ? '已快取 $cachedPercent%'
+                                                : '預先快取：關閉',
                                             style: const TextStyle(
                                               color: Colors.white,
                                               fontSize: 11,
