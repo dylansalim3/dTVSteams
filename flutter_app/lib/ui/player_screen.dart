@@ -29,6 +29,8 @@ enum VideoScaleMode {
   stretch, // 拉伸 (Stretch / Fill)
 }
 
+enum _VerticalDragTarget { none, brightness, volume }
+
 class NativePlayerScreen extends StatefulWidget {
   final CatalogEpisode episode;
   final int initialPartIndex;
@@ -44,6 +46,31 @@ class NativePlayerScreen extends StatefulWidget {
     this.playlist,
     @visibleForTesting this.testController,
   });
+
+  static String format12HourClock(DateTime dt) {
+    final period = dt.hour >= 12 ? 'PM' : 'AM';
+    final hour12 = dt.hour % 12 == 0 ? 12 : dt.hour % 12;
+    final minute = dt.minute.toString().padLeft(2, '0');
+    return '$hour12:$minute $period';
+  }
+
+  /// Excludes system edge-swipe gutters (top status bar pull-down, right/left nav bar reveal,
+  /// bottom gesture bar) so revealing native system bars never adjusts brightness or volume.
+  static bool isInVerticalAdjustmentZone(
+    Offset pos,
+    Size viewportSize, {
+    EdgeInsets systemInsets = EdgeInsets.zero,
+  }) {
+    if (viewportSize.width <= 0 || viewportSize.height <= 0) return false;
+    final topGuard = math.max(48.0, systemInsets.top + 32.0);
+    final bottomGuard = math.max(40.0, systemInsets.bottom + 28.0);
+    final leftGuard = math.max(36.0, systemInsets.left + 28.0);
+    final rightGuard = math.max(48.0, systemInsets.right + 32.0);
+    return pos.dy >= topGuard &&
+        pos.dy <= viewportSize.height - bottomGuard &&
+        pos.dx >= leftGuard &&
+        pos.dx <= viewportSize.width - rightGuard;
+  }
 
   @override
   State<NativePlayerScreen> createState() => _NativePlayerScreenState();
@@ -86,8 +113,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   bool _showBrightnessHud = false;
   bool _showVolumeHud = false;
   Timer? _hudFadeTimer;
+  Timer? _clockTimer;
+  String _clockText = NativePlayerScreen.format12HourClock(DateTime.now());
   bool _isVerticalDragging = false;
-  bool _isDragLeft = false;
+  _VerticalDragTarget _dragTarget = _VerticalDragTarget.none;
   double _dragStartY = 0;
   double _dragStartValue = 0;
 
@@ -306,6 +335,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     });
     _initPlayerForPart(_currentPartIndex);
     _focusOsdEntryIfTv();
+    _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || _isExiting) return;
+      final next = NativePlayerScreen.format12HourClock(DateTime.now());
+      if (next != _clockText) {
+        setState(() => _clockText = next);
+      }
+    });
   }
 
   CatalogEpisode? get _nextEpisode {
@@ -1371,6 +1407,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _playbackBridge.stopBackgroundPlay();
     _playbackBridge.setScreenBrightness(-1.0);
     _hudFadeTimer?.cancel();
+    _clockTimer?.cancel();
     _settingsManager.removeListener(_onSettingsUpdate);
     _sleepTimerManager.removeListener(_onSleepTimerUpdate);
     if (_sleepTimerManager.onExpired == _onSleepTimerExpired) {
@@ -1847,12 +1884,29 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _isPinching = false;
     final pos = details.localFocalPoint;
     _dragStartY = pos.dy;
-    _isDragLeft = pos.dx < viewportSize.width * 0.45;
     _isVerticalDragging = false;
+    _dragTarget = _VerticalDragTarget.none;
 
-    if (_isDragLeft) {
+    final mq = MediaQuery.of(context);
+    final systemInsets = EdgeInsets.fromLTRB(
+      math.max(mq.padding.left, mq.viewPadding.left),
+      math.max(mq.padding.top, mq.viewPadding.top),
+      math.max(mq.padding.right, mq.viewPadding.right),
+      math.max(mq.padding.bottom, mq.viewPadding.bottom),
+    );
+    if (!NativePlayerScreen.isInVerticalAdjustmentZone(
+      pos,
+      viewportSize,
+      systemInsets: systemInsets,
+    )) {
+      return;
+    }
+
+    if (pos.dx < viewportSize.width * 0.45) {
+      _dragTarget = _VerticalDragTarget.brightness;
       _dragStartValue = _currentBrightness;
     } else if (pos.dx > viewportSize.width * 0.55) {
+      _dragTarget = _VerticalDragTarget.volume;
       _dragStartValue = _currentVolume;
     }
   }
@@ -1896,6 +1950,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       return;
     }
 
+    if (_dragTarget == _VerticalDragTarget.none) {
+      return;
+    }
+
     final deltaY = _dragStartY - details.localFocalPoint.dy;
     if (!_isVerticalDragging && deltaY.abs() < 10) {
       return;
@@ -1908,7 +1966,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     final change = deltaY / (viewportSize.height > 0 ? viewportSize.height * 0.65 : 400);
     final newValue = (_dragStartValue + change).clamp(0.0, 1.0);
 
-    if (_isDragLeft) {
+    if (_dragTarget == _VerticalDragTarget.brightness) {
       _currentBrightness = newValue;
       _playbackBridge.setScreenBrightness(newValue);
       _showBrightnessHud = true;
@@ -1941,6 +1999,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _resetHudFadeTimer();
     }
     _isVerticalDragging = false;
+    _dragTarget = _VerticalDragTarget.none;
   }
 
   void _resetZoomHudTimer() {
@@ -1974,6 +2033,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }) {
     return IgnorePointer(
       child: AnimatedOpacity(
+        key: ValueKey(isLeft ? 'player_brightness_hud' : 'player_volume_hud'),
         duration: const Duration(milliseconds: 200),
         opacity: (isLeft ? _showBrightnessHud : _showVolumeHud) ? 1.0 : 0.0,
         child: Container(
@@ -2832,6 +2892,21 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     );
 
                                     final secondaryActions = <Widget>[
+                                      if (isLandscape)
+                                        Padding(
+                                          key: const ValueKey('player_osd_clock'),
+                                          padding: const EdgeInsets.only(right: 6),
+                                          child: Text(
+                                            _clockText,
+                                            style: const TextStyle(
+                                              color: Colors.white70,
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w600,
+                                              fontFeatures: [FontFeature.tabularFigures()],
+                                            ),
+                                          ),
+                                        ),
+
                                       // Download Button in OSD
                                       TvFocusableIconButton(
                                         tooltip: isCurPartDownloaded

@@ -6,6 +6,7 @@ import React from "react";
 import { render, screen, fireEvent } from "@testing-library/react";
 import {
   VideoJs10Player,
+  format12HourClock,
   getStoredResume,
   saveStoredResume,
   clearStoredResume,
@@ -139,5 +140,30 @@ describe("Video.js v10 React Implementation (https://videojs.org/docs/guides/ins
     expect(demoSource).not.toContain("LATEST_APK_RELEASE_URL");
     expect(demoSource).not.toContain("返回經典網頁版");
     expect(demoSource.toLowerCase()).not.toContain("1080p");
+  });
+
+  it("formats 12-hour clock and renders it to the left of the theater download button", () => {
+    expect(format12HourClock(new Date(2026, 11, 3, 0, 5))).toBe("12:05 AM");
+    expect(format12HourClock(new Date(2026, 11, 3, 9, 4))).toBe("9:04 AM");
+    expect(format12HourClock(new Date(2026, 11, 3, 12, 0))).toBe("12:00 PM");
+    expect(format12HourClock(new Date(2026, 11, 3, 14, 48))).toBe("2:48 PM");
+
+    const { container } = render(
+      <VideoJs10Player
+        src="https://example.com/clock-test.m3u8"
+        title="Clock Test Episode"
+        theaterMode
+        onTriggerDownload={() => {}}
+      />,
+    );
+
+    const clockEl = screen.getByTestId("player-osd-clock");
+    const dlBtn = container.querySelector('button[aria-label="選擇下載分段"]');
+    expect(clockEl).not.toBeNull();
+    expect(dlBtn).not.toBeNull();
+    // Ensure clock node immediately precedes download button in the top action bar
+    expect(
+      clockEl.compareDocumentPosition(dlBtn!) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 });

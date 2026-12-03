@@ -19,6 +19,7 @@ import 'package:dtvsteams/ui/show_channel_icon.dart';
 class _TrackingVideoPlayerController extends VideoPlayerController {
   int playCalls = 0;
   int pauseCalls = 0;
+  double? lastVolume;
 
   _TrackingVideoPlayerController()
       : super.networkUrl(
@@ -56,6 +57,12 @@ class _TrackingVideoPlayerController extends VideoPlayerController {
 
   @override
   Future<void> setPlaybackSpeed(double speed) async {}
+
+  @override
+  Future<void> setVolume(double volume) async {
+    lastVolume = volume;
+    value = value.copyWith(volume: volume);
+  }
 }
 
 void main() {
@@ -754,6 +761,114 @@ void main() {
       expect(find.image(AssetImage(ShowChannels.allStars.iconAsset)), findsOneWidget);
       expect(find.textContaining('⚡'), findsNothing);
       expect(find.textContaining('🏆'), findsNothing);
+    });
+
+    testWidgets('Landscape OSD shows 12h clock left of download button and edge swipes do not adjust volume/brightness',
+        (WidgetTester tester) async {
+      expect(NativePlayerScreen.format12HourClock(DateTime(2026, 12, 3, 0, 5)), '12:05 AM');
+      expect(NativePlayerScreen.format12HourClock(DateTime(2026, 12, 3, 9, 4)), '9:04 AM');
+      expect(NativePlayerScreen.format12HourClock(DateTime(2026, 12, 3, 12, 0)), '12:00 PM');
+      expect(NativePlayerScreen.format12HourClock(DateTime(2026, 12, 3, 14, 48)), '2:48 PM');
+
+      // Pure zone check with nav/status bar gutters
+      const viewport = Size(840, 390);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(140, 16), viewport), isFalse);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(820, 200), viewport), isFalse);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(12, 200), viewport), isFalse);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(200, 375), viewport), isFalse);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(140, 200), viewport), isTrue);
+      expect(NativePlayerScreen.isInVerticalAdjustmentZone(const Offset(660, 200), viewport), isTrue);
+
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_clock_and_swipe/',
+        title: '綜藝玩很大 Clock & Swipe Zone Test',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_clock_and_swipe/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_clock_and_swipe/1'),
+        ],
+      );
+
+      // Portrait hides player OSD clock (system status bar already provides it)
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(390, 840)),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('player_osd_clock')), findsNothing);
+
+      // Landscape shows 12-hour clock cleanly on the left side of download button
+      tester.view.physicalSize = const Size(840, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(840, 390)),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final clockFinder = find.byKey(const ValueKey('player_osd_clock'));
+      final downloadFinder = find.byTooltip('下載此分段');
+      expect(clockFinder, findsOneWidget);
+      expect(downloadFinder, findsOneWidget);
+      expect(tester.getCenter(clockFinder).dx, lessThan(tester.getCenter(downloadFinder).dx));
+
+      double brightnessOpacity() => tester
+          .widget<AnimatedOpacity>(find.byKey(const ValueKey('player_brightness_hud')))
+          .opacity;
+      double volumeOpacity() => tester
+          .widget<AnimatedOpacity>(find.byKey(const ValueKey('player_volume_hud')))
+          .opacity;
+
+      expect(brightnessOpacity(), 0.0);
+      expect(volumeOpacity(), 0.0);
+
+      // Swipe from very top (y=12) or very right edge (x=820) or center deadzone (x=420) must NOT show HUD
+      await tester.dragFrom(const Offset(140, 12), const Offset(0, 120));
+      await tester.pump();
+      expect(brightnessOpacity(), 0.0);
+      expect(volumeOpacity(), 0.0);
+
+      await tester.dragFrom(const Offset(820, 200), const Offset(0, -120));
+      await tester.pump();
+      expect(brightnessOpacity(), 0.0);
+      expect(volumeOpacity(), 0.0);
+
+      await tester.dragFrom(const Offset(420, 200), const Offset(0, -120));
+      await tester.pump();
+      expect(brightnessOpacity(), 0.0);
+      expect(volumeOpacity(), 0.0);
+
+      // Swipe inside left & right active zones DOES adjust brightness & volume
+      await tester.dragFrom(const Offset(140, 220), const Offset(0, -120));
+      await tester.pump();
+      expect(brightnessOpacity(), 1.0);
+      expect(volumeOpacity(), 0.0);
+
+      await tester.dragFrom(const Offset(660, 220), const Offset(0, -120));
+      await tester.pump();
+      expect(volumeOpacity(), 1.0);
+      expect(brightnessOpacity(), 0.0);
+
+      // Let HUD fade timers complete before test teardown
+      await tester.pump(const Duration(seconds: 2));
     });
   });
 }

@@ -63,6 +63,9 @@ import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.services.BackgroundAudioService
 import com.dtvsteams.services.DownloadManager
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import com.dtvsteams.services.FavoritesManager
 import com.dtvsteams.services.MediaPrecacheManager
 import com.dtvsteams.services.PlaybackHistoryManager
@@ -142,6 +145,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleText: TextView
     private lateinit var partBadgeText: TextView
     private lateinit var favBtn: TextView
+    private lateinit var clockText: TextView
     private lateinit var downloadBtn: TextView
     private lateinit var audioBtn: TextView
     private lateinit var timerBtn: TextView
@@ -199,7 +203,16 @@ class PlayerActivity : AppCompatActivity() {
     private val progressTickRunnable = object : Runnable {
         override fun run() {
             updateProgressUi()
+            updateClockText()
             mainHandler.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun updateClockText() {
+        if (!::clockText.isInitialized) return
+        val formatted = SimpleDateFormat("h:mm a", Locale.US).format(Date())
+        if (clockText.text != formatted) {
+            clockText.text = formatted
         }
     }
 
@@ -516,6 +529,17 @@ class PlayerActivity : AppCompatActivity() {
         favBtn = UiHelpers.makeFocusableButton(this, "♡ 收藏", compact = true) {
             FavoritesManager.toggleFavorite(currentEpisode)
         }
+        clockText = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(0xFFD4D4D4.toInt())
+            fontFeatureSettings = "tnum"
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(this@PlayerActivity, 8)
+                marginEnd = dp(this@PlayerActivity, 2)
+            }
+        }
+        updateClockText()
         downloadBtn = UiHelpers.makeFocusableButton(this, "⬇ 下載", compact = true) {
             mainHandler.removeCallbacks(osdHideRunnable)
             Dialogs.showDownloadPickerDialog(this, currentEpisode)
@@ -569,7 +593,7 @@ class PlayerActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        listOf(favBtn, downloadBtn, audioBtn, timerBtn, shareBtn, settingsBtn, lockBtn).forEach { topActionRow.addView(it) }
+        listOf(favBtn, clockText, downloadBtn, audioBtn, timerBtn, shareBtn, settingsBtn, lockBtn).forEach { topActionRow.addView(it) }
         topBar.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             isFocusable = false

@@ -37,6 +37,14 @@ import { desktopSetKeepScreenAwake, desktopToggleMiniMode, isTauri } from "./pla
 
 const PLAYBACK_SPEEDS = [1.0, 1.25, 1.5, 2.0] as const;
 
+export function format12HourClock(date: Date = new Date()): string {
+  const hours = date.getHours();
+  const period = hours >= 12 ? "PM" : "AM";
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const minute = String(date.getMinutes()).padStart(2, "0");
+  return `${hour12}:${minute} ${period}`;
+}
+
 const ASPECT_MODES = [
   { id: "fit", label: "適中 Fit", objectFit: "contain" as const },
   { id: "fill", label: "填滿 Fill", objectFit: "cover" as const },
@@ -249,6 +257,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [skipIntroDismissed, setSkipIntroDismissed] = useState<boolean>(false);
 
   const [isScreenLocked, setIsScreenLocked] = useState<boolean>(false);
+  const [clockText, setClockText] = useState<string>(() => format12HourClock());
   const [isAudioOnlyMode, setIsAudioOnlyMode] = useState<boolean>(false);
   const [isMiniPinned, setIsMiniPinned] = useState<boolean>(false);
   const [isWebPipActive, setIsWebPipActive] = useState<boolean>(false);
@@ -609,6 +618,17 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       }
     };
   }, [isPlaying, keepScreenAwake]);
+
+  // Live 12-hour player header clock (refreshes every 15s, updates on minute ticks)
+  useEffect(() => {
+    const syncClock = () => {
+      const next = format12HourClock();
+      setClockText((prev) => (prev === next ? prev : next));
+    };
+    syncClock();
+    const timer = setInterval(syncClock, 15000);
+    return () => clearInterval(timer);
+  }, []);
 
   // OS MediaSession metadata & transport controls (macOS Now Playing / Windows SMTC / Linux MPRIS)
   useEffect(() => {
@@ -1301,6 +1321,12 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
+            <span
+              data-testid="player-osd-clock"
+              className="hidden items-center pe-1.5 text-caption-1-semibold tabular-nums text-text-secondary md:inline-flex [@media(orientation:landscape)]:inline-flex"
+            >
+              {clockText}
+            </span>
             {onTriggerDownload ? (
               <button
                 type="button"
