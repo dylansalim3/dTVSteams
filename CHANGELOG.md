@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.21.0](https://github.com/dylansalim3/dTVSteams/compare/v1.20.4...v1.21.0) (2026-12-03)
+
+
+### Features
+
+* **player:** add landscape 12h clock & system-bar swipe edge guards ([9707813](https://github.com/dylansalim3/dTVSteams/commit/97078131d61051c11334170c999b0b80227ca364))
+
 ## [1.20.4](https://github.com/dylansalim3/dTVSteams/compare/v1.20.3...v1.20.4) (2026-12-03)
 
 
