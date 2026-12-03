@@ -245,6 +245,11 @@ const EpisodePictureImg: React.FC<EpisodePictureImgProps> = ({ episode, alt }) =
       src={fallbackSrc}
       alt={alt}
       referrerPolicy="no-referrer"
+      onError={(e) => {
+        if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+          e.currentTarget.src = "./media/thumb-default.svg";
+        }
+      }}
       className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
     />
   );
@@ -2484,9 +2489,16 @@ function App() {
                           : "border-separator-border bg-background-primary-default hover:border-border-button-hover",
                       )}
                     >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-2lg border border-separator-border bg-background-tertiary-default text-lg">
-                        {ch.emoji}
-                      </span>
+                      <img
+                        src={ch.poster || "./media/thumb-default.svg"}
+                        alt={ch.name}
+                        onError={(e) => {
+                          if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+                            e.currentTarget.src = "./media/thumb-default.svg";
+                          }
+                        }}
+                        className="size-9 shrink-0 rounded-2lg border border-separator-border bg-background-tertiary-default object-cover"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span className="text-body-medium font-semibold text-text-primary">

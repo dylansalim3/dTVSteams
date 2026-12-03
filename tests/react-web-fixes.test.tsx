@@ -1005,6 +1005,30 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     }
   });
 
+  it("wires VideoSkin CSS variables and part chip to active theme accent tokens instead of hardcoded rose/red", () => {
+    const { container } = render(
+      <VideoJs10Player
+        src="./media/sample-part1.mp4"
+        episodeId="https://srgoideas.com/theme-skin-test/"
+        partIndex={0}
+        partLabel="Part 1"
+        theaterMode
+        episodeTitle="綜藝玩很大 主題測試"
+        onExitTheater={() => {}}
+      />,
+    );
+
+    const mediaSkin = container.querySelector(".media-skin") as HTMLElement | null;
+    expect(mediaSkin).toBeTruthy();
+    expect(mediaSkin!.style.getPropertyValue("--media-primary")).toBe("var(--color-accent-500)");
+    expect(mediaSkin!.style.getPropertyValue("--media-accent")).toBe("var(--color-accent-500)");
+    expect(mediaSkin!.style.getPropertyValue("--media-primary-foreground")).toBe("var(--color-text-on-accent)");
+
+    const partChip = screen.getByText("Part 1");
+    expect(partChip.className).toContain("border-accent-500/40");
+    expect(partChip.className).not.toContain("bg-status-rose-background");
+  });
+
   it("pre-caches in background while playing without blocking, shows cached % below player, and respects off toggle", () => {
     const playMock = vi.fn(async () => {});
     const { container, rerender } = render(

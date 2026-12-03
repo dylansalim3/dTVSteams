@@ -97,6 +97,7 @@ class TvPictureEpisodeCard extends StatelessWidget {
                       rawPoster,
                       fit: BoxFit.cover,
                       errorBuilder: (_, _, _) => _ShowArtworkBackdrop(
+                        showId: showId,
                         showEmoji: showEmoji,
                         showName: showName,
                         date: episode.date,
@@ -105,6 +106,7 @@ class TvPictureEpisodeCard extends StatelessWidget {
                     )
                   else
                     _ShowArtworkBackdrop(
+                      showId: showId,
                       showEmoji: showEmoji,
                       showName: showName,
                       date: episode.date,
@@ -422,12 +424,14 @@ class TvPictureEpisodeCard extends StatelessWidget {
 }
 
 class _ShowArtworkBackdrop extends StatelessWidget {
+  final String showId;
   final String showEmoji;
   final String showName;
   final String date;
   final String location;
 
   const _ShowArtworkBackdrop({
+    this.showId = '',
     required this.showEmoji,
     required this.showName,
     required this.date,
@@ -436,22 +440,32 @@ class _ShowArtworkBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final assetPath = ShowChannels.getShowAsset(showId) ?? ShowChannels.defaultThumbAsset;
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppColors.accent.withValues(alpha: 0.34),
-            AppColors.surfacePrimary,
-            AppColors.canvas,
-          ],
-        ),
-      ),
+      color: AppColors.canvas,
       child: Stack(
         fit: StackFit.expand,
         children: [
-          CustomPaint(painter: _DiagonalBeamsPainter(accent: AppColors.accent)),
+          Image.asset(
+            assetPath,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => Image.asset(
+              ShowChannels.defaultThumbAsset,
+              fit: BoxFit.cover,
+            ),
+          ),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  Colors.black.withValues(alpha: 0.12),
+                  Colors.black.withValues(alpha: 0.72),
+                ],
+              ),
+            ),
+          ),
           Padding(
             padding: const EdgeInsets.all(AppSpacing.md),
             child: Column(
@@ -484,34 +498,4 @@ class _ShowArtworkBackdrop extends StatelessWidget {
       ),
     );
   }
-}
-
-class _DiagonalBeamsPainter extends CustomPainter {
-  final Color accent;
-  const _DiagonalBeamsPainter({required this.accent});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p1 = Paint()..color = accent.withValues(alpha: 0.10);
-    final path1 = Path()
-      ..moveTo(-20, size.height)
-      ..lineTo(size.width * 0.36, 0)
-      ..lineTo(size.width * 0.48, 0)
-      ..lineTo(size.width * 0.10, size.height)
-      ..close();
-    canvas.drawPath(path1, p1);
-
-    final p2 = Paint()..color = Colors.white.withValues(alpha: 0.04);
-    final path2 = Path()
-      ..moveTo(size.width * 0.62, size.height)
-      ..lineTo(size.width, size.height * 0.18)
-      ..lineTo(size.width, size.height * 0.34)
-      ..lineTo(size.width * 0.72, size.height)
-      ..close();
-    canvas.drawPath(path2, p2);
-  }
-
-  @override
-  bool shouldRepaint(covariant _DiagonalBeamsPainter oldDelegate) =>
-      accent != oldDelegate.accent;
 }

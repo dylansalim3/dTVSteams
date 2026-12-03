@@ -6,6 +6,7 @@ class ShowChannel {
   final String englishName;
   final String categorySlug;
   final String iconEmoji;
+  final String iconAsset;
   final String tagline;
   final List<CatalogEpisode> fallbackEpisodes;
 
@@ -15,6 +16,7 @@ class ShowChannel {
     required this.englishName,
     required this.categorySlug,
     required this.iconEmoji,
+    required this.iconAsset,
     required this.tagline,
     this.fallbackEpisodes = const [],
   });
@@ -34,6 +36,7 @@ class ShowChannels {
     englishName: 'Mr. Player',
     categorySlug: '綜藝玩很大',
     iconEmoji: '🔥',
+    iconAsset: 'assets/media/shows/mr_player.jpg',
     tagline: '憲哥領軍・黃黑兩隊命運對決',
     fallbackEpisodes: [
       CatalogEpisode(
@@ -85,6 +88,7 @@ class ShowChannels {
     englishName: 'The Hunger Games',
     categorySlug: '飢餓遊戲',
     iconEmoji: '⚡',
+    iconAsset: 'assets/media/shows/hunger_games.jpg',
     tagline: '飢餓指數對決・爭奪充飢美食與獎金',
     fallbackEpisodes: [
       CatalogEpisode(
@@ -136,6 +140,7 @@ class ShowChannels {
     englishName: 'All Star Sports Day',
     categorySlug: '全明星運動會',
     iconEmoji: '🏆',
+    iconAsset: 'assets/media/shows/all_stars.jpg',
     tagline: '紅藍巔峰對決・挑戰體育競技極限',
     fallbackEpisodes: [
       CatalogEpisode(
@@ -167,6 +172,7 @@ class ShowChannels {
     englishName: 'Super Ent.',
     categorySlug: '小明星大跟班',
     iconEmoji: '⭐',
+    iconAsset: 'assets/media/shows/super_ent.jpg',
     tagline: '憲哥與Sandy・麻辣爆笑娛樂話題',
     fallbackEpisodes: [
       CatalogEpisode(
@@ -196,6 +202,7 @@ class ShowChannels {
     englishName: '11 O\'Clock Hot Shop',
     categorySlug: '11點熱吵店',
     iconEmoji: '🌶️',
+    iconAsset: 'assets/media/shows/hot_shop.jpg',
     tagline: '沈玉琳與Melody・生活辛辣話題爆笑開講',
     fallbackEpisodes: [
       CatalogEpisode(
@@ -228,6 +235,15 @@ class ShowChannels {
   ];
 
   static ShowChannel get defaultChannel => mrPlayer;
+
+  static const String defaultThumbAsset = 'assets/media/thumb_default.png';
+
+  static String? getShowAsset(String showId) {
+    for (final c in all) {
+      if (c.id == showId) return c.iconAsset;
+    }
+    return null;
+  }
 
   static ShowChannel findById(String id) {
     return all.firstWhere((c) => c.id == id, orElse: () => defaultChannel);

@@ -1415,10 +1415,9 @@ class _DubokuVodCard extends StatelessWidget {
   }
 
   Widget _posterPlaceholder() {
-    return Container(
-      color: AppColors.surfaceSunken,
-      alignment: Alignment.center,
-      child: Icon(Icons.movie_outlined, size: 32, color: AppColors.textTertiary),
+    return Image.asset(
+      'assets/media/thumb_default.png',
+      fit: BoxFit.cover,
     );
   }
 }

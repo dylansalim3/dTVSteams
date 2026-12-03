@@ -2,13 +2,19 @@ package com.dtvsteams.ui
 
 import android.Manifest
 import android.app.AlertDialog
+import android.app.PendingIntent
 import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -29,7 +35,9 @@ import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
 import androidx.annotation.OptIn
+import androidx.annotation.RequiresApi
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -84,6 +92,11 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_EPISODE_JSON = "extra_episode_json"
         private const val EXTRA_PART_INDEX = "extra_part_index"
         private const val EXTRA_PLAYLIST_JSON = "extra_playlist_json"
+        private const val ACTION_TV_PIP_CONTROL = "com.dtvsteams.ACTION_TV_PIP_CONTROL"
+        private const val EXTRA_PIP_CONTROL_TYPE = "pip_control_type"
+        private const val PIP_CONTROL_PLAY_PAUSE = 1
+        private const val PIP_CONTROL_REWIND = 2
+        private const val PIP_CONTROL_FORWARD = 3
 
         fun createIntent(
             context: Context,
@@ -162,6 +175,7 @@ class PlayerActivity : AppCompatActivity() {
     private var requestedNotifThisSession = false
     private var currentIsLocalPlayback = false
     private var currentCachedPct = 0
+    private var pipActionReceiver: BroadcastReceiver? = null
 
     private val osdHideRunnable = Runnable { if (showOsd && !isScreenLocked) hideOsd() }
     private val skipIntroHideRunnable = Runnable {
@@ -227,6 +241,7 @@ class PlayerActivity : AppCompatActivity() {
         }
         FavoritesManager.addListener(favoritesListener)
         DownloadManager.addListener(downloadsListener)
+        registerPipActionReceiver()
 
         initPlayerForPart(currentPartIndex)
     }
@@ -534,7 +549,10 @@ class PlayerActivity : AppCompatActivity() {
         }
         val settingsBtn = UiHelpers.makeFocusableButton(this, "⚙ 設定", compact = true) {
             mainHandler.removeCallbacks(osdHideRunnable)
-            Dialogs.showSettingsAndUpdateDialog(this, lifecycleScope, { applyKeepScreenOn() })
+            Dialogs.showSettingsAndUpdateDialog(this, lifecycleScope, {
+                applyKeepScreenOn()
+                applyPlayerTheme()
+            })
         }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(this@PlayerActivity, 6)
@@ -582,7 +600,7 @@ class PlayerActivity : AppCompatActivity() {
             text = "已快取 0%"
             textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(t.accent)
+            setTextColor(UiHelpers.accentOnDark(t))
             setPadding(dp(this@PlayerActivity, 8), dp(this@PlayerActivity, 2), dp(this@PlayerActivity, 8), dp(this@PlayerActivity, 2))
             background = TvDrawables.pill(0x26FFFFFF, t.borderDefault, dpf(this@PlayerActivity, 8f))
             layoutParams = LinearLayout.LayoutParams(
@@ -592,6 +610,7 @@ class PlayerActivity : AppCompatActivity() {
                 marginStart = dp(this@PlayerActivity, 8)
             }
         }
+        val seekAccent = UiHelpers.accentOnDark(t)
         seekBar = SeekBar(this).apply {
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(this@PlayerActivity, 8)
@@ -599,6 +618,10 @@ class PlayerActivity : AppCompatActivity() {
             }
             max = 1000
             isFocusable = true
+            progressTintList = ColorStateList.valueOf(seekAccent)
+            thumbTintList = ColorStateList.valueOf(seekAccent)
+            secondaryProgressTintList = ColorStateList.valueOf(0x66FFFFFF)
+            progressBackgroundTintList = ColorStateList.valueOf(0x33FFFFFF)
             setOnKeyListener { _, keyCode, event ->
                 if (event.action == KeyEvent.ACTION_DOWN &&
                     (keyCode == KeyEvent.KEYCODE_DPAD_LEFT || keyCode == KeyEvent.KEYCODE_DPAD_RIGHT)
@@ -705,6 +728,28 @@ class PlayerActivity : AppCompatActivity() {
 
     private fun currentPart(): CatalogPart? =
         currentEpisode.parts.getOrNull(currentPartIndex)
+
+    private fun applyPlayerTheme() {
+        val t = SettingsManager.activeTheme
+        val accentDark = UiHelpers.accentOnDark(t)
+        if (::seekBar.isInitialized) {
+            seekBar.progressTintList = ColorStateList.valueOf(accentDark)
+            seekBar.thumbTintList = ColorStateList.valueOf(accentDark)
+        }
+        if (::cachedPctBadge.isInitialized) {
+            cachedPctBadge.setTextColor(accentDark)
+        }
+        if (::loadingLayer.isInitialized && loadingLayer.childCount > 0) {
+            val pb = loadingLayer.getChildAt(0) as? ProgressBar
+            pb?.indeterminateTintList = ColorStateList.valueOf(accentDark)
+        }
+        if (::autoPlayHud.isInitialized) {
+            autoPlayHud.background = TvDrawables.pill(0xE6171717.toInt(), t.accent, dpf(this, 14f))
+        }
+        if (::autoPlayCountdownTxt.isInitialized) {
+            autoPlayCountdownTxt.setTextColor(t.accentForeground)
+        }
+    }
 
     private fun updateHeaderUi() {
         val part = currentPart()
@@ -1311,24 +1356,79 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun registerPipActionReceiver() {
+        unregisterPipActionReceiver()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_TV_PIP_CONTROL) return
+                when (intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, 0)) {
+                    PIP_CONTROL_REWIND -> seekRelative(-10)
+                    PIP_CONTROL_FORWARD -> seekRelative(10)
+                    PIP_CONTROL_PLAY_PAUSE -> togglePlayPause()
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            this,
+            receiver,
+            IntentFilter(ACTION_TV_PIP_CONTROL),
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        pipActionReceiver = receiver
+    }
+
+    private fun unregisterPipActionReceiver() {
+        runCatching { pipActionReceiver?.let { unregisterReceiver(it) } }
+        pipActionReceiver = null
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipRemoteAction(controlType: Int, iconRes: Int, title: String): RemoteAction {
+        val intent = Intent(ACTION_TV_PIP_CONTROL).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_PIP_CONTROL_TYPE, controlType)
+        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingIntent = PendingIntent.getBroadcast(this, controlType, intent, flags)
+        return RemoteAction(Icon.createWithResource(this, iconRes), title, title, pendingIntent)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipParams(): PictureInPictureParams {
+        val isPlaying = exoPlayer?.isPlaying == true
+        val playPauseAction = buildPipRemoteAction(
+            PIP_CONTROL_PLAY_PAUSE,
+            if (isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play,
+            if (isPlaying) "暫停" else "播放"
+        )
+        val actions = if (maxNumPictureInPictureActions >= 3) {
+            listOf(
+                buildPipRemoteAction(PIP_CONTROL_REWIND, android.R.drawable.ic_media_rew, "倒轉 10 秒"),
+                playPauseAction,
+                buildPipRemoteAction(PIP_CONTROL_FORWARD, android.R.drawable.ic_media_ff, "快進 10 秒")
+            )
+        } else {
+            listOf(playPauseAction)
+        }
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .setActions(actions)
+            .build()
+    }
+
     private fun enterPip() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
         ) {
             hideOsd()
-            val params = PictureInPictureParams.Builder()
-                .setAspectRatio(Rational(16, 9))
-                .build()
-            enterPictureInPictureMode(params)
+            enterPictureInPictureMode(buildPipParams())
         }
     }
 
     private fun updatePipParams() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && isInPictureInPictureMode) {
             runCatching {
-                setPictureInPictureParams(
-                    PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-                )
+                setPictureInPictureParams(buildPipParams())
             }
         }
     }
@@ -1517,6 +1617,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        unregisterPipActionReceiver()
         SleepTimerManager.removeListener(sleepTimerListener)
         SleepTimerManager.onExpired = null
         FavoritesManager.removeListener(favoritesListener)

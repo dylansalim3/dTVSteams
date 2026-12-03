@@ -8,6 +8,8 @@ import 'package:dtvsteams/services/favorites_manager.dart';
 import 'package:dtvsteams/services/playback_bridge.dart';
 import 'package:dtvsteams/services/playback_history_manager.dart';
 import 'package:dtvsteams/services/settings_manager.dart';
+import 'package:dtvsteams/services/tv_mode_service.dart';
+import 'package:dtvsteams/ui/app_tokens.dart';
 import 'package:dtvsteams/ui/player_screen.dart';
 
 class _TrackingVideoPlayerController extends VideoPlayerController {
@@ -62,6 +64,7 @@ void main() {
     setUp(() {
       playbackCalls.clear();
       SettingsManager().resetForTesting();
+      DeviceProfile().setTvOverrideForTest(false);
       PlaybackBridge().resetForTesting();
       FavoritesManager().clearAll();
       PlaybackHistoryManager().clearForTesting();
@@ -70,11 +73,13 @@ void main() {
           .setMockMethodCallHandler(playbackChannel, (MethodCall call) async {
         playbackCalls.add(call);
         if (call.method == 'getScreenBrightness') return 0.5;
+        if (call.method == 'isAndroidTv') return false;
         return true;
       });
     });
 
     tearDown(() {
+      DeviceProfile().setTvOverrideForTest(null);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(playbackChannel, null);
     });
@@ -274,6 +279,248 @@ void main() {
 
       // Let 900ms HUD fade timer complete cleanly
       await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('NativePlayerScreen slider and active part button follow active non-red theme accent',
+        (WidgetTester tester) async {
+      SettingsManager().resetForTesting(themeId: 'claude', themeBrightness: Brightness.dark);
+      AppColors.setThemeById('claude', brightness: Brightness.dark);
+      final expectedAccent = AppColors.accent;
+      expect(expectedAccent, const Color(0xFFD97757));
+
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_theme_player/',
+        title: '綜藝玩很大 主題配色測試',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_theme_player/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_theme_player/1'),
+          CatalogPart(label: 'Part 2', url: 'https://srgoideas.com/ep_theme_player/2'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: ep,
+          initialPartIndex: 0,
+          testController: controller,
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final slider = tester.widget<Slider>(find.byType(Slider));
+      final sliderTheme = SliderTheme.of(tester.element(find.byWidget(slider)));
+      expect(sliderTheme.activeTrackColor, expectedAccent);
+      expect(sliderTheme.thumbColor, expectedAccent);
+
+      final part1Text = tester.widget<Text>(find.text('Part 1'));
+      expect(part1Text.style?.color, AppColors.onAccent);
+    });
+
+    testWidgets('PiP RemoteAction rewind and forward seek 10s and autoPip follows SettingsManager toggle',
+        (WidgetTester tester) async {
+      const pipChannel = MethodChannel('com.dtvsteams.dtvsteams/pip');
+      final List<MethodCall> pipCalls = [];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pipChannel, (MethodCall call) async {
+        pipCalls.add(call);
+        if (call.method == 'isPipSupported') return true;
+        return true;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pipChannel, null);
+      });
+
+      SettingsManager().resetForTesting(autoPip: true);
+
+      final controller = _TrackingVideoPlayerController();
+      controller.value = controller.value.copyWith(
+        position: const Duration(seconds: 40),
+        duration: const Duration(minutes: 20),
+      );
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_pip_seek_auto/',
+        title: '綜藝玩很大 PiP Rewind/Forward & AutoPiP Test',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_pip_seek_auto/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_pip_seek_auto/1'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: ep,
+          initialPartIndex: 0,
+          testController: controller,
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Default ON -> native setAutoPip(enabled: true)
+      final autoPipTrueCalls = pipCalls
+          .where((c) => c.method == 'setAutoPip' && c.arguments['enabled'] == true)
+          .toList();
+      expect(autoPipTrueCalls, isNotEmpty);
+
+      // Rewind & Fast-Forward PiP actions dispatch -10s / +10s
+      Future<void> dispatchPipAction(String action) async {
+        await TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .handlePlatformMessage(
+          'com.dtvsteams.dtvsteams/pip',
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('onPipAction', action),
+          ),
+          (_) {},
+        );
+      }
+
+      await dispatchPipAction('forward');
+      await tester.pump();
+      expect(controller.value.position, const Duration(seconds: 50));
+
+      await dispatchPipAction('rewind');
+      await tester.pump();
+      expect(controller.value.position, const Duration(seconds: 40));
+
+      // Turning off autoPip via SettingsManager immediately syncs setAutoPip(enabled: false)
+      SettingsManager().resetForTesting(autoPip: false);
+      await tester.pump();
+      final autoPipFalseCalls = pipCalls
+          .where((c) => c.method == 'setAutoPip' && c.arguments['enabled'] == false)
+          .toList();
+      expect(autoPipFalseCalls, isNotEmpty);
+    });
+
+    testWidgets(
+        'Screen lock removes center unlock button, blocks brightness/volume swipe, and requires 2s hold on side lock button',
+        (WidgetTester tester) async {
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_lock_hold/',
+        title: '綜藝玩很大 Lock Screen Test',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_lock_hold/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_lock_hold/1'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: ep,
+          initialPartIndex: 0,
+          testController: controller,
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Lock screen via top bar lock button
+      await tester.tap(find.byIcon(Icons.lock_open_rounded).first);
+      await tester.pump(const Duration(milliseconds: 250));
+
+      // Center unlock button is completely removed; side lock button is visible
+      expect(find.text('點擊解鎖螢幕'), findsNothing);
+      expect(find.byKey(const ValueKey('player_side_lock_button')), findsOneWidget);
+
+      // Swiping left (brightness) and right (volume) while locked must NOT adjust brightness/volume or show HUD
+      final size = tester.getSize(find.byType(NativePlayerScreen));
+      await tester.dragFrom(
+        Offset(size.width * 0.2, size.height * 0.6),
+        const Offset(0, -140),
+      );
+      await tester.pump();
+      expect(find.text('亮度'), findsNothing);
+
+      await tester.dragFrom(
+        Offset(size.width * 0.8, size.height * 0.6),
+        const Offset(0, -140),
+      );
+      await tester.pump();
+      expect(find.text('音量'), findsNothing);
+
+      // Quick tap (< 2s) on side lock button does NOT unlock
+      final sideBtnCenter = tester.getCenter(find.byKey(const ValueKey('player_side_lock_button')));
+      final shortTap = await tester.startGesture(sideBtnCenter, pointer: 51);
+      await tester.pump(const Duration(milliseconds: 300));
+      await shortTap.up();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('player_side_lock_button')), findsOneWidget);
+      expect(find.textContaining('螢幕已解鎖'), findsNothing);
+
+      // Hold side lock button for 2 full seconds unlocks and restores OSD
+      final holdGesture = await tester.startGesture(sideBtnCenter, pointer: 52);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.byKey(const ValueKey('player_unlock_hold_progress')), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 1950));
+      await holdGesture.up();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(find.textContaining('螢幕已解鎖'), findsOneWidget);
+      expect(find.byKey(const ValueKey('player_side_lock_button')), findsNothing);
+      expect(find.byIcon(Icons.lock_open_rounded), findsWidgets);
+    });
+
+    testWidgets('Landscape top OSD removes excessive top SafeArea padding while portrait preserves it',
+        (WidgetTester tester) async {
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_landscape_safearea/',
+        title: '綜藝玩很大 SafeArea Landscape Test',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_landscape_safearea/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_landscape_safearea/1'),
+        ],
+      );
+
+      // Landscape: width > height -> top SafeArea is disabled & compact 4px top padding used
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(
+          size: Size(840, 390),
+          padding: EdgeInsets.only(top: 32, left: 44),
+        ),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final landscapeHeader = find.byKey(const ValueKey('player_top_osd_header'));
+      final landscapeSafeArea = tester.widget<SafeArea>(
+        find.descendant(of: landscapeHeader, matching: find.byType(SafeArea)),
+      );
+      expect(landscapeSafeArea.top, isFalse);
+
+      // Portrait: width <= height -> top SafeArea remains enabled
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(
+          size: Size(390, 840),
+          padding: EdgeInsets.only(top: 44),
+        ),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final portraitSafeArea = tester.widget<SafeArea>(
+        find.descendant(
+          of: find.byKey(const ValueKey('player_top_osd_header')),
+          matching: find.byType(SafeArea),
+        ),
+      );
+      expect(portraitSafeArea.top, isTrue);
     });
   });
 }

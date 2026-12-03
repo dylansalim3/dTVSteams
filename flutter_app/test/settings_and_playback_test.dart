@@ -46,6 +46,7 @@ void main() {
       final manager = SettingsManager();
       manager.resetForTesting();
       expect(manager.backgroundPlay, isTrue);
+      expect(manager.autoPip, isTrue);
       expect(manager.keepScreenAwake, isTrue);
       expect(manager.defaultHomePage, DefaultHomePage.tvShows);
     });
@@ -61,19 +62,23 @@ void main() {
       expect(manager.backgroundPlay, isFalse);
       expect(notifyCount, 1);
 
+      await manager.setAutoPip(false);
+      expect(manager.autoPip, isFalse);
+      expect(notifyCount, 2);
+
       await manager.setKeepScreenAwake(false);
       expect(manager.keepScreenAwake, isFalse);
-      expect(notifyCount, 2);
+      expect(notifyCount, 3);
 
       // Re-setting to same value does not notify needlessly
       await manager.setBackgroundPlay(false);
-      expect(notifyCount, 2);
+      expect(notifyCount, 3);
 
       // Brightness mode switching updates activeTheme counterpart and notifies
       expect(manager.themeBrightness, Brightness.dark);
       expect(manager.isDarkMode, isTrue);
       await manager.setThemeId('claude');
-      expect(notifyCount, 3);
+      expect(notifyCount, 4);
       expect(manager.activeTheme.brightness, Brightness.dark);
 
       await manager.setThemeBrightness(Brightness.light);
@@ -81,20 +86,20 @@ void main() {
       expect(manager.isDarkMode, isFalse);
       expect(manager.activeTheme.id, 'claude');
       expect(manager.activeTheme.brightness, Brightness.light);
-      expect(notifyCount, 4);
+      expect(notifyCount, 5);
 
       await manager.toggleThemeBrightness();
       expect(manager.themeBrightness, Brightness.dark);
       expect(manager.activeTheme.brightness, Brightness.dark);
-      expect(notifyCount, 5);
+      expect(notifyCount, 6);
 
       await manager.setDefaultHomePage(DefaultHomePage.kubb);
       expect(manager.defaultHomePage, DefaultHomePage.kubb);
-      expect(notifyCount, 6);
+      expect(notifyCount, 7);
 
       await manager.setDefaultHomePage(DefaultHomePage.duboku);
       expect(manager.defaultHomePage, DefaultHomePage.duboku);
-      expect(notifyCount, 7);
+      expect(notifyCount, 8);
     });
   });
 
@@ -191,23 +196,31 @@ void main() {
 
       expect(find.text('播放偏好設定 (Settings)'), findsOneWidget);
       expect(find.text('背景播放 (鎖定螢幕繼續播放音訊)'), findsOneWidget);
+      expect(find.text('切換應用自動進入畫中畫 (Auto PiP)'), findsOneWidget);
       expect(find.text('播放時保持螢幕常亮 (防止休眠)'), findsOneWidget);
       expect(find.text('自動連續播放下一段 / 下一集'), findsOneWidget);
 
-      // Verify switches are toggled on by default (background play, keep awake, auto play next, precache)
-      expect(find.byType(Switch), findsNWidgets(4));
+      // Verify switches are toggled on by default (background play, auto pip, keep awake, auto play next, precache)
+      expect(find.byType(Switch), findsNWidgets(5));
       final switches = tester.widgetList<Switch>(find.byType(Switch)).toList();
       expect(switches[0].value, isTrue);
       expect(switches[1].value, isTrue);
       expect(switches[2].value, isTrue);
       expect(switches[3].value, isTrue);
+      expect(switches[4].value, isTrue);
 
-      // Scroll and tap to toggle background play off
+      // Scroll and tap to toggle background play and auto-PiP off
       await tester.ensureVisible(find.byType(Switch).first);
       await tester.pumpAndSettle();
       await tester.tap(find.byType(Switch).first);
       await tester.pumpAndSettle();
       expect(settingsManager.backgroundPlay, isFalse);
+
+      await tester.ensureVisible(find.byKey(const Key('settings_auto_pip_switch')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('settings_auto_pip_switch')));
+      await tester.pumpAndSettle();
+      expect(settingsManager.autoPip, isFalse);
 
       // Default homepage selector renders all 4 pages and updates SettingsManager
       await tester.ensureVisible(find.byKey(const ValueKey('default_home_kubb')));

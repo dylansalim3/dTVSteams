@@ -24,6 +24,7 @@ export interface ShowChannelMeta {
   name: string;
   englishName: string;
   emoji: string;
+  poster: string;
   tagline: string;
   fallbackEpisodes: EpisodeItem[];
 }
@@ -47,6 +48,7 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
     name: "綜藝玩很大",
     englishName: "Mr. Player",
     emoji: "🔥",
+    poster: "./media/shows/mr_player.jpg",
     tagline: "憲哥領軍・黃黑兩隊命運對決",
     fallbackEpisodes: [
       {
@@ -70,6 +72,7 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
     name: "飢餓遊戲",
     englishName: "The Hunger Games",
     emoji: "⚡",
+    poster: "./media/shows/hunger_games.jpg",
     tagline: "飢餓指數對決・爭奪充飢美食與獎金",
     fallbackEpisodes: [
       {
@@ -93,6 +96,7 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
     name: "全明星運動會",
     englishName: "All Star Sports Day",
     emoji: "🏆",
+    poster: "./media/shows/all_stars.jpg",
     tagline: "紅藍巔峰對決・挑戰體育競技極限",
     fallbackEpisodes: [
       {
@@ -116,6 +120,7 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
     name: "小明星大跟班",
     englishName: "Super Ent.",
     emoji: "⭐",
+    poster: "./media/shows/super_ent.jpg",
     tagline: "憲哥與Sandy・麻辣爆笑娛樂話題",
     fallbackEpisodes: [
       {
@@ -138,6 +143,7 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
     name: "11點熱吵店",
     englishName: "11 O'Clock Hot Shop",
     emoji: "🌶️",
+    poster: "./media/shows/hot_shop.jpg",
     tagline: "沈玉琳與Melody・生活辛辣話題爆笑開講",
     fallbackEpisodes: [
       {

@@ -225,7 +225,21 @@ export function resolveEpisodePictureUrl(ep: {
   if (candidate && candidate !== "./media/thumb-default.svg") {
     return candidate;
   }
-  return buildEpisodeThumbnailDataUrl(ep);
+  const source = detectMediaSource({
+    showId: ep.showId,
+    episodeId: ep.id,
+    showName: ep.showName,
+  });
+  if (source === "tv") {
+    const ch = detectShowChannel({
+      id: ep.id,
+      title: ep.title,
+      showId: ep.showId,
+      showName: ep.showName,
+    });
+    if (ch.poster) return ch.poster;
+  }
+  return "./media/thumb-default.svg";
 }
 
 export interface UnifiedFavoriteEntry {

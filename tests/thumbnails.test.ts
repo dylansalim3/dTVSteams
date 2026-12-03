@@ -51,8 +51,16 @@ describe("Episode Thumbnails System Integrity", () => {
     expect(svg).toContain("1080P HD");
   });
 
-  it("provides reliable fallback thumbnail thumb-default.svg in public", () => {
+  it("provides reliable fallback thumbnail thumb-default.svg and scraped TV show icons in public", () => {
     const defaultThumb = path.resolve(__dirname, "../public/media/thumb-default.svg");
     expect(fs.existsSync(defaultThumb)).toBe(true);
+    const defaultSvg = fs.readFileSync(defaultThumb, "utf-8");
+    expect(defaultSvg).toContain("#DCDCDC");
+
+    for (const sid of ["mr_player", "hunger_games", "all_stars", "super_ent", "hot_shop"]) {
+      const iconPath = path.resolve(__dirname, `../public/media/shows/${sid}.jpg`);
+      expect(fs.existsSync(iconPath), `Show icon missing: ${iconPath}`).toBe(true);
+      expect(fs.statSync(iconPath).size).toBeGreaterThan(5000);
+    }
   });
 });

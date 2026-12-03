@@ -590,8 +590,16 @@ object Dialogs {
                     )
                     isFocusable = true
                     isClickable = true
+                    addView(android.widget.ImageView(activity).apply {
+                        setImageResource(ShowChannels.getDrawableRes(ch.id))
+                        scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                        clipToOutline = true
+                        layoutParams = LinearLayout.LayoutParams(dp(activity, 34), dp(activity, 34)).apply {
+                            marginEnd = dp(activity, 12)
+                        }
+                    })
                     addView(TextView(activity).apply {
-                        text = "${ch.iconEmoji}  ${ch.name}"
+                        text = ch.name
                         textSize = 15f
                         setTypeface(null, Typeface.BOLD)
                         isDuplicateParentStateEnabled = true

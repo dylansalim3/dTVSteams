@@ -397,6 +397,14 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                               ),
                               Divider(color: AppColors.borderSubtle, height: 1),
                               CompactSwitchTile(
+                                key: const Key('settings_auto_pip_switch'),
+                                title: '切換應用自動進入畫中畫 (Auto PiP)',
+                                subtitle: '觀看影片切換至其他應用程式時，自動縮為畫中畫小視窗',
+                                value: _settingsManager.autoPip,
+                                onChanged: (val) => _settingsManager.setAutoPip(val),
+                              ),
+                              Divider(color: AppColors.borderSubtle, height: 1),
+                              CompactSwitchTile(
                                 title: '播放時保持螢幕常亮 (防止休眠)',
                                 subtitle: '影片播放中螢幕不會因逾時自動變暗或關閉',
                                 value: _settingsManager.keepScreenAwake,

@@ -291,19 +291,28 @@ Future<void> showUnifiedChannelPicker({
                                       Container(
                                         width: 38,
                                         height: 38,
-                                        alignment: Alignment.center,
+                                        clipBehavior: Clip.antiAlias,
                                         decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? AppColors.accent.withValues(alpha: 0.22)
-                                              : AppColors.surfacePrimary,
+                                          color: AppColors.surfacePrimary,
                                           borderRadius: BorderRadius.circular(AppRadius.control),
                                           border: Border.all(
                                             color: isSelected
-                                                ? AppColors.accent.withValues(alpha: 0.45)
+                                                ? AppColors.accent.withValues(alpha: 0.55)
                                                 : AppColors.borderSubtle,
                                           ),
                                         ),
-                                        child: Text(ch.iconEmoji, style: const TextStyle(fontSize: 18)),
+                                        child: Image.asset(
+                                          ch.iconAsset,
+                                          width: 38,
+                                          height: 38,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => Image.asset(
+                                            ShowChannels.defaultThumbAsset,
+                                            width: 38,
+                                            height: 38,
+                                            fit: BoxFit.cover,
+                                          ),
+                                        ),
                                       ),
                                       const SizedBox(width: AppSpacing.md + 2),
                                       Expanded(

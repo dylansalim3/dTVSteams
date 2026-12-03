@@ -41,6 +41,8 @@ class MainActivity : FlutterActivity() {
     private val EXTRA_CONTROL_TYPE = "control_type"
     private val CONTROL_TYPE_PLAY = 1
     private val CONTROL_TYPE_PAUSE = 2
+    private val CONTROL_TYPE_REWIND = 3
+    private val CONTROL_TYPE_FORWARD = 4
 
     private var pipChannel: MethodChannel? = null
     private var updateChannel: MethodChannel? = null
@@ -51,6 +53,7 @@ class MainActivity : FlutterActivity() {
     private var pendingDirResult: MethodChannel.Result? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = false
+    private var suppressNextUserLeaveAutoPip: Boolean = false
     private var pipActionReceiver: BroadcastReceiver? = null
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
@@ -132,6 +135,7 @@ class MainActivity : FlutterActivity() {
                                 data = Uri.parse("package:$packageName")
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                            suppressNextUserLeaveAutoPip = true
                             startActivity(intent)
                             result.success(true)
                         } else {
@@ -142,6 +146,7 @@ class MainActivity : FlutterActivity() {
                             val intent = Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                            suppressNextUserLeaveAutoPip = true
                             startActivity(intent)
                             result.success(true)
                         } catch (ex: Exception) {
@@ -214,6 +219,7 @@ class MainActivity : FlutterActivity() {
                             grantUriPermission(targetPkg, contentUri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
 
+                        suppressNextUserLeaveAutoPip = true
                         startActivity(installIntent)
                         result.success(true)
                     } catch (e: Exception) {
@@ -230,6 +236,7 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        suppressNextUserLeaveAutoPip = true
                         startActivity(intent)
                         result.success(true)
                     } catch (e: Exception) {
@@ -340,6 +347,7 @@ class MainActivity : FlutterActivity() {
                                 data = Uri.parse("package:$packageName")
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                            suppressNextUserLeaveAutoPip = true
                             startActivity(intent)
                             result.success(true)
                         } else {
@@ -354,6 +362,7 @@ class MainActivity : FlutterActivity() {
                             val intent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
                                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                             }
+                            suppressNextUserLeaveAutoPip = true
                             startActivity(intent)
                             result.success(true)
                         } catch (ex: Exception) {
@@ -389,6 +398,7 @@ class MainActivity : FlutterActivity() {
                         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                         }
+                        suppressNextUserLeaveAutoPip = true
                         startActivityForResult(intent, REQUEST_CODE_PICK_DIR)
                     } catch (e: Exception) {
                         pendingDirResult = null
@@ -418,6 +428,7 @@ class MainActivity : FlutterActivity() {
                         val chooser = Intent.createChooser(shareIntent, title).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        suppressNextUserLeaveAutoPip = true
                         startActivity(chooser)
                         result.success(true)
                     } catch (e: Exception) {
@@ -452,6 +463,7 @@ class MainActivity : FlutterActivity() {
                         val chooser = Intent.createChooser(shareIntent, title).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        suppressNextUserLeaveAutoPip = true
                         startActivity(chooser)
                         result.success(true)
                     } catch (e: Exception) {
@@ -492,6 +504,7 @@ class MainActivity : FlutterActivity() {
                         val chooser = Intent.createChooser(shareIntent, title).apply {
                             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                         }
+                        suppressNextUserLeaveAutoPip = true
                         startActivity(chooser)
                         result.success(true)
                     } catch (e: Exception) {
@@ -558,6 +571,7 @@ class MainActivity : FlutterActivity() {
                                     data = Uri.parse("package:$packageName")
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
+                                suppressNextUserLeaveAutoPip = true
                                 startActivity(intent)
                             }
                             result.success(true)
@@ -566,6 +580,7 @@ class MainActivity : FlutterActivity() {
                                 val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
                                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                                 }
+                                suppressNextUserLeaveAutoPip = true
                                 startActivity(fallback)
                                 result.success(true)
                             } catch (ex: Exception) {
@@ -655,6 +670,8 @@ class MainActivity : FlutterActivity() {
                 val actionName = when (controlType) {
                     CONTROL_TYPE_PAUSE -> "pause"
                     CONTROL_TYPE_PLAY -> "play"
+                    CONTROL_TYPE_REWIND -> "rewind"
+                    CONTROL_TYPE_FORWARD -> "forward"
                     else -> "togglePlayPause"
                 }
                 pipChannel?.invokeMethod("onPipAction", actionName)
@@ -677,14 +694,7 @@ class MainActivity : FlutterActivity() {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
-    private fun buildPlayPauseRemoteAction(isPlaying: Boolean): RemoteAction {
-        val controlType = if (isPlaying) CONTROL_TYPE_PAUSE else CONTROL_TYPE_PLAY
-        val iconRes = if (isPlaying) {
-            android.R.drawable.ic_media_pause
-        } else {
-            android.R.drawable.ic_media_play
-        }
-        val title = if (isPlaying) "暫停" else "播放"
+    private fun buildRemoteAction(controlType: Int, iconRes: Int, title: String): RemoteAction {
         val intent = Intent(ACTION_PIP_CONTROL).apply {
             setPackage(packageName)
             putExtra(EXTRA_CONTROL_TYPE, controlType)
@@ -700,10 +710,28 @@ class MainActivity : FlutterActivity() {
     }
 
     @RequiresApi(Build.VERSION_CODES.O)
+    private fun buildPipActions(isPlaying: Boolean): List<RemoteAction> {
+        val playPauseAction = if (isPlaying) {
+            buildRemoteAction(CONTROL_TYPE_PAUSE, android.R.drawable.ic_media_pause, "暫停")
+        } else {
+            buildRemoteAction(CONTROL_TYPE_PLAY, android.R.drawable.ic_media_play, "播放")
+        }
+        val maxActions = maxNumPictureInPictureActions
+        if (maxActions >= 3) {
+            return listOf(
+                buildRemoteAction(CONTROL_TYPE_REWIND, android.R.drawable.ic_media_rew, "倒轉 10 秒"),
+                playPauseAction,
+                buildRemoteAction(CONTROL_TYPE_FORWARD, android.R.drawable.ic_media_ff, "快進 10 秒")
+            )
+        }
+        return listOf(playPauseAction)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.O)
     private fun buildPipParams(): PictureInPictureParams {
         val builder = PictureInPictureParams.Builder()
             .setAspectRatio(Rational(16, 9))
-            .setActions(listOf(buildPlayPauseRemoteAction(pipIsPlaying)))
+            .setActions(buildPipActions(pipIsPlaying))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setAutoEnterEnabled(autoPipEnabled)
         }
@@ -731,7 +759,11 @@ class MainActivity : FlutterActivity() {
                 return false
             }
             try {
-                return enterPictureInPictureMode(buildPipParams())
+                val entered = enterPictureInPictureMode(buildPipParams())
+                if (entered) {
+                    pipChannel?.invokeMethod("onPipModeChanged", true)
+                }
+                return entered
             } catch (e: Exception) {
                 return false
             }
@@ -741,18 +773,20 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
+        suppressNextUserLeaveAutoPip = false
         updatePipParamsIfNeeded()
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        // Android 12+ (API 31+) handles auto-PiP via PictureInPictureParams.setAutoEnterEnabled(autoPipEnabled)
-        // so launching external activities (e.g. Share, File Picker) won't falsely force PiP.
-        val isScreenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive != false
+        if (suppressNextUserLeaveAutoPip) {
+            suppressNextUserLeaveAutoPip = false
+            return
+        }
+        val isScreenInteractive = (getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive != false
         if (autoPipEnabled &&
             isScreenInteractive &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isInPictureInPictureMode &&
             !isFinishing &&
             !isDestroyed

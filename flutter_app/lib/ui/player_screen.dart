@@ -15,6 +15,7 @@ import '../services/playback_history_manager.dart';
 import '../services/settings_manager.dart';
 import '../services/sleep_timer_manager.dart';
 import '../services/tv_mode_service.dart';
+import 'app_themes.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
@@ -117,9 +118,14 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   final Set<int> _activePointerIds = <int>{};
 
   // Screen lock anti-touch state
+  static const int _unlockHoldRequiredMs = 2000;
   bool _isScreenLocked = false;
   bool _showUnlockHint = false;
   Timer? _unlockHintTimer;
+  Timer? _unlockHoldTimer;
+  bool _isHoldingUnlock = false;
+  int _unlockHoldElapsedMs = 0;
+  double _unlockHoldProgress = 0.0;
 
   bool _wasPlayingBeforeLifecyclePause = false;
   bool _requestedNotifPermission = false;
@@ -210,6 +216,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   // Tracks last applied native system UI bar visibility so we only toggle Chrome on state changes
   bool? _lastImmersiveUiState;
+
+  Color get _playerAccent => AppColors.accent;
+  Color get _playerOnAccent => AppColors.onAccent;
+  Color get _playerAccentOnDark {
+    final c = AppColors.accent;
+    if (AppThemePalette.contrastRatio(c, const Color(0xFF141414)) >= 3.5) {
+      return c;
+    }
+    final darkAccent = AppThemes.byId(_settingsManager.themeId, brightness: Brightness.dark).accentForeground;
+    if (AppThemePalette.contrastRatio(darkAccent, const Color(0xFF141414)) >= 3.5) {
+      return darkAccent;
+    }
+    return AppColors.accentForeground;
+  }
 
   void _syncSystemUiMode() {
     final shouldHideSystemBars =
@@ -351,16 +371,16 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.playlist_play, color: Colors.white, size: 20),
+                Icon(Icons.playlist_play, color: _playerOnAccent, size: 20),
                 const SizedBox(width: 8),
                 Text(
                   '自動為您播放：${_currentEpisode.parts[nextPartIndex].label}',
-                  style: const TextStyle(color: Colors.white),
+                  style: TextStyle(color: _playerOnAccent),
                 ),
               ],
             ),
             duration: const Duration(seconds: 2),
-            backgroundColor: const Color(0xFFE50914),
+            backgroundColor: _playerAccent,
           ),
         );
       }
@@ -373,18 +393,18 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           SnackBar(
             content: Row(
               children: [
-                const Icon(Icons.skip_next, color: Colors.white, size: 20),
+                Icon(Icons.skip_next, color: _playerOnAccent, size: 20),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
                     '自動為您播放下一集：${nextEp.title}',
-                    style: const TextStyle(color: Colors.white),
+                    style: TextStyle(color: _playerOnAccent),
                   ),
                 ),
               ],
             ),
             duration: const Duration(seconds: 3),
-            backgroundColor: const Color(0xFFE50914),
+            backgroundColor: _playerAccent,
           ),
         );
       }
@@ -426,7 +446,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         backgroundColor: const Color(0xFF262626),
         action: SnackBarAction(
           label: '+15 分鐘',
-          textColor: const Color(0xFFE50914),
+          textColor: _playerAccentOnDark,
           onPressed: () {
             _sleepTimerManager.extend15Minutes();
             _controller?.play();
@@ -441,6 +461,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _onSettingsUpdate() {
     if (mounted) {
       _syncPlaybackState();
+      _syncAutoPip();
       setState(() {});
     }
   }
@@ -516,7 +537,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   bool get _shouldEnableAutoPip =>
-      mounted && !_isExiting && _isRouteCurrent && !DeviceProfile().isTvDevice;
+      mounted &&
+      !_isExiting &&
+      _isRouteCurrent &&
+      !DeviceProfile().isTvDevice &&
+      _settingsManager.autoPip;
 
   void _syncAutoPip({bool force = false}) {
     final shouldEnable = _shouldEnableAutoPip;
@@ -598,6 +623,16 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       return;
     }
 
+    if (action == 'rewind') {
+      _seekRelative(-10, fromPip: true);
+      return;
+    }
+
+    if (action == 'forward') {
+      _seekRelative(10, fromPip: true);
+      return;
+    }
+
     if (action == 'togglePlayPause') {
       _togglePlayPause();
     }
@@ -623,7 +658,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             backgroundColor: const Color(0xFF262626),
             action: SnackBarAction(
               label: '從頭播放',
-              textColor: const Color(0xFFFF6B6B),
+              textColor: _playerAccentOnDark,
               onPressed: () => controller.seekTo(Duration.zero),
             ),
           ),
@@ -719,15 +754,28 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _singleTapDebounce = null;
     _seekFeedbackTimer?.cancel();
     _seekFeedbackTimer = null;
+    _unlockHoldTimer?.cancel();
+    _unlockHoldTimer = null;
+    _hudFadeTimer?.cancel();
+    _activePointerIds.clear();
+    _isPointerDown = false;
     setState(() {
       _isScreenLocked = true;
       _showOsd = false;
+      _isVerticalDragging = false;
+      _isPinching = false;
+      _pinchConvertedFromFill = false;
+      _isFastForwarding = false;
       _showFastForwardHud = false;
       _showSeekFeedback = false;
       _isSeekingForward = false;
       _accumulatedSeekSeconds = 0;
       _showBrightnessHud = false;
       _showVolumeHud = false;
+      _showZoomHud = false;
+      _isHoldingUnlock = false;
+      _unlockHoldElapsedMs = 0;
+      _unlockHoldProgress = 0.0;
     });
     _osdTimer?.cancel();
     _showUnlockPrompt();
@@ -736,9 +784,14 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _unlockScreen() {
     HapticFeedback.lightImpact();
     _unlockHintTimer?.cancel();
+    _unlockHoldTimer?.cancel();
+    _unlockHoldTimer = null;
     setState(() {
       _isScreenLocked = false;
       _showUnlockHint = false;
+      _isHoldingUnlock = false;
+      _unlockHoldElapsedMs = 0;
+      _unlockHoldProgress = 0.0;
       _showOsd = true;
     });
     _resetOsdTimer();
@@ -750,6 +803,52 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  void _startUnlockHold() {
+    if (!mounted || !_isScreenLocked) return;
+    _unlockHintTimer?.cancel();
+    _unlockHoldTimer?.cancel();
+    setState(() {
+      _showUnlockHint = true;
+      _isHoldingUnlock = true;
+      _unlockHoldElapsedMs = 0;
+      _unlockHoldProgress = 0.0;
+    });
+    const stepMs = 50;
+    _unlockHoldTimer = Timer.periodic(const Duration(milliseconds: stepMs), (timer) {
+      if (!mounted || !_isScreenLocked || !_isHoldingUnlock) {
+        timer.cancel();
+        return;
+      }
+      _unlockHoldElapsedMs += stepMs;
+      if (_unlockHoldElapsedMs >= _unlockHoldRequiredMs) {
+        timer.cancel();
+        _unlockHoldTimer = null;
+        _unlockScreen();
+      } else {
+        setState(() {
+          _unlockHoldProgress = (_unlockHoldElapsedMs / _unlockHoldRequiredMs).clamp(0.0, 1.0);
+        });
+      }
+    });
+  }
+
+  void _cancelUnlockHold() {
+    _unlockHoldTimer?.cancel();
+    _unlockHoldTimer = null;
+    if (_isHoldingUnlock || _unlockHoldProgress > 0) {
+      if (mounted) {
+        setState(() {
+          _isHoldingUnlock = false;
+          _unlockHoldElapsedMs = 0;
+          _unlockHoldProgress = 0.0;
+        });
+      }
+    }
+    if (mounted && _isScreenLocked && _showUnlockHint) {
+      _showUnlockPrompt();
+    }
   }
 
   void _showUnlockPrompt() {
@@ -1034,7 +1133,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 backgroundColor: const Color(0xFF1E1E1E),
                 action: SnackBarAction(
                   label: '刪除檔案',
-                  textColor: const Color(0xFFFF6B6B),
+                  textColor: _playerAccentOnDark,
                   onPressed: () => _downloadManager.deleteDownload(_currentEpisode.id, finishedPart.label),
                 ),
               ),
@@ -1276,6 +1375,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _singleTapDebounce?.cancel();
     _longPressTimer?.cancel();
     _unlockHintTimer?.cancel();
+    _unlockHoldTimer?.cancel();
     _zoomHudTimer?.cancel();
     _skipIntroTimer?.cancel();
     _autoPlayCountdownTimer?.cancel();
@@ -1370,10 +1470,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
                           Row(
-                            children: const [
-                              Icon(Icons.tune, color: Color(0xFFE50914), size: 20),
-                              SizedBox(width: 8),
-                              Text(
+                            children: [
+                              Icon(Icons.tune, color: _playerAccentOnDark, size: 20),
+                              const SizedBox(width: 8),
+                              const Text(
                                 '播放偏好設定 (Settings)',
                                 style: TextStyle(
                                   color: Colors.white,
@@ -1412,6 +1512,16 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                 ),
                                 const Divider(color: Colors.white12, height: 1),
                                 CompactSwitchTile(
+                                  key: const Key('player_settings_auto_pip_switch'),
+                                  title: '切換應用自動進入畫中畫 (Auto PiP)',
+                                  subtitle: '觀看影片切換至其他應用程式時，自動縮為畫中畫小視窗',
+                                  titleColor: Colors.white,
+                                  subtitleColor: Colors.white60,
+                                  value: _settingsManager.autoPip,
+                                  onChanged: (val) => _settingsManager.setAutoPip(val),
+                                ),
+                                const Divider(color: Colors.white12, height: 1),
+                                CompactSwitchTile(
                                   title: '播放中防止裝置休眠 (保持螢幕常亮)',
                                   subtitle: '影片播放中螢幕不會因逾時自動變暗或關閉',
                                   titleColor: Colors.white,
@@ -1445,7 +1555,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   leading: Icon(
                                     _sleepTimerManager.isActive ? Icons.alarm_on : Icons.timer_outlined,
                                     size: 20,
-                                    color: _sleepTimerManager.isActive ? const Color(0xFFE50914) : Colors.white70,
+                                    color: _sleepTimerManager.isActive ? _playerAccentOnDark : Colors.white70,
                                   ),
                                   title: const Text('睡眠定時器 (Sleep Timer)',
                                       style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
@@ -1456,7 +1566,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: _sleepTimerManager.isActive ? const Color(0xFFE50914) : Colors.white60,
+                                      color: _sleepTimerManager.isActive ? _playerAccentOnDark : Colors.white60,
                                       fontSize: 11,
                                     ),
                                   ),
@@ -1471,7 +1581,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   dense: true,
                                   visualDensity: VisualDensity.compact,
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                                  leading: Icon(_scaleModeIcon, color: const Color(0xFFE50914), size: 20),
+                                  leading: Icon(_scaleModeIcon, color: _playerAccentOnDark, size: 20),
                                   title: const Text('畫面比例縮放 (Aspect Ratio)',
                                       style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                                   subtitle: Text(
@@ -1491,7 +1601,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   dense: true,
                                   visualDensity: VisualDensity.compact,
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                                  leading: const Icon(Icons.history, color: Color(0xFFE50914), size: 20),
+                                  leading: Icon(Icons.history, color: _playerAccentOnDark, size: 20),
                                   title: const Text('觀看歷史紀錄 (Watch History)',
                                       style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                                   subtitle: const Text(
@@ -1513,7 +1623,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   dense: true,
                                   visualDensity: VisualDensity.compact,
                                   contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                                  leading: const Icon(Icons.lock_outline_rounded, color: Color(0xFFE50914), size: 20),
+                                  leading: Icon(Icons.lock_outline_rounded, color: _playerAccentOnDark, size: 20),
                                   title: const Text('螢幕鎖定防誤觸 (Screen Lock)',
                                       style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
                                   subtitle: const Text(
@@ -1546,8 +1656,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     });
   }
 
-  void _seekRelative(int seconds) {
-    if (_isScreenLocked || _isExiting || !mounted) return;
+  void _seekRelative(int seconds, {bool fromPip = false}) {
+    if ((_isScreenLocked && !fromPip) || _isExiting || !mounted) return;
     final c = _controller;
     if (c == null || !c.value.isInitialized || c.value.hasError) return;
     final dur = c.value.duration;
@@ -1557,7 +1667,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         ? Duration.zero
         : (target > dur ? dur : target);
     _safeSeekTo(c, clamped);
-    _resetOsdTimer();
+    if (!fromPip && !_pipManager.isInPipMode.value) {
+      _resetOsdTimer();
+    }
   }
 
   void _onPointerDown(PointerDownEvent event) {
@@ -1609,6 +1721,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
+    if (_isScreenLocked) return;
     if ((event.localPosition - _pointerDownPos).distance > 12 || _activePointerIds.length > 1) {
       _longPressTimer?.cancel();
       _longPressTimer = null;
@@ -1890,7 +2003,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                   width: 6,
                   height: 100 * value,
                   decoration: BoxDecoration(
-                    color: isLeft ? const Color(0xFFFFCC00) : const Color(0xFFE50914),
+                    color: isLeft ? const Color(0xFFFFCC00) : _playerAccentOnDark,
                     borderRadius: BorderRadius.circular(3),
                   ),
                 ),
@@ -2037,7 +2150,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                   value: progress.clamp(0.0, 1.0),
                   strokeWidth: 3.2,
                   backgroundColor: Colors.white24,
-                  valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFFE50914)),
+                  valueColor: AlwaysStoppedAnimation<Color>(_playerAccentOnDark),
                 ),
                 Text(
                   '$_autoPlayCountdown',
@@ -2058,13 +2171,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
-                  children: const [
-                    Icon(Icons.bolt, color: Color(0xFFE50914), size: 14),
-                    SizedBox(width: 4),
+                  children: [
+                    Icon(Icons.bolt, color: _playerAccentOnDark, size: 14),
+                    const SizedBox(width: 4),
                     Text(
                       '即將自動播放',
                       style: TextStyle(
-                        color: Color(0xFFE50914),
+                        color: _playerAccentOnDark,
                         fontSize: 11,
                         fontWeight: FontWeight.bold,
                         letterSpacing: 0.5,
@@ -2095,15 +2208,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
               decoration: BoxDecoration(
-                color: const Color(0xFFE50914),
+                color: _playerAccent,
                 borderRadius: BorderRadius.circular(8),
               ),
-              child: const Row(
+              child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Icon(Icons.play_arrow, color: Colors.white, size: 16),
-                  SizedBox(width: 2),
-                  Text('播放', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.bold)),
+                  Icon(Icons.play_arrow, color: _playerOnAccent, size: 16),
+                  const SizedBox(width: 2),
+                  Text('播放', style: TextStyle(color: _playerOnAccent, fontSize: 12, fontWeight: FontWeight.bold)),
                 ],
               ),
             ),
@@ -2132,7 +2245,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           content: Text('已下載至本機：${widget.episode.title} - ${part.label}'),
           action: SnackBarAction(
             label: '前往下載庫',
-            textColor: const Color(0xFFE50914),
+            textColor: _playerAccentOnDark,
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const DownloadsScreen()),
@@ -2156,7 +2269,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           content: Text('正在下載中 ($pct $dlStr / $totStr)：${part.label}'),
           action: SnackBarAction(
             label: '查看進度',
-            textColor: const Color(0xFFE50914),
+            textColor: _playerAccentOnDark,
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(builder: (_) => const DownloadsScreen()),
@@ -2410,9 +2523,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (details) => _handleScreenTapDown(details, MediaQuery.of(context).size.width),
-              onScaleStart: (details) => _onPlayerScaleStart(details, MediaQuery.of(context).size),
-              onScaleUpdate: (details) => _onPlayerScaleUpdate(details, MediaQuery.of(context).size),
-              onScaleEnd: _onPlayerScaleEnd,
+              onScaleStart: _isScreenLocked
+                  ? null
+                  : (details) => _onPlayerScaleStart(details, MediaQuery.of(context).size),
+              onScaleUpdate: _isScreenLocked
+                  ? null
+                  : (details) => _onPlayerScaleUpdate(details, MediaQuery.of(context).size),
+              onScaleEnd: _isScreenLocked ? null : _onPlayerScaleEnd,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
@@ -2423,7 +2540,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             ? Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
-                                  const CircularProgressIndicator(color: Color(0xFFE50914)),
+                                  CircularProgressIndicator(color: _playerAccentOnDark),
                                   const SizedBox(height: 16),
                                   const Text(
                                     '正在連線即時串流... (Connecting live stream)',
@@ -2475,20 +2592,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               decoration: BoxDecoration(
-                                color: const Color(0xFFE50914),
+                                color: _playerAccent,
                                 borderRadius: BorderRadius.circular(8),
                               ),
-                              child: const Row(
+                              child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.refresh, color: Colors.white, size: 18),
-                                  SizedBox(width: 8),
+                                  Icon(Icons.refresh, color: _playerOnAccent, size: 18),
+                                  const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
                                       '重新解析並重試 (Retry)',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+                                      style: TextStyle(color: _playerOnAccent, fontWeight: FontWeight.bold),
                                     ),
                                   ),
                                 ],
@@ -2665,23 +2782,30 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             top: 0,
                             left: 0,
                             right: 0,
-                            child: Container(
-                              padding: EdgeInsets.fromLTRB(
-                                12 + tvOverscan.left,
-                                12 + tvOverscan.top,
-                                12 + tvOverscan.right,
-                                12,
-                              ),
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  colors: [Colors.black.withValues(alpha: 0.85), Colors.transparent],
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                ),
-                              ),
-                              child: SafeArea(
-                                bottom: false,
-                                child: LayoutBuilder(
+                            child: Builder(
+                              builder: (context) {
+                                final isLandscape =
+                                    MediaQuery.sizeOf(context).width >
+                                        MediaQuery.sizeOf(context).height;
+                                return Container(
+                                  key: const ValueKey('player_top_osd_header'),
+                                  padding: EdgeInsets.fromLTRB(
+                                    12 + tvOverscan.left,
+                                    (isLandscape ? 4.0 : 12.0) + tvOverscan.top,
+                                    12 + tvOverscan.right,
+                                    isLandscape ? 8.0 : 12.0,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      colors: [Colors.black.withValues(alpha: 0.85), Colors.transparent],
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                    ),
+                                  ),
+                                  child: SafeArea(
+                                    top: !isLandscape,
+                                    bottom: false,
+                                    child: LayoutBuilder(
                                   builder: (context, constraints) {
                                     final isPortraitOrNarrow = constraints.maxWidth < 600;
                                     final backBtn = TvFocusableIconButton(
@@ -2716,7 +2840,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                                 child: CircularProgressIndicator(
                                                   value: downloadItem?.progress,
                                                   strokeWidth: 2.5,
-                                                  color: const Color(0xFFE50914),
+                                                  color: _playerAccentOnDark,
                                                 ),
                                               )
                                             : Icon(
@@ -2786,7 +2910,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                             size: 40,
                                             icon: Icon(
                                               _sleepTimerManager.isActive ? Icons.alarm_on : Icons.timer_outlined,
-                                              color: _sleepTimerManager.isActive ? const Color(0xFFE50914) : Colors.white,
+                                              color: _sleepTimerManager.isActive ? _playerAccentOnDark : Colors.white,
                                               size: 22,
                                             ),
                                             onPressed: () => showSleepTimerSheet(context, onTimerChanged: () => setState(() {})),
@@ -2799,13 +2923,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                                 child: Container(
                                                   padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
                                                   decoration: BoxDecoration(
-                                                    color: const Color(0xFFE50914),
+                                                    color: _playerAccent,
                                                     borderRadius: BorderRadius.circular(8),
                                                   ),
                                                   child: Text(
                                                     _sleepTimerManager.badgeText,
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
+                                                    style: TextStyle(
+                                                      color: _playerOnAccent,
                                                       fontSize: 9,
                                                       fontWeight: FontWeight.bold,
                                                     ),
@@ -2834,7 +2958,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                             size: 40,
                                             icon: Icon(
                                               isFav ? Icons.favorite : Icons.favorite_border,
-                                              color: isFav ? const Color(0xFFE50914) : Colors.white,
+                                              color: isFav ? _playerAccentOnDark : Colors.white,
                                               size: 22,
                                             ),
                                             onPressed: () async {
@@ -2896,6 +3020,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   },
                                 ),
                               ),
+                            );
+                              },
                             ),
                           ),
 
@@ -2949,17 +3075,17 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                                     padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                                                     decoration: BoxDecoration(
                                                       color: isSelected
-                                                          ? const Color(0xFFE50914)
+                                                          ? _playerAccent
                                                           : Colors.white.withValues(alpha: 0.15),
                                                       borderRadius: BorderRadius.circular(4),
                                                       border: Border.all(
-                                                        color: isSelected ? const Color(0xFFE50914) : Colors.white24,
+                                                        color: isSelected ? _playerAccent : Colors.white24,
                                                       ),
                                                     ),
                                                     child: Text(
                                                       p.label,
                                                       style: TextStyle(
-                                                        color: Colors.white,
+                                                        color: isSelected ? _playerOnAccent : Colors.white,
                                                         fontSize: 12,
                                                         fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
                                                       ),
@@ -2977,9 +3103,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     // Seek Progress Slider
                                     SliderTheme(
                                       data: SliderTheme.of(context).copyWith(
-                                        activeTrackColor: const Color(0xFFE50914),
+                                        activeTrackColor: _playerAccentOnDark,
                                         inactiveTrackColor: Colors.white24,
-                                        thumbColor: const Color(0xFFE50914),
+                                        thumbColor: _playerAccentOnDark,
                                         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                                         trackHeight: 3.0,
                                         overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
@@ -3074,10 +3200,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             BoxShadow(color: Colors.black54, blurRadius: 8, spreadRadius: 1),
                           ],
                         ),
-                        child: const Row(
+                        child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Text(
+                            const Text(
                               '跳過片頭 (30s)',
                               style: TextStyle(
                                 color: Colors.white,
@@ -3085,8 +3211,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                 fontWeight: FontWeight.bold,
                               ),
                             ),
-                            SizedBox(width: 4),
-                            Icon(Icons.fast_forward, color: Color(0xFFE50914), size: 16),
+                            const SizedBox(width: 4),
+                            Icon(Icons.fast_forward, color: _playerAccentOnDark, size: 16),
                           ],
                         ),
                       ),
@@ -3130,12 +3256,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFE50914),
+                                  color: _playerAccent,
                                   borderRadius: BorderRadius.circular(12),
                                 ),
-                                child: const Text(
+                                child: Text(
                                   '⚡ 換線重試',
-                                  style: TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.bold),
+                                  style: TextStyle(color: _playerOnAccent, fontSize: 11, fontWeight: FontWeight.bold),
                                 ),
                               ),
                             ),
@@ -3152,7 +3278,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                     ),
                   ),
 
-                // Screen Locked Unlock Hint Overlay
+                // Screen Locked Unlock Hint Overlay (side lock button only; hold 2s to unlock)
                 if (_isScreenLocked)
                   ExcludeFocus(
                     excluding: !_showUnlockHint,
@@ -3163,63 +3289,83 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                         ignoring: !_showUnlockHint,
                         child: Stack(
                           children: [
-                            // Center Floating Unlock Capsule
-                            Center(
-                              child: TvFocusableButton(
-                                focusNode: _unlockFocusNode,
-                                focusScale: 1.05,
-                                borderRadius: BorderRadius.circular(30),
-                                onPressed: _unlockScreen,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.85),
-                                    borderRadius: BorderRadius.circular(30),
-                                    border: Border.all(color: const Color(0xFFE50914), width: 1.5),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.6),
-                                        blurRadius: 18,
-                                        spreadRadius: 2,
-                                      ),
-                                    ],
-                                  ),
-                                  child: const Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.lock_rounded, color: Color(0xFFE50914), size: 22),
-                                      SizedBox(width: 8),
-                                      Text(
-                                        '點擊解鎖螢幕',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 14,
-                                          fontWeight: FontWeight.bold,
-                                          letterSpacing: 0.5,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
-
-                            // Left-side Floating Unlock Button
                             Positioned(
                               left: 20 + tvOverscan.left,
                               top: 0,
                               bottom: 0,
                               child: Center(
-                                child: TvFocusableIconButton(
-                                  tooltip: '解除螢幕鎖定',
-                                  size: 46,
-                                  decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Colors.black.withValues(alpha: 0.8),
-                                    border: Border.all(color: const Color(0xFFE50914), width: 1.5),
+                                child: Focus(
+                                  focusNode: _unlockFocusNode,
+                                  onKeyEvent: (node, event) {
+                                    if (!DeviceProfile().isTvDevice || event is! KeyDownEvent) {
+                                      return KeyEventResult.ignored;
+                                    }
+                                    final key = event.logicalKey;
+                                    if (key == LogicalKeyboardKey.select ||
+                                        key == LogicalKeyboardKey.enter ||
+                                        key == LogicalKeyboardKey.numpadEnter ||
+                                        key == LogicalKeyboardKey.gameButtonA) {
+                                      _unlockScreen();
+                                      return KeyEventResult.handled;
+                                    }
+                                    return KeyEventResult.ignored;
+                                  },
+                                  child: Tooltip(
+                                    message: '長按 2 秒解除螢幕鎖定',
+                                    child: GestureDetector(
+                                      behavior: HitTestBehavior.opaque,
+                                      onTap: () => _showUnlockPrompt(),
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        onPointerDown: (_) => _startUnlockHold(),
+                                        onPointerUp: (_) => _cancelUnlockHold(),
+                                        onPointerCancel: (_) => _cancelUnlockHold(),
+                                        child: SizedBox(
+                                          key: const ValueKey('player_side_lock_button'),
+                                          width: 54,
+                                          height: 54,
+                                          child: Stack(
+                                            alignment: Alignment.center,
+                                            children: [
+                                              Container(
+                                                width: 46,
+                                                height: 46,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  color: Colors.black.withValues(alpha: 0.8),
+                                                  border: Border.all(
+                                                    color: _playerAccentOnDark,
+                                                    width: 1.5,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  _isHoldingUnlock
+                                                      ? Icons.lock_open_rounded
+                                                      : Icons.lock_rounded,
+                                                  color: _playerAccentOnDark,
+                                                  size: 24,
+                                                ),
+                                              ),
+                                              if (_isHoldingUnlock)
+                                                SizedBox(
+                                                  key: const ValueKey('player_unlock_hold_progress'),
+                                                  width: 54,
+                                                  height: 54,
+                                                  child: CircularProgressIndicator(
+                                                    value: _unlockHoldProgress,
+                                                    strokeWidth: 3.5,
+                                                    backgroundColor: Colors.white24,
+                                                    valueColor: AlwaysStoppedAnimation<Color>(
+                                                      _playerAccentOnDark,
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                  icon: const Icon(Icons.lock_rounded, color: Color(0xFFE50914), size: 24),
-                                  onPressed: _unlockScreen,
                                 ),
                               ),
                             ),

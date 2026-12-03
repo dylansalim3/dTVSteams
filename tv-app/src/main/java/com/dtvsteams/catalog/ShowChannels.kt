@@ -1,5 +1,6 @@
 package com.dtvsteams.catalog
 
+import com.dtvsteams.R
 import java.net.URLEncoder
 
 data class ShowChannel(
@@ -222,5 +223,14 @@ object ShowChannels {
         "kubb" -> "酷播"
         "xiaobao" -> "小寶影院"
         else -> all.firstOrNull { it.id == showId }?.name ?: ""
+    }
+
+    fun getDrawableRes(showId: String): Int = when (showId) {
+        "mr_player" -> R.drawable.show_mr_player
+        "hunger_games" -> R.drawable.show_hunger_games
+        "all_stars" -> R.drawable.show_all_stars
+        "super_ent" -> R.drawable.show_super_ent
+        "hot_shop" -> R.drawable.show_hot_shop
+        else -> R.drawable.thumb_default
     }
 }

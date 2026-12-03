@@ -88,12 +88,13 @@ object ImageLoader {
         reqWidth: Int = 360,
         reqHeight: Int = 220,
         referer: String? = null,
+        fallbackRes: Int = com.dtvsteams.R.drawable.thumb_default,
         onResult: ((Boolean) -> Unit)? = null
     ) {
         val cleanUrl = url?.trim().orEmpty()
         imageView.setTag(TAG_KEY, cleanUrl)
         if (cleanUrl.isEmpty() || (!cleanUrl.startsWith("http://") && !cleanUrl.startsWith("https://"))) {
-            imageView.setImageDrawable(null)
+            imageView.setImageResource(fallbackRes)
             onResult?.invoke(false)
             return
         }
@@ -106,7 +107,7 @@ object ImageLoader {
             return
         }
 
-        imageView.setImageDrawable(null)
+        imageView.setImageResource(fallbackRes)
         val viewRef = WeakReference(imageView)
         val ctx = imageView.context.applicationContext
         init(ctx)
@@ -120,6 +121,7 @@ object ImageLoader {
                         target.setImageBitmap(bmp)
                         onResult?.invoke(true)
                     } else {
+                        target.setImageResource(fallbackRes)
                         onResult?.invoke(false)
                     }
                 }

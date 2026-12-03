@@ -1295,7 +1295,11 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                 {resolvedTitle}
               </div>
               <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1.5">
-                <Chip variant="caption" color="rose" className="tabular-nums">
+                <Chip
+                  variant="caption"
+                  color="soft"
+                  className="border border-accent-500/40 bg-accent-500/15 text-[var(--color-accent-foreground)] tabular-nums"
+                >
                   {resolvedPartLabel}
                 </Chip>
                 {isOfflinePlayback ? (
@@ -1409,7 +1413,20 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         className="relative aspect-video w-full overflow-hidden bg-black"
       >
         <VideoPlayer title={title} poster={poster}>
-          <VideoSkin style={{ width: "100%", height: "100%", aspectRatio: "16 / 9" }}>
+          <VideoSkin
+            style={
+              {
+                width: "100%",
+                height: "100%",
+                aspectRatio: "16 / 9",
+                "--media-accent": "var(--color-accent-500)",
+                "--media-accent-foreground": "var(--color-text-on-accent)",
+                "--media-primary": "var(--color-accent-500)",
+                "--media-primary-foreground": "var(--color-text-on-accent)",
+                "--media-ring": "var(--color-border-focus-ring)",
+              } as React.CSSProperties
+            }
+          >
             {(() => {
               const shouldUseAnonymousCors =
                 !isIos &&

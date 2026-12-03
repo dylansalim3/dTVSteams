@@ -33,6 +33,7 @@ class SettingsManager extends ChangeNotifier {
   SettingsManager._internal();
 
   bool _backgroundPlay = true; // Default ON: Background play & lock screen audio
+  bool _autoPip = true; // Default ON: Auto-enter PiP when switching to another app
   bool _keepScreenAwake = true; // Default ON: Prevent sleep during playback
   bool _autoPlayNext = true; // Default ON: Auto-play next part/episode countdown
   bool _precacheEnabled = true; // Default ON: Pre-cache in background while playing
@@ -42,6 +43,7 @@ class SettingsManager extends ChangeNotifier {
   DefaultHomePage _defaultHomePage = DefaultHomePage.tvShows;
 
   bool get backgroundPlay => _backgroundPlay;
+  bool get autoPip => _autoPip;
   bool get keepScreenAwake => _keepScreenAwake;
   bool get autoPlayNext => _autoPlayNext;
   bool get precacheEnabled => _precacheEnabled;
@@ -67,6 +69,9 @@ class SettingsManager extends ChangeNotifier {
         final Map<String, dynamic> json = jsonDecode(content);
         if (json.containsKey('backgroundPlay')) {
           _backgroundPlay = json['backgroundPlay'] as bool? ?? true;
+        }
+        if (json.containsKey('autoPip')) {
+          _autoPip = json['autoPip'] as bool? ?? true;
         }
         if (json.containsKey('keepScreenAwake')) {
           _keepScreenAwake = json['keepScreenAwake'] as bool? ?? true;
@@ -123,6 +128,13 @@ class SettingsManager extends ChangeNotifier {
   Future<void> setBackgroundPlay(bool value) async {
     if (_backgroundPlay == value) return;
     _backgroundPlay = value;
+    notifyListeners();
+    await _persist();
+  }
+
+  Future<void> setAutoPip(bool value) async {
+    if (_autoPip == value) return;
+    _autoPip = value;
     notifyListeners();
     await _persist();
   }
@@ -192,6 +204,7 @@ class SettingsManager extends ChangeNotifier {
       }
       final data = {
         'backgroundPlay': _backgroundPlay,
+        'autoPip': _autoPip,
         'keepScreenAwake': _keepScreenAwake,
         'autoPlayNext': _autoPlayNext,
         'precacheEnabled': _precacheEnabled,
@@ -209,6 +222,7 @@ class SettingsManager extends ChangeNotifier {
   @visibleForTesting
   void resetForTesting({
     bool backgroundPlay = true,
+    bool autoPip = true,
     bool keepScreenAwake = true,
     bool autoPlayNext = true,
     bool precacheEnabled = true,
@@ -218,6 +232,7 @@ class SettingsManager extends ChangeNotifier {
     DefaultHomePage defaultHomePage = DefaultHomePage.tvShows,
   }) {
     _backgroundPlay = backgroundPlay;
+    _autoPip = autoPip;
     _keepScreenAwake = keepScreenAwake;
     _autoPlayNext = autoPlayNext;
     _precacheEnabled = precacheEnabled;

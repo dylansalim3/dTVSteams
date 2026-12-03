@@ -566,13 +566,19 @@ class TvShowsView(
                 if (hasFocus) focusedEpisodeId = ep.id
             }
 
+            val fallbackShowRes = ShowChannels.getDrawableRes(ep.showId.ifEmpty { currentChannel.id })
             val posterUrl = ep.poster.ifEmpty { ep.backdrop }
+            holder.thumb.visibility = View.VISIBLE
             if (posterUrl.isNotEmpty()) {
-                holder.thumb.visibility = View.VISIBLE
-                ImageLoader.load(holder.thumb, posterUrl, reqWidth = 360, reqHeight = 200)
+                ImageLoader.load(
+                    holder.thumb,
+                    posterUrl,
+                    reqWidth = 360,
+                    reqHeight = 200,
+                    fallbackRes = fallbackShowRes
+                )
             } else {
-                holder.thumb.setImageDrawable(null)
-                holder.thumb.visibility = View.GONE
+                holder.thumb.setImageResource(fallbackShowRes)
             }
 
             val loc = Parser.extractLocation(ep.title)
@@ -581,7 +587,7 @@ class TvShowsView(
             holder.titleTxt.text = Parser.stripShowNameFromTitle(ep.title, showName)
 
             val prog = PlaybackHistoryManager.getEpisodeProgress(ep.id, ep.parts.size.coerceAtLeast(1))
-            if (prog > 0f && posterUrl.isNotEmpty()) {
+            if (prog > 0f) {
                 val clamped = prog.coerceIn(0.02f, 1f)
                 holder.progressTrack.visibility = View.VISIBLE
                 holder.progressTrack.setBackgroundColor(t.surfaceSunken)

@@ -1305,8 +1305,9 @@ class _KubbPosterCard extends StatelessWidget {
   }
 
   Widget _placeholder() {
-    return Center(
-      child: Icon(Icons.movie_creation_outlined, size: 30, color: AppColors.textTertiary),
+    return Image.asset(
+      'assets/media/thumb_default.png',
+      fit: BoxFit.cover,
     );
   }
 }

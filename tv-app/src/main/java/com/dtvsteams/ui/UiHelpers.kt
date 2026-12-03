@@ -1,6 +1,7 @@
 package com.dtvsteams.ui
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.Typeface
 import android.text.TextUtils
@@ -19,6 +20,7 @@ import com.dtvsteams.duboku.DubokuVodItem
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.kubb.KubbVodItem
 import com.dtvsteams.services.AppThemePalette
+import com.dtvsteams.services.AppThemes
 import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.TvDrawables
 import com.dtvsteams.xiaobao.XiaobaoService
@@ -42,6 +44,18 @@ object UiHelpers {
 
     val theme: AppThemePalette
         get() = SettingsManager.activeTheme
+
+    fun accentOnDark(t: AppThemePalette = theme): Int {
+        if (AppThemePalette.contrastRatio(t.accent, 0xFF141414.toInt()) >= 3.5) {
+            return t.accent
+        }
+        val darkFg = AppThemes.byId(SettingsManager.themeId, isDark = true).accentForeground
+        return if (AppThemePalette.contrastRatio(darkFg, 0xFF141414.toInt()) >= 3.5) {
+            darkFg
+        } else {
+            t.accentForeground
+        }
+    }
 
     fun makeFocusableButton(
         ctx: Context,
@@ -264,6 +278,9 @@ object UiHelpers {
                 gravity = Gravity.CENTER
             }
             addView(ProgressBar(ctx).apply {
+                indeterminateTintList = ColorStateList.valueOf(
+                    if (dimBackground) accentOnDark(t) else t.accentForeground
+                )
                 layoutParams = LinearLayout.LayoutParams(
                     ViewGroup.LayoutParams.WRAP_CONTENT,
                     ViewGroup.LayoutParams.WRAP_CONTENT

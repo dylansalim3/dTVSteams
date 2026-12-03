@@ -784,18 +784,17 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       )}
     >
       <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-background-tertiary-default">
-        {vod.posterUrl ? (
-          <img
-            src={vod.posterUrl}
-            alt={vod.title}
-            referrerPolicy="no-referrer"
-            className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-text-tertiary">
-            <RiFilmLine className="size-7" aria-hidden="true" />
-          </div>
-        )}
+        <img
+          src={vod.posterUrl || "./media/thumb-default.svg"}
+          alt={vod.title}
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+              e.currentTarget.src = "./media/thumb-default.svg";
+            }
+          }}
+          className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+        />
         {vod.score ? (
           <span className="absolute top-1.5 end-1.5 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-accent-foreground)]">
             {vod.score}
@@ -820,14 +819,17 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
 
   const renderMetadataPanel = (detail: PortalVodDetail) => (
     <div className="flex gap-3 rounded-2xl border border-separator-border bg-background-secondary-default p-3.5 shadow-card">
-      {detail.posterUrl ? (
-        <img
-          src={detail.posterUrl}
-          alt={detail.title}
-          referrerPolicy="no-referrer"
-          className="h-36 w-24 shrink-0 rounded-xl border border-separator-border object-cover sm:h-40 sm:w-28"
-        />
-      ) : null}
+      <img
+        src={detail.posterUrl || "./media/thumb-default.svg"}
+        alt={detail.title}
+        referrerPolicy="no-referrer"
+        onError={(e) => {
+          if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+            e.currentTarget.src = "./media/thumb-default.svg";
+          }
+        }}
+        className="h-36 w-24 shrink-0 rounded-xl border border-separator-border object-cover sm:h-40 sm:w-28"
+      />
       <div className="flex min-w-0 flex-1 flex-col gap-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="text-title-3-semibold text-text-primary">{detail.title}</h1>
