@@ -440,7 +440,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final subtitle = itemBytes > 0
         ? '$countLabel | ${_manager.formatBytes(itemBytes)}'
         : countLabel;
-    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+    final thumbUrl = ShowChannels.resolveEpisodeThumbnail(
+      ep.poster,
+      ep.backdrop,
+      showId: ep.showId,
+      episodeId: ep.id,
+      showName: ep.showName,
+      title: ep.title,
+    );
 
     return MediaLibraryRow(
       key: ValueKey('dl_show_${ep.id}'),
@@ -1070,7 +1077,14 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
     final currentEpisode = ep.copyWith(
       parts: fullParts.isNotEmpty ? fullParts : ep.parts,
     );
-    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+    final thumbUrl = ShowChannels.resolveEpisodeThumbnail(
+      ep.poster,
+      ep.backdrop,
+      showId: ep.showId,
+      episodeId: ep.id,
+      showName: ep.showName,
+      title: ep.title,
+    );
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppSystemUi.normalOverlayStyle,

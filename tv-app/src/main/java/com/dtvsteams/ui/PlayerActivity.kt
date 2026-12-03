@@ -988,7 +988,6 @@ class PlayerActivity : AppCompatActivity() {
         val dur = player.duration
         if (rec.positionMs > 5000L && (dur <= 0 || rec.positionMs < dur - 8000L)) {
             player.seekTo(rec.positionMs)
-            Toast.makeText(this, "已從上次觀看位置 ${rec.positionFormatted} 繼續播放", Toast.LENGTH_SHORT).show()
         }
     }
 

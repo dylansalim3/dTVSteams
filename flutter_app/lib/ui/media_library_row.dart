@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../catalog/show_channel.dart';
 import 'app_tokens.dart';
 
 /// The 4 separate media sources supported across the app.
@@ -194,7 +195,11 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final hasImage = widget.thumbnailUrl.isNotEmpty;
+    final thumbSrc = widget.thumbnailUrl.trim();
+    final isNetworkImage =
+        (thumbSrc.startsWith('http://') || thumbSrc.startsWith('https://')) &&
+            !thumbSrc.contains('image.tmdb.org');
+    final isAssetImage = thumbSrc.startsWith('assets/');
     final clampedProgress = widget.progress?.clamp(0.0, 1.0);
     final bottomThumbnailBadge = widget.bottomThumbnailBadge;
     final topLeftBadge = widget.topLeftBadge;
@@ -241,14 +246,20 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      if (hasImage)
+                      if (isNetworkImage)
                         Image.network(
-                          widget.thumbnailUrl,
+                          thumbSrc,
                           fit: BoxFit.cover,
                           loadingBuilder: (ctx, child, loadingProgress) {
                             if (loadingProgress == null) return child;
                             return Container(color: AppColors.surfaceInteractive);
                           },
+                          errorBuilder: (_, _, _) => _buildFallbackThumb(),
+                        )
+                      else if (isAssetImage)
+                        Image.asset(
+                          thumbSrc,
+                          fit: BoxFit.cover,
                           errorBuilder: (_, _, _) => _buildFallbackThumb(),
                         )
                       else
@@ -402,12 +413,9 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
   }
 
   Widget _buildFallbackThumb() {
-    return Center(
-      child: Icon(
-        Icons.movie_creation_outlined,
-        color: AppColors.textTertiary,
-        size: 28,
-      ),
+    return Image.asset(
+      ShowChannels.defaultThumbAsset,
+      fit: BoxFit.cover,
     );
   }
 }

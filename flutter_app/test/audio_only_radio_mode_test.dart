@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:video_player/video_player.dart';
 import 'package:dtvsteams/catalog/parser.dart';
+import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/main.dart';
 import 'package:dtvsteams/services/favorites_manager.dart';
 import 'package:dtvsteams/services/playback_bridge.dart';
@@ -188,10 +189,10 @@ void main() {
 
       ScaffoldMessenger.of(scaffoldCtx).showSnackBar(
         SnackBar(
-          content: const Text('已為您從上次進度 01:06 繼續播放'),
+          content: const Text('🔓 螢幕已解鎖'),
           backgroundColor: const Color(0xFF262626),
           action: SnackBarAction(
-            label: '從頭播放',
+            label: '確定',
             textColor: const Color(0xFFFF6B6B),
             onPressed: () {},
           ),
@@ -199,8 +200,8 @@ void main() {
       );
       await tester.pump();
 
-      final textWidget = tester.widget<Text>(find.text('已為您從上次進度 01:06 繼續播放'));
-      final defaultStyle = DefaultTextStyle.of(tester.element(find.text('已為您從上次進度 01:06 繼續播放')));
+      final textWidget = tester.widget<Text>(find.text('🔓 螢幕已解鎖'));
+      final defaultStyle = DefaultTextStyle.of(tester.element(find.text('🔓 螢幕已解鎖')));
       final effectiveColor = textWidget.style?.color ?? defaultStyle.style.color;
       expect(effectiveColor, Colors.white);
     });
@@ -442,7 +443,7 @@ void main() {
       await tester.pump();
       expect(find.text('音量'), findsNothing);
 
-      // Quick tap (< 2s) on side lock button does NOT unlock
+      // Quick tap (< 1s) on side lock button does NOT unlock
       final sideBtnCenter = tester.getCenter(find.byKey(const ValueKey('player_side_lock_button')));
       final shortTap = await tester.startGesture(sideBtnCenter, pointer: 51);
       await tester.pump(const Duration(milliseconds: 300));
@@ -451,11 +452,11 @@ void main() {
       expect(find.byKey(const ValueKey('player_side_lock_button')), findsOneWidget);
       expect(find.textContaining('螢幕已解鎖'), findsNothing);
 
-      // Hold side lock button for 2 full seconds unlocks and restores OSD
+      // Hold side lock button for 1 full second unlocks and restores OSD
       final holdGesture = await tester.startGesture(sideBtnCenter, pointer: 52);
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('player_unlock_hold_progress')), findsOneWidget);
-      await tester.pump(const Duration(milliseconds: 1950));
+      await tester.pump(const Duration(milliseconds: 950));
       await holdGesture.up();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -464,7 +465,7 @@ void main() {
       expect(find.byIcon(Icons.lock_open_rounded), findsWidgets);
     });
 
-    testWidgets('Landscape top OSD removes excessive top SafeArea padding while portrait preserves it',
+    testWidgets('Landscape top OSD stays clear of status bar / cutout while using compact padding',
         (WidgetTester tester) async {
       final controller = _TrackingVideoPlayerController();
       final ep = CatalogEpisode(
@@ -477,7 +478,49 @@ void main() {
         ],
       );
 
-      // Landscape: width > height -> top SafeArea is disabled & compact 4px top padding used
+      // Track SystemChrome calls so we verify landscape keeps immersiveSticky even with OSD open
+      final systemUiModes = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        SystemChannels.platform,
+        (MethodCall call) async {
+          if (call.method == 'SystemChrome.setEnabledSystemUIOverlays') {
+            systemUiModes.add('manual');
+          } else if (call.method == 'SystemChrome.setEnabledSystemUIMode') {
+            systemUiModes.add(call.arguments?.toString() ?? '');
+          }
+          return null;
+        },
+      );
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      // Landscape immersive (padding.top == 0 when status bar hidden): compact 4px top margin, zero excess gap
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(
+          size: Size(840, 390),
+          padding: EdgeInsets.only(left: 44),
+        ),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(systemUiModes.last, contains('immersiveSticky'));
+      final landscapeHeader = find.byKey(const ValueKey('player_top_osd_header'));
+      final landscapeSafeArea = tester.widget<SafeArea>(
+        find.descendant(of: landscapeHeader, matching: find.byType(SafeArea)),
+      );
+      expect(landscapeSafeArea.top, isTrue);
+      expect(tester.getTopLeft(find.byIcon(Icons.arrow_back)).dy, lessThan(24));
+
+      // Landscape with visible status bar / top cutout (padding.top == 32): SafeArea prevents overlap
       await tester.pumpWidget(MediaQuery(
         data: const MediaQueryData(
           size: Size(840, 390),
@@ -492,14 +535,9 @@ void main() {
         ),
       ));
       await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.getTopLeft(find.byIcon(Icons.arrow_back)).dy, greaterThanOrEqualTo(32));
 
-      final landscapeHeader = find.byKey(const ValueKey('player_top_osd_header'));
-      final landscapeSafeArea = tester.widget<SafeArea>(
-        find.descendant(of: landscapeHeader, matching: find.byType(SafeArea)),
-      );
-      expect(landscapeSafeArea.top, isFalse);
-
-      // Portrait: width <= height -> top SafeArea remains enabled
+      // Portrait: top SafeArea remains enabled and restores normal system chrome with OSD visible
       await tester.pumpWidget(MediaQuery(
         data: const MediaQueryData(
           size: Size(390, 840),
@@ -515,13 +553,8 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      final portraitSafeArea = tester.widget<SafeArea>(
-        find.descendant(
-          of: find.byKey(const ValueKey('player_top_osd_header')),
-          matching: find.byType(SafeArea),
-        ),
-      );
-      expect(portraitSafeArea.top, isTrue);
+      expect(systemUiModes.last, equals('manual'));
+      expect(tester.getTopLeft(find.byIcon(Icons.arrow_back)).dy, greaterThanOrEqualTo(44));
     });
 
     testWidgets('Channel switcher selected item keeps identical dimensions to unselected items',
@@ -562,6 +595,49 @@ void main() {
         find.descendant(of: selectedItem, matching: find.byType(AnimatedContainer)).first,
       );
       expect(selectedAnimatedContainer.transform, Matrix4.identity());
+    });
+
+    testWidgets('BrandChannelNavbarLeft renders small show icon and ShowChannels resolves downloads thumbnails cleanly',
+        (WidgetTester tester) async {
+      // Stale TMDB poster and empty poster resolve to TV show scraped artwork or default film-strip icon
+      expect(
+        ShowChannels.resolveEpisodeThumbnail(
+          'https://image.tmdb.org/t/p/w500/1E5baAaEse26fej7uHcjOgEE2t2.jpg',
+          '',
+          showId: 'mr_player',
+          showName: '綜藝玩很大',
+        ),
+        'assets/media/shows/mr_player.jpg',
+      );
+      expect(
+        ShowChannels.resolveEpisodeThumbnail(
+          '',
+          '',
+          showId: 'dbku',
+          showName: '獨播庫',
+        ),
+        ShowChannels.defaultThumbAsset,
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Row(
+            children: [
+              BrandChannelNavbarLeft(
+                emoji: '🔥',
+                iconAsset: ShowChannels.mrPlayer.iconAsset,
+                label: '綜藝玩很大',
+                onSwitcherTap: () {},
+                isCompact: false,
+                isMedium: false,
+              ),
+            ],
+          ),
+        ),
+      ));
+
+      final img = tester.widget<Image>(find.byType(Image));
+      expect((img.image as AssetImage).assetName, 'assets/media/shows/mr_player.jpg');
     });
   });
 }

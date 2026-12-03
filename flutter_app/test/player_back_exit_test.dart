@@ -115,19 +115,22 @@ void main() {
         ],
       );
 
-      await tester.pumpWidget(MaterialApp(
-        home: Navigator(
-          onGenerateRoute: (_) => MaterialPageRoute(
-            builder: (ctx) => Scaffold(
-              body: ElevatedButton(
-                onPressed: () {
-                  Navigator.of(ctx).push(
-                    MaterialPageRoute(
-                      builder: (_) => NativePlayerScreen(episode: testEp, initialPartIndex: 0),
-                    ),
-                  );
-                },
-                child: const Text('Launch Video'),
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(390, 840)),
+        child: MaterialApp(
+          home: Navigator(
+            onGenerateRoute: (_) => MaterialPageRoute(
+              builder: (ctx) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () {
+                    Navigator.of(ctx).push(
+                      MaterialPageRoute(
+                        builder: (_) => NativePlayerScreen(episode: testEp, initialPartIndex: 0),
+                      ),
+                    );
+                  },
+                  child: const Text('Launch Video'),
+                ),
               ),
             ),
           ),

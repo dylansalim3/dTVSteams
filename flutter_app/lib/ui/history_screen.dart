@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
+import '../catalog/show_channel.dart';
 import '../services/playback_history_manager.dart';
 import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
@@ -427,7 +428,14 @@ class _HistoryBodyState extends State<HistoryBody> {
         metaTrailing: _formatRelativeDate(record.updatedAt),
         subtitle:
             '${record.partLabel} | ${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',
-        thumbnailUrl: record.effectiveThumbnail,
+        thumbnailUrl: ShowChannels.resolveEpisodeThumbnail(
+          record.effectiveThumbnail,
+          '',
+          showId: CatalogParser.detectShowId('${record.effectiveTitle} ${record.episodeId}'),
+          episodeId: record.episodeId,
+          showName: record.effectiveShowName,
+          title: record.effectiveTitle,
+        ),
         progress: record.progress,
         topLeftBadge: record.isCompleted ? '✓ 已看完' : null,
         trailing: Row(

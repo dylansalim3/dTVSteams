@@ -364,7 +364,14 @@ class _FavoritesBodyState extends State<FavoritesBody> {
     final displayTitle = (source != MediaSourceKind.tv && showName.isNotEmpty)
         ? CatalogParser.stripShowNameFromTitle(ep.title, showName: showName)
         : ep.title;
-    final thumbUrl = ep.poster.isNotEmpty ? ep.poster : ep.backdrop;
+    final thumbUrl = ShowChannels.resolveEpisodeThumbnail(
+      ep.poster,
+      ep.backdrop,
+      showId: showId,
+      episodeId: ep.id,
+      showName: showName,
+      title: ep.title,
+    );
     final partsCountLabel = ep.parts.isNotEmpty ? '${ep.parts.length} 集' : '';
     final subtitleParts = <String>[
       if (ep.date.isNotEmpty) ep.date,

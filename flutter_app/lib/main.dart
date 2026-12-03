@@ -656,6 +656,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         // Left Section: Brand Logo + Channel Switcher
                         BrandChannelNavbarLeft(
                           emoji: currentChannel.iconEmoji,
+                          iconAsset: currentChannel.iconAsset,
                           label: currentChannel.name,
                           onSwitcherTap: _showChannelPicker,
                           isCompact: isCompact,

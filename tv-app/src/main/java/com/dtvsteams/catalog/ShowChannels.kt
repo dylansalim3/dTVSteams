@@ -233,4 +233,18 @@ object ShowChannels {
         "hot_shop" -> R.drawable.show_hot_shop
         else -> R.drawable.thumb_default
     }
+
+    fun resolveFallbackRes(showId: String, title: String = "", episodeId: String = ""): Int {
+        if (showId.isNotEmpty()) {
+            val direct = getDrawableRes(showId)
+            if (direct != R.drawable.thumb_default) return direct
+        }
+        val combined = "$title $episodeId".lowercase()
+        for (c in all) {
+            if (combined.contains(c.name.lowercase()) || combined.contains(c.id.lowercase())) {
+                return getDrawableRes(c.id)
+            }
+        }
+        return R.drawable.thumb_default
+    }
 }

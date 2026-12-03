@@ -245,6 +245,34 @@ class ShowChannels {
     return null;
   }
 
+  /// Resolves thumbnail artwork for cards/downloads/history/bookmarks:
+  /// keeps valid non-TMDB network URLs, falls back to the TV show's scraped icon
+  /// asset when the item belongs to a TV show, and defaults to [defaultThumbAsset].
+  static String resolveEpisodeThumbnail(
+    String poster,
+    String backdrop, {
+    String showId = '',
+    String episodeId = '',
+    String showName = '',
+    String title = '',
+  }) {
+    final raw = poster.trim().isNotEmpty ? poster.trim() : backdrop.trim();
+    if ((raw.startsWith('http://') || raw.startsWith('https://')) &&
+        !raw.contains('image.tmdb.org')) {
+      return raw;
+    }
+    if (raw.startsWith('assets/')) {
+      return raw;
+    }
+    final ch = findChannelForEpisode(
+      showId: showId,
+      title: '$title $showName',
+      url: episodeId,
+    );
+    if (ch != null) return ch.iconAsset;
+    return defaultThumbAsset;
+  }
+
   static ShowChannel findById(String id) {
     return all.firstWhere((c) => c.id == id, orElse: () => defaultChannel);
   }

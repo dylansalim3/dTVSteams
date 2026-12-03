@@ -14,6 +14,7 @@ import android.widget.TextView
 import com.dtvsteams.catalog.CatalogEpisode
 import com.dtvsteams.catalog.CatalogPart
 import com.dtvsteams.catalog.Parser
+import com.dtvsteams.catalog.ShowChannels
 import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
@@ -144,11 +145,13 @@ class LibraryView(
 
     private fun resolveDownloadPoster(episodeId: String): String {
         val fromFav = FavoritesManager.favoriteEpisodes().firstOrNull { it.id == episodeId }
-        if (fromFav != null) {
-            return fromFav.poster.ifEmpty { fromFav.backdrop }
+        val rawFav = fromFav?.let { it.poster.ifEmpty { it.backdrop } }.orEmpty()
+        if (rawFav.isNotEmpty() && !rawFav.contains("image.tmdb.org")) {
+            return rawFav
         }
         val fromHist = PlaybackHistoryManager.allRecordsSorted().firstOrNull { it.episodeId == episodeId }
-        return fromHist?.effectiveThumbnail.orEmpty()
+        val rawHist = fromHist?.effectiveThumbnail.orEmpty()
+        return if (rawHist.contains("image.tmdb.org")) "" else rawHist
     }
 
     private fun renderDownloadsTab() {
@@ -293,7 +296,13 @@ class LibraryView(
                         setBackgroundColor(t.surfaceSunken)
                         layoutParams = LinearLayout.LayoutParams(dp(activity, 108), dp(activity, 62))
                     }
-                    ImageLoader.load(thumb, resolveDownloadPoster(epId), reqWidth = 200, reqHeight = 120)
+                    ImageLoader.load(
+                        thumb,
+                        resolveDownloadPoster(epId),
+                        reqWidth = 200,
+                        reqHeight = 120,
+                        fallbackRes = ShowChannels.resolveFallbackRes(first.showId, first.episodeTitle, epId)
+                    )
                     row.addView(thumb)
 
                     val col = LinearLayout(activity).apply {
@@ -428,7 +437,13 @@ class LibraryView(
                 setBackgroundColor(t.surfaceSunken)
                 layoutParams = LinearLayout.LayoutParams(dp(activity, 108), dp(activity, 62))
             }
-            ImageLoader.load(thumb, posterUrl, reqWidth = 200, reqHeight = 120)
+            ImageLoader.load(
+                thumb,
+                posterUrl,
+                reqWidth = 200,
+                reqHeight = 120,
+                fallbackRes = ShowChannels.resolveFallbackRes(first.showId, first.episodeTitle, episodeId)
+            )
             row.addView(thumb)
 
             val col = LinearLayout(activity).apply {
@@ -635,7 +650,14 @@ class LibraryView(
             setBackgroundColor(t.surfaceSunken)
             layoutParams = LinearLayout.LayoutParams(dp(activity, 108), dp(activity, 62))
         }
-        ImageLoader.load(thumb, ep.poster.ifEmpty { ep.backdrop }, reqWidth = 200, reqHeight = 120)
+        val epPoster = (ep.poster.ifEmpty { ep.backdrop }).let { if (it.contains("image.tmdb.org")) "" else it }
+        ImageLoader.load(
+            thumb,
+            epPoster,
+            reqWidth = 200,
+            reqHeight = 120,
+            fallbackRes = ShowChannels.resolveFallbackRes(ep.showId, ep.title, ep.id)
+        )
         row.addView(thumb)
 
         val col = LinearLayout(activity).apply {

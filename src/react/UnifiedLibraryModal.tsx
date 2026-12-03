@@ -9,7 +9,6 @@ import {
   RiDeleteBin6Line,
   RiEditLine,
   RiErrorWarningLine,
-  RiFilmLine,
   RiFolderMusicLine,
   RiFolderOpenLine,
   RiHardDrive2Line,
@@ -222,18 +221,17 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
         : null;
     return (
       <div className="relative h-[66px] w-[118px] shrink-0 overflow-hidden rounded-lg border border-separator-border bg-background-secondary-default">
-        {opts.posterUrl ? (
-          <img
-            src={opts.posterUrl}
-            alt={opts.title}
-            referrerPolicy="no-referrer"
-            className="size-full object-cover"
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-text-tertiary">
-            <RiFilmLine className="size-6" aria-hidden="true" />
-          </div>
-        )}
+        <img
+          src={opts.posterUrl || "./media/thumb-default.svg"}
+          alt={opts.title}
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+              e.currentTarget.src = "./media/thumb-default.svg";
+            }
+          }}
+          className="size-full object-cover"
+        />
         {opts.topLeftBadge ? (
           <span className="absolute top-1 start-1 rounded border border-accent-500/60 bg-background-secondary-default/90 px-1.5 py-0.5 text-[9.5px] font-bold text-[var(--color-accent-foreground)]">
             {opts.topLeftBadge}
@@ -273,18 +271,17 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
         : null;
     return (
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
-        {opts.posterUrl ? (
-          <img
-            src={opts.posterUrl}
-            alt={opts.title}
-            referrerPolicy="no-referrer"
-            className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-          />
-        ) : (
-          <div className="flex size-full items-center justify-center text-text-tertiary">
-            <RiFilmLine className="size-8" aria-hidden="true" />
-          </div>
-        )}
+        <img
+          src={opts.posterUrl || "./media/thumb-default.svg"}
+          alt={opts.title}
+          referrerPolicy="no-referrer"
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+              e.currentTarget.src = "./media/thumb-default.svg";
+            }
+          }}
+          className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+        />
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent opacity-70" />
         {opts.topLeftBadge ? (
           <span className="absolute top-2 start-2 rounded-md border border-accent-500/60 bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-[var(--color-accent-foreground)]">

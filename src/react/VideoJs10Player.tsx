@@ -238,7 +238,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const videoRef = useRef<HTMLVideoElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
   const prevSrcRef = useRef<string>(src);
-  const [resumedNotice, setResumedNotice] = useState<string | null>(null);
   const lastSaveTimeRef = useRef<number>(0);
 
   // Flutter PlayerScreen parity states (Slice 2 + Slice 3)
@@ -724,7 +723,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
   // Resume playback on media loaded / mount
   useEffect(() => {
-    setResumedNotice(null);
     if (!episodeId) return;
 
     const saved = getStoredResume(episodeId, storageKey);
@@ -742,8 +740,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             }
             try {
               video.currentTime = saved.currentTime;
-              setResumedNotice(`已為您自動回到上次觀看時間：${Math.floor(saved.currentTime / 60)}分${Math.floor(saved.currentTime % 60)}秒`);
-              setTimeout(() => setResumedNotice(null), 5000);
             } catch {}
           };
           if (video.readyState >= 1) {
@@ -919,18 +915,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     autoPlayCancelledForPart,
     showStatusToast,
   ]);
-
-  const handleRestart = useCallback(() => {
-    const video = videoRef.current;
-    if (video) {
-      video.currentTime = 0;
-      video.play().catch(() => {});
-    }
-    if (episodeId) {
-      clearStoredResume(episodeId, storageKey);
-    }
-    setResumedNotice(null);
-  }, [episodeId, storageKey]);
 
   const seekRelative = useCallback((deltaSeconds: number, withHud = true) => {
     if (isScreenLocked) return;
@@ -1759,20 +1743,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             <span className="text-[11px] font-bold tabular-nums">
               {volumeHud.muted ? "靜音" : `${volumeHud.volumePct}%`}
             </span>
-          </div>
-        )}
-
-        {/* Resume playback toast banner (BoardUI semantic tokens) */}
-        {resumedNotice && !isScreenLocked && (
-          <div
-            role="status"
-            aria-live="polite"
-            className="absolute bottom-14 start-4 z-30 flex max-w-[calc(100%-2rem)] flex-wrap items-center gap-3 rounded-xl border border-border-button-default bg-background-secondary-default/95 px-3.5 py-2 text-body-2-medium text-text-primary shadow-dropdown backdrop-blur-xs"
-          >
-            <span>{resumedNotice}</span>
-            <Button variant="primary" size="xs" onClick={handleRestart}>
-              從頭播放
-            </Button>
           </div>
         )}
 

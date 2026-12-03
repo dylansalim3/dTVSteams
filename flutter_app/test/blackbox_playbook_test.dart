@@ -621,9 +621,9 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 100));
 
-      // Initial channel pill: 綜藝玩很大
+      // Initial channel pill: 綜藝玩很大 (with show cover artwork icon)
       expect(find.text('綜藝玩很大'), findsWidgets);
-      expect(find.text('🔥'), findsOneWidget);
+      expect(find.image(AssetImage(ShowChannels.mrPlayer.iconAsset)), findsWidgets);
 
       // Tap channel pill to open bottom sheet picker
       await tester.tap(find.text('綜藝玩很大').first);
@@ -642,8 +642,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       await tester.pump(const Duration(milliseconds: 300));
 
-      // Active channel is now 飢餓遊戲
-      expect(find.text('⚡'), findsOneWidget);
+      // Active channel is now 飢餓遊戲 (with show cover artwork icon)
+      expect(find.image(AssetImage(ShowChannels.hungerGames.iconAsset)), findsWidgets);
       expect(find.text('飢餓遊戲'), findsWidgets);
 
       // Verify channel feed has switched to Hunger Games episodes

@@ -7,6 +7,7 @@ import 'episode_card.dart';
 /// TV Shows, Duboku, and Kubb screens for identical navigation ergonomics.
 class BrandChannelNavbarLeft extends StatelessWidget {
   final String emoji;
+  final String? iconAsset;
   final String label;
   final VoidCallback onSwitcherTap;
   final bool isCompact;
@@ -16,6 +17,7 @@ class BrandChannelNavbarLeft extends StatelessWidget {
   const BrandChannelNavbarLeft({
     super.key,
     required this.emoji,
+    this.iconAsset,
     required this.label,
     required this.onSwitcherTap,
     required this.isCompact,
@@ -84,7 +86,24 @@ class BrandChannelNavbarLeft extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(emoji, style: const TextStyle(fontSize: 12)),
+                      if (iconAsset != null && iconAsset!.isNotEmpty)
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: Image.asset(
+                            iconAsset!,
+                            width: 16,
+                            height: 16,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Image.asset(
+                              ShowChannels.defaultThumbAsset,
+                              width: 16,
+                              height: 16,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        )
+                      else
+                        Text(emoji, style: const TextStyle(fontSize: 12)),
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(

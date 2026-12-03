@@ -222,7 +222,11 @@ export function resolveEpisodePictureUrl(ep: {
   backdrop?: string;
 }): string {
   const candidate = (ep.poster || ep.backdrop || "").trim();
-  if (candidate && candidate !== "./media/thumb-default.svg") {
+  if (
+    candidate &&
+    candidate !== "./media/thumb-default.svg" &&
+    !candidate.includes("image.tmdb.org")
+  ) {
     return candidate;
   }
   const source = detectMediaSource({

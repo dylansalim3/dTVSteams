@@ -118,7 +118,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   final Set<int> _activePointerIds = <int>{};
 
   // Screen lock anti-touch state
-  static const int _unlockHoldRequiredMs = 2000;
+  static const int _unlockHoldRequiredMs = 1000;
   bool _isScreenLocked = false;
   bool _showUnlockHint = false;
   Timer? _unlockHintTimer;
@@ -216,6 +216,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   // Tracks last applied native system UI bar visibility so we only toggle Chrome on state changes
   bool? _lastImmersiveUiState;
+  bool _lastBuildIsLandscape = false;
 
   Color get _playerAccent => AppColors.accent;
   Color get _playerOnAccent => AppColors.onAccent;
@@ -231,9 +232,14 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     return AppColors.accentForeground;
   }
 
-  void _syncSystemUiMode() {
+  void _syncSystemUiMode({bool? isLandscape}) {
+    final landscape = isLandscape ?? _lastBuildIsLandscape;
+    // Keep landscape fullscreen in immersive sticky mode even while OSD is visible so the
+    // Android/iOS status bar (clock/battery) never drops down over the top player controls.
     final shouldHideSystemBars =
-        !_isExiting && !_pipManager.isInPipMode.value && (!_showOsd || _isScreenLocked);
+        !_isExiting &&
+        !_pipManager.isInPipMode.value &&
+        (landscape || !_showOsd || _isScreenLocked);
     if (_lastImmersiveUiState == shouldHideSystemBars) return;
     _lastImmersiveUiState = shouldHideSystemBars;
     if (shouldHideSystemBars) {
@@ -266,7 +272,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     super.initState();
     _currentEpisode = widget.episode;
     WidgetsBinding.instance.addObserver(this);
-    _syncSystemUiMode();
     _currentPartIndex = widget.initialPartIndex;
     _pipManager.isInPipMode.addListener(_onPipUpdate);
     _pipManager.onPipAction = _handlePipAction;
@@ -647,23 +652,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     final rec = _historyManager.getRecord(widget.episode.id, part.label);
     if (rec != null && rec.positionMs > 5000 && !rec.isCompleted && rec.positionMs < controller.value.duration.inMilliseconds - 3000) {
       await controller.seekTo(Duration(milliseconds: rec.positionMs));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              '已為您從上次進度 ${rec.positionFormatted} 繼續播放',
-              style: const TextStyle(color: Colors.white),
-            ),
-            duration: const Duration(seconds: 3),
-            backgroundColor: const Color(0xFF262626),
-            action: SnackBarAction(
-              label: '從頭播放',
-              textColor: _playerAccentOnDark,
-              onPressed: () => controller.seekTo(Duration.zero),
-            ),
-          ),
-        );
-      }
     }
   }
 
@@ -2444,7 +2432,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    _syncSystemUiMode();
+    final isLandscape = MediaQuery.sizeOf(context).width > MediaQuery.sizeOf(context).height;
+    _lastBuildIsLandscape = isLandscape;
+    _syncSystemUiMode(isLandscape: isLandscape);
     final parts = _currentEpisode.parts;
     final currentPart = parts.isNotEmpty && _currentPartIndex < parts.length
         ? parts[_currentPartIndex]
@@ -2803,7 +2793,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     ),
                                   ),
                                   child: SafeArea(
-                                    top: !isLandscape,
+                                    top: true,
                                     bottom: false,
                                     child: LayoutBuilder(
                                   builder: (context, constraints) {
@@ -3311,7 +3301,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     return KeyEventResult.ignored;
                                   },
                                   child: Tooltip(
-                                    message: '長按 2 秒解除螢幕鎖定',
+                                    message: '長按 1 秒解除螢幕鎖定',
                                     child: GestureDetector(
                                       behavior: HitTestBehavior.opaque,
                                       onTap: () => _showUnlockPrompt(),

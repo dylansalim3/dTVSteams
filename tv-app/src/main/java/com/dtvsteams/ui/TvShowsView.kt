@@ -14,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dtvsteams.catalog.Cache
@@ -159,11 +160,12 @@ class TvShowsView(
 
         channelSwitchBtn = UiHelpers.makeFocusableButton(
             activity,
-            "${currentChannel.iconEmoji} ${currentChannel.name} ▾",
+            "${currentChannel.name} ▾",
             compact = true
         ) {
             onSwitchChannelPicker(currentChannel.id)
         }.apply {
+            compoundDrawablePadding = dp(activity, 6)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(activity, 10)
             }
@@ -333,7 +335,13 @@ class TvShowsView(
     }
 
     private fun updateTopBadges() {
-        channelSwitchBtn.text = "${currentChannel.iconEmoji} ${currentChannel.name} ▾"
+        channelSwitchBtn.text = "${currentChannel.name} ▾"
+        val iconDrawable = ContextCompat.getDrawable(activity, ShowChannels.getDrawableRes(currentChannel.id))?.mutate()
+        if (iconDrawable != null) {
+            val iconSize = dp(activity, 18)
+            iconDrawable.setBounds(0, 0, iconSize, iconSize)
+            channelSwitchBtn.setCompoundDrawablesRelative(iconDrawable, null, null, null)
+        }
         searchTriggerBtn.text = if (searchQuery.isEmpty()) "🔍 搜尋" else "🔍 $searchQuery ×"
         val favCount = FavoritesManager.count()
         val dlCount = DownloadManager.completedCount() + DownloadManager.activeCount()

@@ -1639,15 +1639,26 @@ function App() {
                   "outline-none transition-colors hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                 )}
               >
-                <span className="shrink-0 text-xs" aria-hidden="true">
-                  {activePortal === "duboku"
-                    ? "🎬"
-                    : activePortal === "kubb"
-                      ? "🎥"
-                      : activePortal === "xiaobao"
-                        ? "🍿"
-                        : currentChannel.emoji}
-                </span>
+                {activePortal === "tv" ? (
+                  <img
+                    src={currentChannel.poster || "./media/thumb-default.svg"}
+                    alt={currentChannel.name}
+                    onError={(e) => {
+                      if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+                        e.currentTarget.src = "./media/thumb-default.svg";
+                      }
+                    }}
+                    className="size-4 shrink-0 rounded object-cover"
+                  />
+                ) : (
+                  <span className="shrink-0 text-xs" aria-hidden="true">
+                    {activePortal === "duboku"
+                      ? "🎬"
+                      : activePortal === "kubb"
+                        ? "🎥"
+                        : "🍿"}
+                  </span>
+                )}
                 <span className="truncate text-caption-1-semibold text-text-primary">
                   {activePortal === "duboku"
                     ? "獨播庫"
