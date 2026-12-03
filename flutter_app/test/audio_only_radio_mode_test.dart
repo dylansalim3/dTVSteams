@@ -10,6 +10,7 @@ import 'package:dtvsteams/services/playback_history_manager.dart';
 import 'package:dtvsteams/services/settings_manager.dart';
 import 'package:dtvsteams/services/tv_mode_service.dart';
 import 'package:dtvsteams/ui/app_tokens.dart';
+import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/player_screen.dart';
 
 class _TrackingVideoPlayerController extends VideoPlayerController {
@@ -521,6 +522,46 @@ void main() {
         ),
       );
       expect(portraitSafeArea.top, isTrue);
+    });
+
+    testWidgets('Channel switcher selected item keeps identical dimensions to unselected items',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showUnifiedChannelPicker(
+                context: ctx,
+                activeId: 'mr_player',
+                onSelectShow: (_) {},
+                onSelectDuboku: () {},
+                onSelectKubb: () {},
+                onSelectXiaobao: () {},
+              ),
+              child: const Text('Open Picker'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open Picker'));
+      await tester.pumpAndSettle();
+
+      final selectedItem = find.byKey(const ValueKey('channel_picker_item_mr_player'));
+      final unselectedItem = find.byKey(const ValueKey('channel_picker_item_hunger_games'));
+      expect(selectedItem, findsOneWidget);
+      expect(unselectedItem, findsOneWidget);
+
+      final selectedSize = tester.getSize(selectedItem);
+      final unselectedSize = tester.getSize(unselectedItem);
+      expect(selectedSize.width, equals(unselectedSize.width));
+      expect(selectedSize.height, equals(unselectedSize.height));
+
+      // Verify no non-identity scale transform on selected row
+      final selectedAnimatedContainer = tester.widget<AnimatedContainer>(
+        find.descendant(of: selectedItem, matching: find.byType(AnimatedContainer)).first,
+      );
+      expect(selectedAnimatedContainer.transform, Matrix4.identity());
     });
   });
 }

@@ -266,8 +266,9 @@ Future<void> showUnifiedChannelPicker({
                           return Padding(
                             padding: const EdgeInsets.only(bottom: AppSpacing.sm),
                             child: TvFocusableButton(
+                              key: ValueKey('channel_picker_item_${ch.id}'),
                               autofocus: isSelected,
-                              focusScale: 1.02,
+                              focusScale: 1.0,
                               borderRadius: BorderRadius.circular(AppRadius.control + 2),
                               onPressed: () {
                                 Navigator.pop(ctx);
@@ -283,7 +284,7 @@ Future<void> showUnifiedChannelPicker({
                                     borderRadius: BorderRadius.circular(AppRadius.control + 2),
                                     border: Border.all(
                                       color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-                                      width: isSelected ? 1.5 : 1,
+                                      width: 1,
                                     ),
                                   ),
                                   child: Row(
@@ -397,7 +398,7 @@ class _PortalChannelCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return TvFocusableButton(
       autofocus: isSelected,
-      focusScale: 1.02,
+      focusScale: 1.0,
       borderRadius: BorderRadius.circular(AppRadius.control + 2),
       onPressed: onTap,
       child: Container(
@@ -410,7 +411,7 @@ class _PortalChannelCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(AppRadius.control + 2),
           border: Border.all(
             color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-            width: isSelected ? 1.5 : 1,
+            width: 1,
           ),
         ),
         child: Row(

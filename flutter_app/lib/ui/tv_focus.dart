@@ -70,7 +70,10 @@ class _TvFocusableButtonState extends State<TvFocusableButton> {
   Widget build(BuildContext context) {
     AppColors.watch(context);
     final effectiveRadius = widget.borderRadius ?? BorderRadius.circular(AppRadius.card);
-    final showRing = widget.enabled && widget.showFocusBorder && _isFocused;
+    final isFocusVisualActive = DeviceProfile().isTvDevice ||
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    final showRing =
+        widget.enabled && widget.showFocusBorder && _isFocused && isFocusVisualActive;
     final ringColor = widget.focusColor ?? AppColors.accent;
 
     return Focus(
@@ -121,7 +124,10 @@ class _TvFocusableButtonState extends State<TvFocusableButton> {
                 )
               : null,
           transformAlignment: Alignment.center,
-          transform: widget.enabled && _isFocused && widget.focusScale != 1.0
+          transform: widget.enabled &&
+                  _isFocused &&
+                  isFocusVisualActive &&
+                  widget.focusScale != 1.0
               ? Matrix4.diagonal3Values(widget.focusScale, widget.focusScale, 1.0)
               : Matrix4.identity(),
           child: widget.child,
