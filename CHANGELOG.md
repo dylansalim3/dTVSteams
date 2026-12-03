@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.1](https://github.com/dylansalim3/dTVSteams/compare/v1.20.0...v1.20.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ui:** keep selected channel switcher row identical in size to unselected rows ([e93c03e](https://github.com/dylansalim3/dTVSteams/commit/e93c03e4d7d82ae23532ddc66a281aed1db4d891))
+
 ## [1.20.0](https://github.com/dylansalim3/dTVSteams/compare/v1.19.0...v1.20.0) (2026-12-03)
 
 
