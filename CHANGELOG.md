@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.0](https://github.com/dylansalim3/dTVSteams/compare/v1.19.0...v1.20.0) (2026-12-03)
+
+
+### Features
+
+* **player,catalog:** sync player themes, PiP seek & auto-PiP, 2s-hold lockscreen, landscape inset, and show icons ([ff7e9df](https://github.com/dylansalim3/dTVSteams/commit/ff7e9df331e1c19fc93e654fad8d02150006cd2e))
+
 ## [1.19.0](https://github.com/dylansalim3/dTVSteams/compare/v1.18.0...v1.19.0) (2026-12-03)
 
 
