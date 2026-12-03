@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.2](https://github.com/dylansalim3/dTVSteams/compare/v1.20.1...v1.20.2) (2026-12-03)
+
+
+### Bug Fixes
+
+* **player,ui:** 1s lock hold, immersive landscape top bar, show icons & no resume toast ([783ad18](https://github.com/dylansalim3/dTVSteams/commit/783ad184651d831eebc0879128242b705ea02a77))
+
 ## [1.20.1](https://github.com/dylansalim3/dTVSteams/compare/v1.20.0...v1.20.1) (2026-12-03)
 
 
