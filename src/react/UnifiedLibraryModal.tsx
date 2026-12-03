@@ -26,6 +26,7 @@ import { Chip } from "@/components/base/badges/chip";
 import { SegmentedControl, SegmentedControlItem } from "@/components/base/segmented-control/segmented-control";
 import { Spinner } from "@/components/base/spinner/spinner";
 import { cx } from "@/utils/cx";
+import { detectShowChannel } from "./channels.js";
 import { DeleteDownloadsModal } from "./DeleteDownloadsModal.js";
 import {
   DownloadedShowGroup,
@@ -207,8 +208,56 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     );
   };
 
+  const renderTvShowLabel = (opts: {
+    source: MediaSourceKind;
+    id?: string;
+    showId?: string;
+    showName?: string;
+    title?: string;
+  }) => {
+    if (opts.source !== "tv") return null;
+    const ch = detectShowChannel({
+      id: opts.id,
+      showId: opts.showId,
+      showName: opts.showName,
+      title: opts.title,
+    });
+    return (
+      <div className="mb-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+        <img
+          src={ch.poster || "./media/thumb-default.svg"}
+          alt=""
+          className="size-3.5 shrink-0 rounded-[3px] object-cover"
+          onError={(e) => {
+            if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
+              e.currentTarget.src = "./media/thumb-default.svg";
+            }
+          }}
+        />
+        <span className="truncate">{ch.name}</span>
+      </div>
+    );
+  };
+
+  const resolveTvFallbackPoster = (opts: {
+    source: MediaSourceKind;
+    id?: string;
+    showId?: string;
+    showName?: string;
+    title?: string;
+  }): string => {
+    if (opts.source !== "tv") return "./media/thumb-default.svg";
+    return detectShowChannel({
+      id: opts.id,
+      showId: opts.showId,
+      showName: opts.showName,
+      title: opts.title,
+    }).poster || "./media/thumb-default.svg";
+  };
+
   const renderMobileThumbnail = (opts: {
     posterUrl?: string;
+    fallbackUrl?: string;
     title: string;
     topLeftBadge?: string | null;
     bottomBadge?: string | null;
@@ -219,13 +268,18 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
       typeof opts.progress === "number" && !Number.isNaN(opts.progress)
         ? Math.max(0, Math.min(1, opts.progress))
         : null;
+    const fallbackSrc = opts.fallbackUrl || "./media/thumb-default.svg";
     return (
       <div className="relative h-[66px] w-[118px] shrink-0 overflow-hidden rounded-lg border border-separator-border bg-background-secondary-default">
         <img
-          src={opts.posterUrl || "./media/thumb-default.svg"}
+          src={opts.posterUrl || fallbackSrc}
           alt={opts.title}
           referrerPolicy="no-referrer"
           onError={(e) => {
+            if (opts.fallbackUrl && !e.currentTarget.src.endsWith(opts.fallbackUrl.replace(/^\.\//, ""))) {
+              e.currentTarget.src = opts.fallbackUrl;
+              return;
+            }
             if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
               e.currentTarget.src = "./media/thumb-default.svg";
             }
@@ -258,6 +312,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
 
   const renderDesktopPictureThumbnail = (opts: {
     posterUrl?: string;
+    fallbackUrl?: string;
     title: string;
     topLeftBadge?: string | null;
     topRightBadge?: string | null;
@@ -269,13 +324,18 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
       typeof opts.progress === "number" && !Number.isNaN(opts.progress)
         ? Math.max(0, Math.min(1, opts.progress))
         : null;
+    const fallbackSrc = opts.fallbackUrl || "./media/thumb-default.svg";
     return (
       <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
         <img
-          src={opts.posterUrl || "./media/thumb-default.svg"}
+          src={opts.posterUrl || fallbackSrc}
           alt={opts.title}
           referrerPolicy="no-referrer"
           onError={(e) => {
+            if (opts.fallbackUrl && !e.currentTarget.src.endsWith(opts.fallbackUrl.replace(/^\.\//, ""))) {
+              e.currentTarget.src = opts.fallbackUrl;
+              return;
+            }
             if (!e.currentTarget.src.endsWith("thumb-default.svg")) {
               e.currentTarget.src = "./media/thumb-default.svg";
             }
@@ -341,10 +401,24 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
         >
           {renderMobileThumbnail({
             posterUrl: group.posterUrl,
+            fallbackUrl: resolveTvFallbackPoster({
+              source: group.source,
+              id: group.episodeId,
+              showId: group.showId,
+              showName: group.showName,
+              title: group.title,
+            }),
             title: group.title,
             bottomBadge: badge,
           })}
           <div className="min-w-0 flex-1">
+            {renderTvShowLabel({
+              source: group.source,
+              id: group.episodeId,
+              showId: group.showId,
+              showName: group.showName,
+              title: group.title,
+            })}
             <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
               {group.title}
             </div>
@@ -395,9 +469,18 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
               <h3 className="line-clamp-1 text-body-medium font-semibold text-text-primary">
                 {group.title}
               </h3>
-              <p className="text-caption-1-regular tabular-nums text-text-secondary">
-                {group.showName} · 共 {group.items.length} 集
-              </p>
+              <div className="flex items-center gap-1.5 text-caption-1-regular tabular-nums text-text-secondary">
+                {renderTvShowLabel({
+                  source: group.source,
+                  id: group.episodeId,
+                  showId: group.showId,
+                  showName: group.showName,
+                  title: group.title,
+                })}
+                <span>
+                  {group.source === "tv" ? `· 共 ${group.items.length} 集` : `${group.showName} · 共 ${group.items.length} 集`}
+                </span>
+              </div>
             </div>
           </div>
           <Button
@@ -565,6 +648,13 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
                 >
                   {renderMobileThumbnail({
                     posterUrl: group.posterUrl,
+                    fallbackUrl: resolveTvFallbackPoster({
+                      source: group.source,
+                      id: group.episodeId,
+                      showId: group.showId,
+                      showName: group.showName,
+                      title: group.title,
+                    }),
                     title: item.partLabel,
                     progress: item.status === "downloading" ? pct / 100 : null,
                     centerOverlay: overlayIcon,
@@ -636,9 +726,23 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           >
             {renderMobileThumbnail({
               posterUrl: entry.posterUrl,
+              fallbackUrl: resolveTvFallbackPoster({
+                source: entry.source,
+                id: entry.id,
+                showId: entry.showId,
+                showName: entry.showName,
+                title: entry.title,
+              }),
               title: cleanTitle,
             })}
             <div className="min-w-0 flex-1">
+              {renderTvShowLabel({
+                source: entry.source,
+                id: entry.id,
+                showId: entry.showId,
+                showName: entry.showName,
+                title: entry.title,
+              })}
               <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
                 {cleanTitle}
               </div>
@@ -679,8 +783,22 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
         >
           {renderDesktopPictureThumbnail({
             posterUrl: entry.posterUrl,
+            fallbackUrl: resolveTvFallbackPoster({
+              source: entry.source,
+              id: entry.id,
+              showId: entry.showId,
+              showName: entry.showName,
+              title: entry.title,
+            }),
             title: cleanTitle,
             topRightBadge: entry.partsCount > 0 ? `${entry.partsCount} 集` : undefined,
+          })}
+          {renderTvShowLabel({
+            source: entry.source,
+            id: entry.id,
+            showId: entry.showId,
+            showName: entry.showName,
+            title: entry.title,
           })}
           <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
             {cleanTitle}
@@ -730,11 +848,23 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           >
             {renderMobileThumbnail({
               posterUrl: rec.posterUrl,
+              fallbackUrl: resolveTvFallbackPoster({
+                source: rec.source,
+                id: rec.episodeId,
+                showName: rec.showName,
+                title: rec.title,
+              }),
               title: cleanTitle,
               topLeftBadge: rec.completed ? "✓ 已看完" : null,
               progress: rec.percentage / 100,
             })}
             <div className="min-w-0 flex-1">
+              {renderTvShowLabel({
+                source: rec.source,
+                id: rec.episodeId,
+                showName: rec.showName,
+                title: rec.title,
+              })}
               {relTime ? (
                 <div className="text-[11px] font-medium tabular-nums text-text-tertiary">
                   {relTime}
@@ -778,10 +908,22 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
         >
           {renderDesktopPictureThumbnail({
             posterUrl: rec.posterUrl,
+            fallbackUrl: resolveTvFallbackPoster({
+              source: rec.source,
+              id: rec.episodeId,
+              showName: rec.showName,
+              title: rec.title,
+            }),
             title: cleanTitle,
             topLeftBadge: rec.completed ? "✓ 已看完" : null,
             topRightBadge: relTime || undefined,
             progress: rec.percentage / 100,
+          })}
+          {renderTvShowLabel({
+            source: rec.source,
+            id: rec.episodeId,
+            showName: rec.showName,
+            title: rec.title,
           })}
           <div className="line-clamp-2 text-body-2-medium font-semibold text-text-primary">
             {cleanTitle}

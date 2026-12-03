@@ -10,6 +10,7 @@ import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
+import 'show_channel_icon.dart';
 import 'tv_focus.dart';
 
 export 'tv_episode_grid_card.dart';
@@ -470,7 +471,6 @@ void showDownloadSelectionSheet(
           final showName = episode.showName.isNotEmpty
               ? episode.showName
               : ShowChannels.getShowName(showId);
-          final showEmoji = ShowChannels.getEmoji(showId);
 
           final parts = episode.parts;
           final downloadedCount = parts
@@ -520,9 +520,25 @@ void showDownloadSelectionSheet(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               if (showName.isNotEmpty) ...[
-                                Text(
-                                  '$showEmoji $showName',
-                                  style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                                Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ShowChannelIcon(
+                                      showId: showId,
+                                      showName: showName,
+                                      size: 14,
+                                      borderRadius: 3,
+                                    ),
+                                    const SizedBox(width: 5),
+                                    Flexible(
+                                      child: Text(
+                                        showName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                                 const SizedBox(height: 2),
                               ],
@@ -946,7 +962,6 @@ class YouTubeEpisodeCard extends StatelessWidget {
     final showName = episode.showName.isNotEmpty
         ? episode.showName
         : ShowChannels.getShowName(showId);
-    final showEmoji = ShowChannels.getEmoji(showId);
     final displayTitle = showName.isNotEmpty
         ? CatalogParser.stripShowNameFromTitle(episode.title, showName: showName)
         : episode.title;
@@ -1078,13 +1093,25 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                   borderRadius: BorderRadius.circular(AppRadius.badge),
                                   border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
                                 ),
-                                child: Text(
-                                  '$showEmoji $showName',
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    color: AppColors.textPrimary,
-                                    fontWeight: FontWeight.bold,
-                                  ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    ShowChannelIcon(
+                                      showId: showId,
+                                      showName: showName,
+                                      size: 13,
+                                      borderRadius: 2.5,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      showName,
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: AppColors.textPrimary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],

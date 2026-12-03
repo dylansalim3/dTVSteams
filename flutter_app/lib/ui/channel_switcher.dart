@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../catalog/show_channel.dart';
 import 'app_tokens.dart';
 import 'episode_card.dart';
+import 'show_channel_icon.dart';
 
 /// Shared top-left navbar branding and active channel/portal pill used across
 /// TV Shows, Duboku, and Kubb screens for identical navigation ergonomics.
@@ -86,24 +87,13 @@ class BrandChannelNavbarLeft extends StatelessWidget {
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (iconAsset != null && iconAsset!.isNotEmpty)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(3),
-                          child: Image.asset(
-                            iconAsset!,
-                            width: 16,
-                            height: 16,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => Image.asset(
-                              ShowChannels.defaultThumbAsset,
-                              width: 16,
-                              height: 16,
-                              fit: BoxFit.cover,
-                            ),
-                          ),
-                        )
-                      else
-                        Text(emoji, style: const TextStyle(fontSize: 12)),
+                      ShowChannelIcon(
+                        iconAsset: iconAsset,
+                        showName: label,
+                        fallbackEmoji: emoji,
+                        size: 16,
+                        borderRadius: 3,
+                      ),
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(

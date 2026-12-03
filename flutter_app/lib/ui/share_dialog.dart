@@ -7,6 +7,7 @@ import '../catalog/parser.dart';
 import '../catalog/show_channel.dart';
 import '../services/share_service.dart';
 import 'app_tokens.dart';
+import 'show_channel_icon.dart';
 
 /// Unified Share Dialog displaying QR Code, Copy URL, System Share, and optional offline video file transfer.
 class ShareDialog extends StatefulWidget {
@@ -130,9 +131,26 @@ class _ShareDialogState extends State<ShareDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         if (showName.isNotEmpty) ...[
-                          Text(
-                            '$showEmoji $showName · $partLabel',
-                            style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              ShowChannelIcon(
+                                showId: showId,
+                                showName: showName,
+                                fallbackEmoji: showEmoji,
+                                size: 14,
+                                borderRadius: 3,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  '$showName · $partLabel',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                                ),
+                              ),
+                            ],
                           ),
                           const SizedBox(height: 2),
                         ],

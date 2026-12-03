@@ -409,8 +409,10 @@ class _FavoritesBodyState extends State<FavoritesBody> {
       child: MediaLibraryRow(
         title: displayTitle,
         sourceLabel: null,
+        sourceShowId: source == MediaSourceKind.tv && showId.isNotEmpty ? showId : null,
         subtitle: subtitleParts.join(' | '),
         thumbnailUrl: thumbUrl,
+        fallbackAsset: ShowChannels.getShowAsset(showId),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [

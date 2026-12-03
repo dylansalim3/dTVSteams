@@ -337,10 +337,10 @@ export function collectUnifiedFavorites(
       showName: ep.showName || showMeta?.name || MEDIA_SOURCE_META[source].label,
       date: ep.date || "",
       posterUrl:
-        ep.poster && ep.poster !== "./media/thumb-default.svg"
-          ? ep.poster
-          : source === "tv"
-            ? resolveEpisodePictureUrl(ep)
+        source === "tv"
+          ? resolveEpisodePictureUrl(ep)
+          : ep.poster && ep.poster !== "./media/thumb-default.svg"
+            ? ep.poster
             : "",
       partsCount: ep.parts?.length || 0,
       rawTvEpisode: ep,
@@ -420,15 +420,14 @@ export function collectUnifiedHistory(
     seen.add(key);
 
     const resolvedPoster =
-      rec.posterUrl ||
-      lookupPoster?.(rec.episodeId) ||
-      (source === "tv"
+      source === "tv"
         ? resolveEpisodePictureUrl({
             id: rec.episodeId,
             title: rec.title || rec.episodeId,
             showName: rec.showName,
+            poster: rec.posterUrl || lookupPoster?.(rec.episodeId) || "",
           })
-        : "");
+        : rec.posterUrl || lookupPoster?.(rec.episodeId) || "";
 
     result.push({
       episodeId: rec.episodeId,
@@ -509,16 +508,16 @@ export function groupDownloadsByShow(
       url: first.partUrl,
     });
     const posterUrl =
-      lookupPoster?.(episodeId) ||
-      (source === "tv"
+      source === "tv"
         ? resolveEpisodePictureUrl({
             id: episodeId,
             title: first.episodeTitle,
             date: first.date,
             showId: first.showId,
             showName: first.showName,
+            poster: lookupPoster?.(episodeId) || "",
           })
-        : "");
+        : lookupPoster?.(episodeId) || "";
     const totalBytes = sortedItems.reduce(
       (s, it) =>
         s +

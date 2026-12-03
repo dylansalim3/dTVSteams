@@ -11,6 +11,7 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.core.content.ContextCompat
 import com.dtvsteams.catalog.CatalogEpisode
 import com.dtvsteams.catalog.CatalogPart
 import com.dtvsteams.catalog.Parser
@@ -141,6 +142,27 @@ class LibraryView(
             else -> renderDownloadsTab()
         }
         focusTarget?.requestFocus()
+    }
+
+    private fun applyTvShowIcon(
+        textView: TextView,
+        showId: String,
+        title: String,
+        episodeId: String,
+        sizeDp: Int = 14
+    ) {
+        val res = ShowChannels.resolveFallbackRes(showId, title, episodeId)
+        if (res == com.dtvsteams.R.drawable.thumb_default) {
+            textView.setCompoundDrawablesRelative(null, null, null, null)
+            return
+        }
+        val d = ContextCompat.getDrawable(activity, res)?.mutate()
+        if (d != null) {
+            val px = dp(activity, sizeDp)
+            d.setBounds(0, 0, px, px)
+            textView.compoundDrawablePadding = dp(activity, 5)
+            textView.setCompoundDrawablesRelative(d, null, null, null)
+        }
     }
 
     private fun resolveDownloadPoster(episodeId: String): String {
@@ -310,6 +332,16 @@ class LibraryView(
                         setPadding(dp(activity, 12), 0, dp(activity, 8), 0)
                         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
                     }
+                    if (src == MediaSourceKind.TV && showName.isNotEmpty()) {
+                        col.addView(TextView(activity).apply {
+                            text = showName
+                            textSize = 11f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(t.accentForeground)
+                            gravity = Gravity.CENTER_VERTICAL
+                            applyTvShowIcon(this, first.showId, first.episodeTitle, epId, sizeDp = 13)
+                        })
+                    }
                     col.addView(TextView(activity).apply {
                         text = cleanTitle
                         textSize = 14f
@@ -407,6 +439,10 @@ class LibraryView(
                 text = if (showName.isNotEmpty()) "$showName · 共 ${items.size} 集" else "共 ${items.size} 集"
                 textSize = 12f
                 setTextColor(t.textSecondary)
+                gravity = Gravity.CENTER_VERTICAL
+                if (src == MediaSourceKind.TV) {
+                    applyTvShowIcon(this, first.showId, first.episodeTitle, episodeId, sizeDp = 14)
+                }
             })
         })
         headerRow.addView(UiHelpers.makeSecondaryButton(activity, "🗑 刪除整部") {
@@ -664,6 +700,17 @@ class LibraryView(
             orientation = LinearLayout.VERTICAL
             setPadding(dp(activity, 12), 0, dp(activity, 8), 0)
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val showLabel = ep.showName.ifEmpty { ShowChannels.getShowName(ep.showId) }
+        if (src == MediaSourceKind.TV && showLabel.isNotEmpty()) {
+            col.addView(TextView(activity).apply {
+                text = showLabel
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.accentForeground)
+                gravity = Gravity.CENTER_VERTICAL
+                applyTvShowIcon(this, ep.showId, ep.title, ep.id, sizeDp = 13)
+            })
         }
         col.addView(TextView(activity).apply {
             text = ep.title

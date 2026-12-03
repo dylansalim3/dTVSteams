@@ -22,6 +22,7 @@ import 'history_screen.dart';
 import 'kubb_screen.dart';
 import 'media_library_row.dart';
 import 'player_screen.dart';
+import 'show_channel_icon.dart';
 import 'storage_location_sheet.dart';
 import 'xiaobao_screen.dart';
 
@@ -415,9 +416,17 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   }
 
   Widget _buildDownloadedEpisodeRow(CatalogEpisode ep, MediaSourceKind source) {
+    final showId = ep.showId.isNotEmpty
+        ? ep.showId
+        : (ShowChannels.findChannelForEpisode(
+              showId: ep.showId,
+              title: '${ep.title} ${ep.showName}',
+              url: ep.id,
+            )?.id ??
+            '');
     final showName = ep.showName.isNotEmpty
         ? ep.showName
-        : ShowChannels.getShowName(ep.showId);
+        : ShowChannels.getShowName(showId);
     final displayTitle = (source != MediaSourceKind.tv && showName.isNotEmpty)
         ? CatalogParser.stripShowNameFromTitle(ep.title, showName: showName)
         : ep.title;
@@ -443,18 +452,21 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     final thumbUrl = ShowChannels.resolveEpisodeThumbnail(
       ep.poster,
       ep.backdrop,
-      showId: ep.showId,
+      showId: showId,
       episodeId: ep.id,
-      showName: ep.showName,
+      showName: showName,
       title: ep.title,
     );
+    final showAsset = ShowChannels.getShowAsset(showId);
 
     return MediaLibraryRow(
       key: ValueKey('dl_show_${ep.id}'),
       title: displayTitle,
       sourceLabel: null,
+      sourceShowId: source == MediaSourceKind.tv && showId.isNotEmpty ? showId : null,
       subtitle: subtitle,
       thumbnailUrl: thumbUrl,
+      fallbackAsset: showAsset,
       bottomThumbnailBadge: activeCount > 0
           ? '下載中 $activeCount'
           : (queuedCount > 0 ? '排隊中 $queuedCount' : null),
@@ -1080,11 +1092,12 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
     final thumbUrl = ShowChannels.resolveEpisodeThumbnail(
       ep.poster,
       ep.backdrop,
-      showId: ep.showId,
+      showId: showId,
       episodeId: ep.id,
-      showName: ep.showName,
+      showName: showName,
       title: ep.title,
     );
+    final showAsset = ShowChannels.getShowAsset(showId);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppSystemUi.normalOverlayStyle,
@@ -1165,11 +1178,27 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                         horizontal: AppSpacing.lg,
                         vertical: AppSpacing.sm,
                       ),
-                      child: Text(
-                        showName.isNotEmpty
-                            ? '$showName • ${items.length} 集'
-                            : '共 ${items.length} 集',
-                        style: AppType.headlineMedium,
+                      child: Row(
+                        children: [
+                          if (showAsset != null) ...[
+                            ShowChannelIcon(
+                              showId: showId,
+                              iconAsset: showAsset,
+                              showName: showName,
+                              size: 18,
+                              borderRadius: 4,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Expanded(
+                            child: Text(
+                              showName.isNotEmpty
+                                  ? '$showName • ${items.length} 集'
+                                  : '共 ${items.length} 集',
+                              style: AppType.headlineMedium,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                     for (int i = 0; i < items.length; i++)
@@ -1237,8 +1266,10 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                           return MediaLibraryRow(
                             key: ValueKey('dl_part_${it.partLabel}'),
                             title: it.partLabel,
+                            sourceShowId: showAsset != null && showId.isNotEmpty ? showId : null,
                             subtitle: subtitle,
                             thumbnailUrl: thumbUrl,
+                            fallbackAsset: showAsset,
                             progress: barProgress,
                             centerThumbnailOverlay: centerOverlay,
                             trailing: IconButton(

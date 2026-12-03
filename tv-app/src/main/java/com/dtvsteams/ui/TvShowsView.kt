@@ -591,7 +591,16 @@ class TvShowsView(
 
             val loc = Parser.extractLocation(ep.title)
             val showName = ep.showName.ifEmpty { currentChannel.name }
-            holder.metaTxt.text = "${ShowChannels.getEmoji(ep.showId)} $showName · ${ep.date} · $loc"
+            holder.metaTxt.text = "$showName · ${ep.date} · $loc"
+            val smallIcon = ContextCompat.getDrawable(activity, fallbackShowRes)?.mutate()
+            if (smallIcon != null) {
+                val iconPx = dp(activity, 14)
+                smallIcon.setBounds(0, 0, iconPx, iconPx)
+                holder.metaTxt.compoundDrawablePadding = dp(activity, 5)
+                holder.metaTxt.setCompoundDrawablesRelative(smallIcon, null, null, null)
+            } else {
+                holder.metaTxt.setCompoundDrawablesRelative(null, null, null, null)
+            }
             holder.titleTxt.text = Parser.stripShowNameFromTitle(ep.title, showName)
 
             val prog = PlaybackHistoryManager.getEpisodeProgress(ep.id, ep.parts.size.coerceAtLeast(1))

@@ -7,6 +7,7 @@ import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
 import 'app_tokens.dart';
 import 'episode_card.dart';
+import 'show_channel_icon.dart';
 
 /// Picture-first 16:9 card used for TV Shows on Android TV boxes and wide
 /// tablet/iPad screens, while phones keep the 1-column [YouTubeEpisodeCard].
@@ -138,13 +139,26 @@ class TvPictureEpisodeCard extends StatelessWidget {
                           borderRadius: BorderRadius.circular(AppRadius.badge),
                           border: Border.all(color: Colors.white.withValues(alpha: 0.16)),
                         ),
-                        child: Text(
-                          '$showEmoji $showName',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w700,
-                          ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ShowChannelIcon(
+                              showId: showId,
+                              showName: showName,
+                              fallbackEmoji: showEmoji,
+                              size: 13,
+                              borderRadius: 2.5,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              showName,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
@@ -483,13 +497,28 @@ class _ShowArtworkBackdrop extends StatelessWidget {
                     ),
                   )
                 else if (showName.isNotEmpty)
-                  Text(
-                    '$showEmoji $showName',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: AppType.title3Semibold.copyWith(
-                      color: Colors.white.withValues(alpha: 0.9),
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ShowChannelIcon(
+                        showId: showId,
+                        showName: showName,
+                        fallbackEmoji: showEmoji,
+                        size: 16,
+                        borderRadius: 3,
+                      ),
+                      const SizedBox(width: 6),
+                      Flexible(
+                        child: Text(
+                          showName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppType.title3Semibold.copyWith(
+                            color: Colors.white.withValues(alpha: 0.9),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
               ],
             ),

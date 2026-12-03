@@ -1425,8 +1425,13 @@ function App() {
           <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-separator-border bg-background-tertiary-default">
             <EpisodePictureImg episode={ep} alt={displayTitle} />
             <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20" />
-            <span className="absolute top-2 start-2 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-text-primary backdrop-blur-xs">
-              {showMeta.emoji} {showMeta.name}
+            <span className="absolute top-2 start-2 inline-flex items-center gap-1 rounded-md border border-separator-border bg-background-secondary-default/90 px-1.5 py-0.5 text-[10px] font-bold text-text-primary backdrop-blur-xs">
+              <img
+                src={showMeta.poster || "./media/thumb-default.svg"}
+                alt=""
+                className="size-3.5 rounded-[3px] object-cover"
+              />
+              <span>{showMeta.name}</span>
             </span>
             <div className="absolute top-2 end-2 flex items-center gap-1">
               {isCompleted ? (
@@ -1549,8 +1554,13 @@ function App() {
                   {ep.date}
                 </span>
               ) : null}
-              <span className="rounded-md border border-accent-500/40 bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
-                {showMeta.emoji} {showMeta.name}
+              <span className="inline-flex items-center gap-1 rounded-md border border-accent-500/40 bg-accent-500/15 px-1.5 py-0.5 text-[10px] font-bold text-text-primary">
+                <img
+                  src={showMeta.poster || "./media/thumb-default.svg"}
+                  alt=""
+                  className="size-3.5 rounded-[3px] object-cover"
+                />
+                <span>{showMeta.name}</span>
               </span>
               {location ? (
                 <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
@@ -1958,8 +1968,13 @@ function App() {
               <section aria-label="同節目其他集數" className="flex flex-col gap-2.5 pt-1">
                 <div className="flex items-center justify-between gap-2 px-0.5">
                   <div className="flex items-center gap-2">
-                    <h2 className="text-headline-medium tracking-tight text-text-primary">
-                      {currentChannel.emoji} {currentChannel.name} · 其他集數
+                    <h2 className="inline-flex items-center gap-1.5 text-headline-medium tracking-tight text-text-primary">
+                      <img
+                        src={currentChannel.poster || "./media/thumb-default.svg"}
+                        alt=""
+                        className="size-4.5 rounded-[4px] object-cover"
+                      />
+                      <span>{currentChannel.name} · 其他集數</span>
                     </h2>
                     <Counter color="neutral" className="tabular-nums">
                       {sameShowOtherEpisodes.length} 集

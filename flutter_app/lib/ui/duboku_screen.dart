@@ -2149,14 +2149,14 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                   ? Image.network(
                                       poster,
                                       fit: BoxFit.cover,
-                                      errorBuilder: (_, _, _) => Container(
-                                        color: AppColors.surfaceSunken,
-                                        child: Icon(Icons.movie_outlined, color: AppColors.textTertiary),
+                                      errorBuilder: (_, _, _) => Image.asset(
+                                        'assets/media/thumb_default.png',
+                                        fit: BoxFit.cover,
                                       ),
                                     )
-                                  : Container(
-                                      color: AppColors.surfaceSunken,
-                                      child: Icon(Icons.movie_outlined, color: AppColors.textTertiary),
+                                  : Image.asset(
+                                      'assets/media/thumb_default.png',
+                                      fit: BoxFit.cover,
                                     ),
                             ),
                           ),
@@ -2507,13 +2507,11 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                           width: 34,
                                           height: 46,
                                           fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => CircleAvatar(
-                                            radius: 13,
-                                            backgroundColor: AppColors.accentSoft,
-                                            child: Text(
-                                              '${rIdx + 1}',
-                                              style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
-                                            ),
+                                          errorBuilder: (_, _, _) => Image.asset(
+                                            'assets/media/thumb_default.png',
+                                            width: 34,
+                                            height: 46,
+                                            fit: BoxFit.cover,
                                           ),
                                         ),
                                       )

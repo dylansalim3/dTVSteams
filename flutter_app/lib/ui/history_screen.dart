@@ -391,6 +391,14 @@ class _HistoryBodyState extends State<HistoryBody> {
       }
     }
 
+    final detectedShowId = CatalogParser.detectShowId(
+      '${record.effectiveTitle} ${record.episodeId} ${record.effectiveShowName}',
+    );
+    final showAsset = ShowChannels.getShowAsset(detectedShowId);
+    final resolvedShowName = record.effectiveShowName.isNotEmpty
+        ? record.effectiveShowName
+        : ShowChannels.getShowName(detectedShowId);
+
     return Dismissible(
       key: Key('${record.episodeId}_${record.partLabel}'),
       direction: DismissDirection.endToStart,
@@ -425,17 +433,21 @@ class _HistoryBodyState extends State<HistoryBody> {
       child: MediaLibraryRow(
         title: displayTitle,
         sourceLabel: null,
+        sourceShowId: source == MediaSourceKind.tv && detectedShowId.isNotEmpty
+            ? detectedShowId
+            : null,
         metaTrailing: _formatRelativeDate(record.updatedAt),
         subtitle:
             '${record.partLabel} | ${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',
         thumbnailUrl: ShowChannels.resolveEpisodeThumbnail(
           record.effectiveThumbnail,
           '',
-          showId: CatalogParser.detectShowId('${record.effectiveTitle} ${record.episodeId}'),
+          showId: detectedShowId,
           episodeId: record.episodeId,
-          showName: record.effectiveShowName,
+          showName: resolvedShowName,
           title: record.effectiveTitle,
         ),
+        fallbackAsset: showAsset,
         progress: record.progress,
         topLeftBadge: record.isCompleted ? '✓ 已看完' : null,
         trailing: Row(

@@ -2153,9 +2153,15 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                             'Referer': 'https://www.xiaobaotv.tv/',
                             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
                           },
-                          errorBuilder: (_, _, _) => Icon(Icons.movie, color: AppColors.textTertiary),
+                          errorBuilder: (_, _, _) => Image.asset(
+                            'assets/media/thumb_default.png',
+                            fit: BoxFit.cover,
+                          ),
                         )
-                      : Icon(Icons.movie, color: AppColors.textTertiary),
+                      : Image.asset(
+                          'assets/media/thumb_default.png',
+                          fit: BoxFit.cover,
+                        ),
                 ),
               ),
               const SizedBox(width: AppSpacing.lg),

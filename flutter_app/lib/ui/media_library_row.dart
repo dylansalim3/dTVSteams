@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../catalog/show_channel.dart';
 import 'app_tokens.dart';
+import 'show_channel_icon.dart';
 
 /// The 4 separate media sources supported across the app.
 enum MediaSourceKind {
@@ -156,9 +157,11 @@ class _MediaSourceSectionState extends State<MediaSourceSection> {
 class MediaLibraryRow extends StatefulWidget {
   final String title;
   final String? sourceLabel;
+  final String? sourceShowId;
   final String? metaTrailing;
   final String subtitle;
   final String thumbnailUrl;
+  final String? fallbackAsset;
   final double? progress;
   final String? topLeftBadge;
   final String? bottomThumbnailBadge;
@@ -173,8 +176,10 @@ class MediaLibraryRow extends StatefulWidget {
     required this.title,
     required this.subtitle,
     this.sourceLabel,
+    this.sourceShowId,
     this.metaTrailing,
     this.thumbnailUrl = '',
+    this.fallbackAsset,
     this.progress,
     this.topLeftBadge,
     this.bottomThumbnailBadge,
@@ -287,6 +292,29 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
                             ),
                           ),
                         ),
+                      if (isNetworkImage &&
+                          widget.sourceShowId != null &&
+                          widget.sourceShowId!.isNotEmpty &&
+                          (topLeftBadge == null || topLeftBadge.isEmpty))
+                        Positioned(
+                          top: 4,
+                          left: 4,
+                          child: Container(
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.35),
+                                width: 0.75,
+                              ),
+                              boxShadow: AppShadows.card,
+                            ),
+                            child: ShowChannelIcon(
+                              showId: widget.sourceShowId!,
+                              size: 18,
+                              borderRadius: 3.5,
+                            ),
+                          ),
+                        ),
                       if (widget.centerThumbnailOverlay != null)
                         Center(child: widget.centerThumbnailOverlay!),
                       if (bottomThumbnailBadge != null && bottomThumbnailBadge.isNotEmpty)
@@ -346,7 +374,16 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
                         (metaTrailing != null && metaTrailing.isNotEmpty)) ...[
                       Row(
                         children: [
-                          if (sourceLabel != null && sourceLabel.isNotEmpty)
+                          if (sourceLabel != null && sourceLabel.isNotEmpty) ...[
+                            if (widget.sourceShowId != null && widget.sourceShowId!.isNotEmpty) ...[
+                              ShowChannelIcon(
+                                showId: widget.sourceShowId!,
+                                showName: sourceLabel,
+                                size: 13,
+                                borderRadius: 3,
+                              ),
+                              const SizedBox(width: 4),
+                            ],
                             Flexible(
                               child: Text(
                                 sourceLabel,
@@ -358,6 +395,7 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
                                 ),
                               ),
                             ),
+                          ],
                           if (metaTrailing != null && metaTrailing.isNotEmpty) ...[
                             if (sourceLabel != null && sourceLabel.isNotEmpty)
                               const SizedBox(width: 6),
@@ -413,6 +451,17 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
   }
 
   Widget _buildFallbackThumb() {
+    final fallback = widget.fallbackAsset?.trim();
+    if (fallback != null && fallback.isNotEmpty && fallback != ShowChannels.defaultThumbAsset) {
+      return Image.asset(
+        fallback,
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) => Image.asset(
+          ShowChannels.defaultThumbAsset,
+          fit: BoxFit.cover,
+        ),
+      );
+    }
     return Image.asset(
       ShowChannels.defaultThumbAsset,
       fit: BoxFit.cover,

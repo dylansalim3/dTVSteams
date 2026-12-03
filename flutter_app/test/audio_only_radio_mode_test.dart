@@ -12,7 +12,9 @@ import 'package:dtvsteams/services/settings_manager.dart';
 import 'package:dtvsteams/services/tv_mode_service.dart';
 import 'package:dtvsteams/ui/app_tokens.dart';
 import 'package:dtvsteams/ui/channel_switcher.dart';
+import 'package:dtvsteams/ui/media_library_row.dart';
 import 'package:dtvsteams/ui/player_screen.dart';
+import 'package:dtvsteams/ui/show_channel_icon.dart';
 
 class _TrackingVideoPlayerController extends VideoPlayerController {
   int playCalls = 0;
@@ -695,6 +697,63 @@ void main() {
       expect(lockedSideBtn, findsOneWidget);
       expect(tester.getTopLeft(lockedSideBtn).dx, greaterThanOrEqualTo(44));
       expect(tester.getTopLeft(lockedSideBtn).dx, equals(56));
+    });
+
+    testWidgets('Download/library rows and episode badges show scraped show artwork icons instead of emojis',
+        (WidgetTester tester) async {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              MediaLibraryRow(
+                title: '飢餓遊戲 2026-11-22 特別企劃',
+                subtitle: '3 集 | 120 MB',
+                sourceLabel: null,
+                sourceShowId: 'hunger_games',
+                thumbnailUrl: '',
+                fallbackAsset: ShowChannels.hungerGames.iconAsset,
+              ),
+              const SizedBox(height: 8),
+              MediaLibraryRow(
+                title: '飢餓遊戲 2026-11-29 實景縮圖',
+                subtitle: '1 集 | 40 MB',
+                sourceLabel: null,
+                sourceShowId: 'hunger_games',
+                thumbnailUrl: 'https://i.ytimg.com/vi/sample/hqdefault.jpg',
+                fallbackAsset: ShowChannels.hungerGames.iconAsset,
+              ),
+              const SizedBox(height: 8),
+              const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ShowChannelIcon(showId: 'all_stars', showName: '全明星運動會', size: 14),
+                  SizedBox(width: 4),
+                  Text('全明星運動會'),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(
+        find.descendant(
+          of: find.widgetWithText(MediaLibraryRow, '飢餓遊戲 2026-11-22 特別企劃'),
+          matching: find.image(AssetImage(ShowChannels.hungerGames.iconAsset)),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.widgetWithText(MediaLibraryRow, '飢餓遊戲 2026-11-29 實景縮圖'),
+          matching: find.byType(ShowChannelIcon),
+        ),
+        findsOneWidget,
+      );
+      expect(find.image(AssetImage(ShowChannels.allStars.iconAsset)), findsOneWidget);
+      expect(find.textContaining('⚡'), findsNothing);
+      expect(find.textContaining('🏆'), findsNothing);
     });
   });
 }

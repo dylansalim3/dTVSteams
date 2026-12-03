@@ -2104,14 +2104,14 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
                             'Referer': 'https://www.kubb.tv/',
                             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
                           },
-                          errorBuilder: (_, _, _) => Container(
-                            color: AppColors.surfaceSecondary,
-                            child: Icon(Icons.movie_outlined, color: AppColors.textTertiary),
+                          errorBuilder: (_, _, _) => Image.asset(
+                            'assets/media/thumb_default.png',
+                            fit: BoxFit.cover,
                           ),
                         )
-                      : Container(
-                          color: AppColors.surfaceSecondary,
-                          child: Icon(Icons.movie_outlined, color: AppColors.textTertiary),
+                      : Image.asset(
+                          'assets/media/thumb_default.png',
+                          fit: BoxFit.cover,
                         ),
                 ),
               ),
