@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.19.0](https://github.com/dylansalim3/dTVSteams/compare/v1.18.0...v1.19.0) (2026-12-03)
+
+
+### Features
+
+* **mobile:** fix lockscreen background play, dark SnackBar contrast, remove audio-only mode, and add pinch-to-zoom ([63f6cca](https://github.com/dylansalim3/dTVSteams/commit/63f6cca6234c64e7fdfd8e9587566678b53a6821))
+
 ## [1.18.0](https://github.com/dylansalim3/dTVSteams/compare/v1.17.0...v1.18.0) (2026-12-02)
 
 
