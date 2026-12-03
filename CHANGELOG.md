@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.4](https://github.com/dylansalim3/dTVSteams/compare/v1.20.3...v1.20.4) (2026-12-03)
+
+
+### Bug Fixes
+
+* **ui,media:** use scraped show icons & film-strip fallback across all views ([c165abd](https://github.com/dylansalim3/dTVSteams/commit/c165abd2a0e5fc7d28505d9f532fd0a03e1937e1))
+
 ## [1.20.3](https://github.com/dylansalim3/dTVSteams/compare/v1.20.2...v1.20.3) (2026-12-03)
 
 
