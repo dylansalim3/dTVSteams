@@ -917,6 +917,94 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     }
   });
 
+  it("supports iOS webkitSetPresentationMode PiP toggle and Android PiP button/fullscreen fallback when pictureInPictureEnabled is false", async () => {
+    const origUa = Object.getOwnPropertyDescriptor(navigator, "userAgent");
+    const origPipEnabled = Object.getOwnPropertyDescriptor(document, "pictureInPictureEnabled");
+
+    try {
+      // 1. iOS Safari: prefers webkitSetPresentationMode & listens to webkitpresentationmodechanged
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15",
+        configurable: true,
+      });
+      Object.defineProperty(document, "pictureInPictureEnabled", {
+        value: false,
+        configurable: true,
+      });
+
+      const iosView = render(
+        <VideoJs10Player
+          src="./media/sample-part1.mp4"
+          episodeId="https://srgoideas.com/ios-pip-test/"
+          partIndex={0}
+        />,
+      );
+      const iosVideo = iosView.container.querySelector("video")! as HTMLVideoElement & {
+        webkitSetPresentationMode?: (mode: string) => void;
+        webkitSupportsPresentationMode?: (mode: string) => boolean;
+        webkitPresentationMode?: string;
+      };
+      const webkitSetMode = vi.fn((mode: string) => {
+        iosVideo.webkitPresentationMode = mode;
+      });
+      iosVideo.webkitPresentationMode = "inline";
+      iosVideo.webkitSupportsPresentationMode = vi.fn(() => true);
+      iosVideo.webkitSetPresentationMode = webkitSetMode;
+
+      const iosPipBtn = screen.getByRole("button", { name: "開啟子母畫面 (PiP)" });
+      fireEvent.click(iosPipBtn);
+      await waitFor(() => {
+        expect(webkitSetMode).toHaveBeenCalledWith("picture-in-picture");
+      });
+      expect(screen.getByRole("button", { name: "關閉子母畫面" })).toBeTruthy();
+
+      fireEvent(iosVideo, new Event("webkitpresentationmodechanged"));
+      iosVideo.webkitPresentationMode = "inline";
+      fireEvent(iosVideo, new Event("webkitpresentationmodechanged"));
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "開啟子母畫面 (PiP)" })).toBeTruthy();
+      });
+      iosView.unmount();
+
+      // 2. Android Chrome with pictureInPictureEnabled=false still shows 小窗 button & falls back to fullscreen cleanly
+      Object.defineProperty(navigator, "userAgent", {
+        value: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/130.0.0.0 Mobile Safari/537.36",
+        configurable: true,
+      });
+      const androidView = render(
+        <VideoJs10Player
+          src="./media/sample-part1.mp4"
+          episodeId="https://srgoideas.com/android-pip-test/"
+          partIndex={0}
+        />,
+      );
+      const androidVideo = androidView.container.querySelector("video")! as HTMLVideoElement & {
+        requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+        requestFullscreen?: () => Promise<void>;
+      };
+      const reqFullscreen = vi.fn(async () => {});
+      androidVideo.requestPictureInPicture = vi.fn(async () => {
+        throw new Error("NotSupportedError");
+      });
+      androidVideo.requestFullscreen = reqFullscreen;
+
+      fireEvent.click(screen.getByRole("button", { name: "開啟子母畫面 (PiP)" }));
+      await waitFor(() => {
+        expect(reqFullscreen).toHaveBeenCalledTimes(1);
+      });
+      androidView.unmount();
+    } finally {
+      if (origUa) {
+        Object.defineProperty(navigator, "userAgent", origUa);
+      }
+      if (origPipEnabled) {
+        Object.defineProperty(document, "pictureInPictureEnabled", origPipEnabled);
+      } else {
+        delete (document as unknown as { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled;
+      }
+    }
+  });
+
   it("pre-caches in background while playing without blocking, shows cached % below player, and respects off toggle", () => {
     const playMock = vi.fn(async () => {});
     const { container, rerender } = render(

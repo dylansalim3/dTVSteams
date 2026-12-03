@@ -32,7 +32,7 @@ import { Chip } from "@/components/base/badges/chip";
 import { CloseButton } from "@/components/base/buttons/close-button";
 import { Button } from "@/components/base/buttons/button";
 import { cx } from "@/utils/cx";
-import { isIosDevice } from "./download.js";
+import { isAndroidDevice, isIosDevice } from "./download.js";
 import { desktopSetKeepScreenAwake, desktopToggleMiniMode, isTauri } from "./platform.js";
 
 const PLAYBACK_SPEEDS = [1.0, 1.25, 1.5, 2.0] as const;
@@ -253,11 +253,16 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const [isAudioOnlyMode, setIsAudioOnlyMode] = useState<boolean>(false);
   const [isMiniPinned, setIsMiniPinned] = useState<boolean>(false);
   const [isWebPipActive, setIsWebPipActive] = useState<boolean>(false);
+  const isIos = isIosDevice();
+  const isAndroid = isAndroidDevice();
   const supportsBrowserPip =
-    typeof document !== "undefined" &&
-    (Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled) ||
-      (typeof HTMLVideoElement !== "undefined" &&
-        typeof (HTMLVideoElement.prototype as HTMLVideoElement & { webkitSetPresentationMode?: unknown }).webkitSetPresentationMode === "function"));
+    isIos ||
+    isAndroid ||
+    (typeof document !== "undefined" &&
+      (Boolean((document as Document & { pictureInPictureEnabled?: boolean }).pictureInPictureEnabled) ||
+        (typeof HTMLVideoElement !== "undefined" &&
+          (typeof (HTMLVideoElement.prototype as HTMLVideoElement & { requestPictureInPicture?: unknown }).requestPictureInPicture === "function" ||
+            typeof (HTMLVideoElement.prototype as HTMLVideoElement & { webkitSetPresentationMode?: unknown }).webkitSetPresentationMode === "function"))));
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [mediaTime, setMediaTime] = useState<number>(0);
   const [mediaDuration, setMediaDuration] = useState<number>(0);
@@ -294,7 +299,6 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   const isPointerDownRef = useRef<boolean>(false);
   const pointerDownPosRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
 
-  const isIos = isIosDevice();
   const lowerSrc = (src || "").toLowerCase();
   const isHlsSource =
     lowerSrc.includes(".m3u8") ||
@@ -374,7 +378,12 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
   useEffect(() => {
     const video = videoRef.current;
     if (!video) return;
+    try {
+      video.disablePictureInPicture = false;
+      video.removeAttribute("disablepictureinpicture");
+    } catch {}
     if (isIos) {
+      video.setAttribute("playsinline", "true");
       video.setAttribute("webkit-playsinline", "true");
       video.setAttribute("x-webkit-airplay", "allow");
       video.removeAttribute("crossorigin");
@@ -432,6 +441,10 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     const onBufferProgress = () => refreshCachedProgress();
     const onEnterPip = () => setIsWebPipActive(true);
     const onLeavePip = () => setIsWebPipActive(false);
+    const onWebkitPresentationModeChanged = () => {
+      const mode = (video as HTMLVideoElement & { webkitPresentationMode?: string }).webkitPresentationMode;
+      setIsWebPipActive(mode === "picture-in-picture");
+    };
     video.addEventListener("waiting", onWaitingOrStalled);
     video.addEventListener("stalled", onWaitingOrStalled);
     video.addEventListener("playing", onClearStall);
@@ -441,6 +454,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     video.addEventListener("seeked", onClearStall);
     video.addEventListener("enterpictureinpicture", onEnterPip);
     video.addEventListener("leavepictureinpicture", onLeavePip);
+    video.addEventListener("webkitpresentationmodechanged", onWebkitPresentationModeChanged);
     return () => {
       video.removeEventListener("waiting", onWaitingOrStalled);
       video.removeEventListener("stalled", onWaitingOrStalled);
@@ -451,6 +465,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       video.removeEventListener("seeked", onClearStall);
       video.removeEventListener("enterpictureinpicture", onEnterPip);
       video.removeEventListener("leavepictureinpicture", onLeavePip);
+      video.removeEventListener("webkitpresentationmodechanged", onWebkitPresentationModeChanged);
     };
   }, [
     src,
@@ -629,6 +644,20 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         const cap = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : video.currentTime + offset;
         video.currentTime = Math.min(cap, video.currentTime + offset);
       });
+      try {
+        ms.setActionHandler("enterpictureinpicture" as MediaSessionAction, () => {
+          const video = videoRef.current as (HTMLVideoElement & {
+            requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
+            webkitSetPresentationMode?: (mode: string) => void;
+          }) | null;
+          if (!video) return;
+          if (typeof video.requestPictureInPicture === "function") {
+            void video.requestPictureInPicture().catch(() => {});
+          } else if (typeof video.webkitSetPresentationMode === "function") {
+            video.webkitSetPresentationMode("picture-in-picture");
+          }
+        });
+      } catch {}
     } catch {}
 
     return () => {
@@ -637,6 +666,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         ms.setActionHandler("pause", null);
         ms.setActionHandler("seekbackward", null);
         ms.setActionHandler("seekforward", null);
+        try {
+          ms.setActionHandler("enterpictureinpicture" as MediaSessionAction, null);
+        } catch {}
       } catch {}
     };
   }, [resolvedTitle, showName, title, resolvedPartLabel, poster, isPlaying]);
@@ -949,17 +981,25 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
   const handleToggleFullscreen = useCallback(() => {
     const el = viewportRef.current;
-    if (!el) return;
+    const video = videoRef.current as (HTMLVideoElement & {
+      webkitEnterFullscreen?: () => void;
+    }) | null;
     try {
       if (document.fullscreenElement) {
         void document.exitFullscreen();
-      } else if (typeof el.requestFullscreen === "function") {
-        void el.requestFullscreen();
+      } else if (el && typeof el.requestFullscreen === "function") {
+        void Promise.resolve(el.requestFullscreen()).catch(() => {
+          if (typeof video?.webkitEnterFullscreen === "function") {
+            video.webkitEnterFullscreen();
+          }
+        });
+      } else if (typeof video?.webkitEnterFullscreen === "function") {
+        video.webkitEnterFullscreen();
       }
     } catch {}
   }, []);
 
-  const handleTogglePip = useCallback(() => {
+  const handleTogglePip = useCallback(async () => {
     if (isTauri()) {
       const next = !isMiniPinned;
       setIsMiniPinned(next);
@@ -969,31 +1009,95 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     const video = videoRef.current as (HTMLVideoElement & {
       requestPictureInPicture?: () => Promise<PictureInPictureWindow>;
       webkitSetPresentationMode?: (mode: string) => void;
+      webkitSupportsPresentationMode?: (mode: string) => boolean;
       webkitPresentationMode?: string;
+      webkitEnterFullscreen?: () => void;
     }) | null;
     if (!video) return;
+
     try {
-      const doc = document as Document & {
-        pictureInPictureElement?: Element | null;
-        exitPictureInPicture?: () => Promise<void>;
-      };
-      if (doc.pictureInPictureElement && typeof doc.exitPictureInPicture === "function") {
-        void doc.exitPictureInPicture().catch(() => {});
-      } else if (typeof video.requestPictureInPicture === "function") {
-        void video
-          .requestPictureInPicture()
-          .then(() => setIsWebPipActive(true))
-          .catch(() => showStatusToast("瀏覽器目前無法進入子母畫面"));
-      } else if (typeof video.webkitSetPresentationMode === "function") {
-        const nextMode =
-          video.webkitPresentationMode === "picture-in-picture" ? "inline" : "picture-in-picture";
-        video.webkitSetPresentationMode(nextMode);
-        setIsWebPipActive(nextMode === "picture-in-picture");
+      video.disablePictureInPicture = false;
+      video.removeAttribute("disablepictureinpicture");
+    } catch {}
+
+    const doc = document as Document & {
+      pictureInPictureElement?: Element | null;
+      exitPictureInPicture?: () => Promise<void>;
+    };
+
+    const tryWebkitPip = (entering: boolean): boolean => {
+      if (typeof video.webkitSetPresentationMode !== "function") return false;
+      if (
+        entering &&
+        typeof video.webkitSupportsPresentationMode === "function" &&
+        !video.webkitSupportsPresentationMode("picture-in-picture")
+      ) {
+        return false;
       }
+      const nextMode = entering ? "picture-in-picture" : "inline";
+      video.webkitSetPresentationMode(nextMode);
+      setIsWebPipActive(entering);
+      return true;
+    };
+
+    try {
+      // Exit active Picture-in-Picture cleanly across both W3C and WebKit APIs
+      if (doc.pictureInPictureElement && typeof doc.exitPictureInPicture === "function") {
+        await doc.exitPictureInPicture();
+        setIsWebPipActive(false);
+        return;
+      }
+      if (video.webkitPresentationMode === "picture-in-picture" && tryWebkitPip(false)) {
+        return;
+      }
+
+      // iOS Safari & iPadOS WebKit: prefer native webkitSetPresentationMode first
+      if (isIos && tryWebkitPip(true)) {
+        return;
+      }
+
+      // Standard W3C Picture-in-Picture API (Chrome, Edge, Safari 16+, supported Android Chrome)
+      if (typeof video.requestPictureInPicture === "function") {
+        try {
+          await video.requestPictureInPicture();
+          setIsWebPipActive(true);
+          return;
+        } catch {
+          // Fall through cleanly to WebKit presentation mode or Android fullscreen PiP trigger
+        }
+      }
+
+      if (tryWebkitPip(true)) {
+        return;
+      }
+
+      // Android mobile browsers where JS W3C PiP is gated behind native fullscreen + Home swipe
+      if (isAndroid) {
+        if (video.paused && typeof video.play === "function") {
+          void Promise.resolve(video.play()).catch(() => {});
+        }
+        if (typeof video.requestFullscreen === "function") {
+          await video.requestFullscreen();
+          showStatusToast("已切換全螢幕，按 Home 鍵或上滑即可進入系統小窗 (PiP)");
+          return;
+        }
+        if (typeof video.webkitEnterFullscreen === "function") {
+          video.webkitEnterFullscreen();
+          showStatusToast("已切換全螢幕，按 Home 鍵或上滑即可進入系統小窗 (PiP)");
+          return;
+        }
+        if (viewportRef.current && typeof viewportRef.current.requestFullscreen === "function") {
+          await viewportRef.current.requestFullscreen();
+          showStatusToast("已切換全螢幕，按 Home 鍵或上滑即可進入系統小窗 (PiP)");
+          return;
+        }
+      }
+
+      showStatusToast("請先播放影片再開啟子母畫面，或檢查瀏覽器小窗權限");
     } catch {
-      showStatusToast("瀏覽器不支援子母畫面");
+      showStatusToast("請先播放影片再開啟子母畫面，或檢查瀏覽器小窗權限");
     }
-  }, [isMiniPinned, showStatusToast]);
+  }, [isAndroid, isIos, isMiniPinned, showStatusToast]);
 
   const showVolumeHudFor = useCallback((volumePct: number, muted: boolean) => {
     setVolumeHud({ volumePct, muted });
@@ -1321,6 +1425,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                   poster={poster}
                   preload={isIos ? "metadata" : isPrecacheActive ? "auto" : "metadata"}
                   playsInline
+                  disablePictureInPicture={false}
                   crossOrigin={shouldUseAnonymousCors ? "anonymous" : undefined}
                   autoPlay={Boolean(autoPlay)}
                   controls={Boolean(controls) && !isScreenLocked}

@@ -62,6 +62,12 @@ export function isIosDevice(): boolean {
   return navigator.platform === "MacIntel" && (navigator.maxTouchPoints || 0) > 1;
 }
 
+/** Detects Android mobile/tablet browsers. */
+export function isAndroidDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /Android/i.test(navigator.userAgent || "");
+}
+
 /**
  * Triggers a browser download without popup blockers (`target="_blank"`).
  * For `/api/stream` responses (same-origin `Content-Disposition: attachment`),
