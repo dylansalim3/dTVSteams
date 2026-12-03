@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.20.3](https://github.com/dylansalim3/dTVSteams/compare/v1.20.2...v1.20.3) (2026-12-03)
+
+
+### Bug Fixes
+
+* **player:** offset side lock buttons cleanly past device safe area ([de953ac](https://github.com/dylansalim3/dTVSteams/commit/de953aca309b8943545829d0e8ad67feb28c5091))
+
 ## [1.20.2](https://github.com/dylansalim3/dTVSteams/compare/v1.20.1...v1.20.2) (2026-12-03)
 
 
