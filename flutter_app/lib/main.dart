@@ -58,6 +58,17 @@ class DTVSteamsApp extends StatelessWidget {
               focusColor: AppColors.accent.withValues(alpha: 0.24),
               hoverColor: AppColors.accent.withValues(alpha: 0.10),
               dividerColor: AppColors.borderSeparator,
+              snackBarTheme: SnackBarThemeData(
+                backgroundColor: AppColors.brightness == Brightness.dark
+                    ? AppPrimitives.neutral800
+                    : AppPrimitives.neutral900,
+                contentTextStyle: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+                actionTextColor: AppColors.accentForeground,
+              ),
               colorScheme: ColorScheme(
                 brightness: AppColors.brightness,
                 primary: AppColors.accent,
@@ -68,6 +79,10 @@ class DTVSteamsApp extends StatelessWidget {
                 onError: Colors.white,
                 surface: AppColors.surfaceSecondary,
                 onSurface: AppColors.textPrimary,
+                inverseSurface: AppColors.brightness == Brightness.dark
+                    ? AppPrimitives.neutral800
+                    : AppPrimitives.neutral900,
+                onInverseSurface: Colors.white,
               ),
             ),
             home: const HomeScreen(),

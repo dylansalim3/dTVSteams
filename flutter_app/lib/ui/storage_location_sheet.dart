@@ -356,7 +356,10 @@ class StorageLocationHelper {
         Navigator.of(context, rootNavigator: true).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('變更儲存位置失敗: $e'),
+            content: Text(
+              '變更儲存位置失敗: $e',
+              style: const TextStyle(color: Colors.white),
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );
@@ -413,7 +416,10 @@ class StorageLocationHelper {
         Navigator.of(context, rootNavigator: true).pop();
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('還原預設位置失敗: $e'),
+            content: Text(
+              '還原預設位置失敗: $e',
+              style: const TextStyle(color: Colors.white),
+            ),
             backgroundColor: Colors.redAccent,
           ),
         );

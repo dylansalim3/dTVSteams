@@ -6,12 +6,26 @@ class PlaybackBridge {
   static const MethodChannel _channel = MethodChannel('com.dtvsteams.dtvsteams/playback');
   static final PlaybackBridge _instance = PlaybackBridge._internal();
   factory PlaybackBridge() => _instance;
-  PlaybackBridge._internal();
+  PlaybackBridge._internal() {
+    _channel.setMethodCallHandler(_handleMethodCall);
+  }
 
   bool _isScreenAwake = false;
   bool _isBackgroundServiceRunning = false;
   String? _activeBackgroundTitle;
   String? _activeBackgroundPart;
+  bool _activeBackgroundPlaying = false;
+  void Function(String action)? onMediaAction;
+
+  Future<dynamic> _handleMethodCall(MethodCall call) async {
+    if (call.method == 'onMediaAction') {
+      final action = call.arguments as String?;
+      if (action != null && action.isNotEmpty) {
+        onMediaAction?.call(action);
+      }
+    }
+    return null;
+  }
 
   bool get isScreenAwake => _isScreenAwake;
   bool get isBackgroundServiceRunning => _isBackgroundServiceRunning;
@@ -54,20 +68,27 @@ class PlaybackBridge {
   }
 
   /// Starts the Android Foreground MediaPlayback Service with a notification
-  /// and acquires a CPU WakeLock so audio continues uninterrupted when locked.
-  Future<void> startBackgroundPlay({required String title, required String part}) async {
+  /// and acquires a CPU WakeLock + WifiLock so audio continues uninterrupted when locked.
+  Future<void> startBackgroundPlay({
+    required String title,
+    required String part,
+    bool isPlaying = true,
+  }) async {
     if (_isBackgroundServiceRunning &&
         _activeBackgroundTitle == title &&
-        _activeBackgroundPart == part) {
+        _activeBackgroundPart == part &&
+        _activeBackgroundPlaying == isPlaying) {
       return;
     }
     _isBackgroundServiceRunning = true;
     _activeBackgroundTitle = title;
     _activeBackgroundPart = part;
+    _activeBackgroundPlaying = isPlaying;
     try {
       await _channel.invokeMethod('startBackgroundPlay', {
         'title': title,
         'part': part,
+        'isPlaying': isPlaying,
       });
     } catch (e) {
       debugPrint('[PlaybackBridge] startBackgroundPlay error: $e');
@@ -80,6 +101,7 @@ class PlaybackBridge {
     _isBackgroundServiceRunning = false;
     _activeBackgroundTitle = null;
     _activeBackgroundPart = null;
+    _activeBackgroundPlaying = false;
     try {
       await _channel.invokeMethod('stopBackgroundPlay');
     } catch (e) {
@@ -93,5 +115,7 @@ class PlaybackBridge {
     _isBackgroundServiceRunning = false;
     _activeBackgroundTitle = null;
     _activeBackgroundPart = null;
+    _activeBackgroundPlaying = false;
+    onMediaAction = null;
   }
 }

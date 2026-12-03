@@ -241,6 +241,11 @@ class MainActivity : FlutterActivity() {
         }
 
         playbackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PLAYBACK_CHANNEL)
+        BackgroundAudioService.onMediaActionListener = { mediaAction ->
+            runOnUiThread {
+                playbackChannel?.invokeMethod("onMediaAction", mediaAction)
+            }
+        }
         playbackChannel?.setMethodCallHandler { call, result ->
             when (call.method) {
                 "setKeepScreenOn" -> {
@@ -257,6 +262,7 @@ class MainActivity : FlutterActivity() {
                 "startBackgroundPlay" -> {
                     val title = call.argument<String>("title") ?: "dTV 影音播放"
                     val part = call.argument<String>("part") ?: "背景播放中"
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: true
                     try {
                         BackgroundAudioService.pendingStop = false
                         BackgroundAudioService.pendingStarts.incrementAndGet()
@@ -264,6 +270,7 @@ class MainActivity : FlutterActivity() {
                             action = BackgroundAudioService.ACTION_START
                             putExtra(BackgroundAudioService.EXTRA_TITLE, title)
                             putExtra(BackgroundAudioService.EXTRA_PART, part)
+                            putExtra(BackgroundAudioService.EXTRA_IS_PLAYING, isPlaying)
                         }
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                             startForegroundService(serviceIntent)
@@ -741,7 +748,9 @@ class MainActivity : FlutterActivity() {
         super.onUserLeaveHint()
         // Android 12+ (API 31+) handles auto-PiP via PictureInPictureParams.setAutoEnterEnabled(autoPipEnabled)
         // so launching external activities (e.g. Share, File Picker) won't falsely force PiP.
+        val isScreenInteractive = (getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)?.isInteractive != false
         if (autoPipEnabled &&
+            isScreenInteractive &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S &&
             !isInPictureInPictureMode &&
@@ -760,6 +769,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         unregisterPipActionReceiver()
+        BackgroundAudioService.onMediaActionListener = null
         try {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             val serviceIntent = Intent(this, BackgroundAudioService::class.java).apply {

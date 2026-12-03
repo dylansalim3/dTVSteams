@@ -48,7 +48,7 @@ class NativePlayerScreen extends StatefulWidget {
 }
 
 class _NativePlayerScreenState extends State<NativePlayerScreen>
-    with WidgetsBindingObserver, TickerProviderStateMixin, RouteAware {
+    with WidgetsBindingObserver, RouteAware {
   late CatalogEpisode _currentEpisode;
   late int _currentPartIndex;
   VideoPlayerController? _controller;
@@ -106,18 +106,23 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   bool _isPointerDown = false;
   Offset _pointerDownPos = Offset.zero;
 
-  // Video aspect ratio scale mode
+  // Video aspect ratio scale & pinch-to-zoom state
   VideoScaleMode _scaleMode = VideoScaleMode.fit;
+  double _zoomScale = 1.0;
+  double _pinchBaseZoom = 1.0;
+  bool _isPinching = false;
+  bool _pinchConvertedFromFill = false;
+  bool _showZoomHud = false;
+  Timer? _zoomHudTimer;
+  final Set<int> _activePointerIds = <int>{};
 
   // Screen lock anti-touch state
   bool _isScreenLocked = false;
   bool _showUnlockHint = false;
   Timer? _unlockHintTimer;
 
-  // Audio-only radio mode state (Feature 11)
-  bool _isAudioOnlyMode = false;
-  late AnimationController _vinylAnimationController;
-  late AnimationController _waveformAnimationController;
+  bool _wasPlayingBeforeLifecyclePause = false;
+  bool _requestedNotifPermission = false;
 
   // Skip intro & smart stall fallback state (Feature 12)
   bool _skipIntroDismissedForThisPart = false;
@@ -174,8 +179,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     if (c == null || !c.value.isInitialized) return false;
     if (_isScreenLocked ||
         _skipIntroDismissedForThisPart ||
-        !_skipIntroWindowActive ||
-        _isAudioOnlyMode) {
+        !_skipIntroWindowActive) {
       return false;
     }
     final pos = c.value.position;
@@ -209,7 +213,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   void _syncSystemUiMode() {
     final shouldHideSystemBars =
-        !_isExiting && !_pipManager.isInPipMode.value && !_isAudioOnlyMode && (!_showOsd || _isScreenLocked);
+        !_isExiting && !_pipManager.isInPipMode.value && (!_showOsd || _isScreenLocked);
     if (_lastImmersiveUiState == shouldHideSystemBars) return;
     _lastImmersiveUiState = shouldHideSystemBars;
     if (shouldHideSystemBars) {
@@ -219,17 +223,27 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
   }
 
+  void _handleMediaAction(String action) {
+    final c = _controller;
+    if (!mounted || _isExiting || c == null || !c.value.isInitialized) return;
+    if (action == 'play') {
+      c.play().then((_) {
+        if (mounted) _syncPlaybackState();
+      });
+      _syncPlaybackState(playingOverride: true);
+    } else if (action == 'pause') {
+      c.pause().then((_) {
+        if (mounted) _syncPlaybackState();
+      });
+      _syncPlaybackState(playingOverride: false);
+    } else if (action == 'toggle') {
+      _togglePlayPause();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
-    _vinylAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 12),
-    );
-    _waveformAnimationController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 650),
-    );
     _currentEpisode = widget.episode;
     WidgetsBinding.instance.addObserver(this);
     _syncSystemUiMode();
@@ -238,6 +252,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _pipManager.onPipAction = _handlePipAction;
     _pipManager.setPlaybackState(false);
     _syncAutoPip(force: true);
+    _playbackBridge.onMediaAction = _handleMediaAction;
     _downloadManager.addListener(_onDownloadUpdate);
     _historyManager.init();
     _settingsManager.init();
@@ -338,7 +353,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               children: [
                 const Icon(Icons.playlist_play, color: Colors.white, size: 20),
                 const SizedBox(width: 8),
-                Text('自動為您播放：${_currentEpisode.parts[nextPartIndex].label}'),
+                Text(
+                  '自動為您播放：${_currentEpisode.parts[nextPartIndex].label}',
+                  style: const TextStyle(color: Colors.white),
+                ),
               ],
             ),
             duration: const Duration(seconds: 2),
@@ -357,7 +375,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               children: [
                 const Icon(Icons.skip_next, color: Colors.white, size: 20),
                 const SizedBox(width: 8),
-                Expanded(child: Text('自動為您播放下一集：${nextEp.title}')),
+                Expanded(
+                  child: Text(
+                    '自動為您播放下一集：${nextEp.title}',
+                    style: const TextStyle(color: Colors.white),
+                  ),
+                ),
               ],
             ),
             duration: const Duration(seconds: 3),
@@ -395,7 +418,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _syncPlaybackState();
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: const Text('睡眠定時已到達，播放已暫停'),
+        content: const Text(
+          '睡眠定時已到達，播放已暫停',
+          style: TextStyle(color: Colors.white),
+        ),
         duration: const Duration(seconds: 8),
         backgroundColor: const Color(0xFF262626),
         action: SnackBarAction(
@@ -439,20 +465,24 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
 
     // 2. Background Audio Service: start once playback begins and keep active
-    // across seeks, buffering, and transient pauses until player exit or disabled.
+    // across seeks, buffering, part switches, and transient pauses until player exit or disabled.
     final isInitialized = value?.isInitialized ?? false;
     final shouldKeepBackgroundService = _settingsManager.backgroundPlay &&
-        isInitialized &&
-        (isPlaying || _playbackBridge.isBackgroundServiceRunning);
+        ((isInitialized && isPlaying) || _playbackBridge.isBackgroundServiceRunning);
 
     if (shouldKeepBackgroundService) {
-      final parts = widget.episode.parts;
+      if (!_requestedNotifPermission) {
+        _requestedNotifPermission = true;
+        unawaited(_downloadManager.requestNotificationPermission());
+      }
+      final parts = _currentEpisode.parts;
       final partLabel = parts.isNotEmpty && _currentPartIndex < parts.length
           ? parts[_currentPartIndex].label
           : '播放中';
       _playbackBridge.startBackgroundPlay(
-        title: widget.episode.title,
+        title: _currentEpisode.title,
         part: partLabel,
+        isPlaying: isPlaying,
       );
     } else {
       _playbackBridge.stopBackgroundPlay();
@@ -467,9 +497,18 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
       // If background play is disabled AND not in PiP mode, pause video playback
       if (!_settingsManager.backgroundPlay && !_pipManager.isInPipMode.value) {
+        if (_controller?.value.isPlaying == true) {
+          _wasPlayingBeforeLifecyclePause = true;
+        }
         _controller?.pause();
       }
     } else if (state == AppLifecycleState.resumed) {
+      if (_wasPlayingBeforeLifecyclePause) {
+        _wasPlayingBeforeLifecyclePause = false;
+        if (!_settingsManager.backgroundPlay) {
+          _controller?.play();
+        }
+      }
       _lastImmersiveUiState = null;
       _syncSystemUiMode();
       _syncAutoPip();
@@ -477,7 +516,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   bool get _shouldEnableAutoPip =>
-      mounted && !_isExiting && _isRouteCurrent && !_isAudioOnlyMode && !DeviceProfile().isTvDevice;
+      mounted && !_isExiting && _isRouteCurrent && !DeviceProfile().isTvDevice;
 
   void _syncAutoPip({bool force = false}) {
     final shouldEnable = _shouldEnableAutoPip;
@@ -576,12 +615,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('已為您從上次進度 ${rec.positionFormatted} 繼續播放'),
+            content: Text(
+              '已為您從上次進度 ${rec.positionFormatted} 繼續播放',
+              style: const TextStyle(color: Colors.white),
+            ),
             duration: const Duration(seconds: 3),
             backgroundColor: const Color(0xFF262626),
             action: SnackBarAction(
               label: '從頭播放',
-              textColor: const Color(0xFFE50914),
+              textColor: const Color(0xFFFF6B6B),
               onPressed: () => controller.seekTo(Duration.zero),
             ),
           ),
@@ -792,7 +834,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
     if (fileToPlay != null) {
       try {
-        final controller = VideoPlayerController.file(fileToPlay);
+        final controller = VideoPlayerController.file(
+          fileToPlay,
+          videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
+        );
         await controller.initialize();
         if (!mounted || _isExiting) {
           await controller.dispose();
@@ -813,6 +858,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             _isLoading = false;
             _isAutoAdvancing = false;
           });
+          _syncPlaybackState(playingOverride: controller.value.isPlaying);
           _startEntrySkipIntroTimer();
           _resetOsdTimer();
         }
@@ -906,6 +952,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           if (isKubb) 'Origin': 'https://www.kubb.tv',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
+        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
       );
 
       await controller.initialize();
@@ -930,6 +977,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           _isLoading = false;
           _isAutoAdvancing = false;
         });
+        _syncPlaybackState(playingOverride: controller.value.isPlaying);
         _startEntrySkipIntroTimer();
         _resetOsdTimer();
       }
@@ -978,12 +1026,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             _completionCleanupShownForThisPart = true;
             ScaffoldMessenger.of(context).showSnackBar(
               SnackBar(
-                content: Text('已看完「${finishedPart.label}」，可清理離線檔以節省空間'),
+                content: Text(
+                  '已看完「${finishedPart.label}」，可清理離線檔以節省空間',
+                  style: const TextStyle(color: Colors.white),
+                ),
                 duration: const Duration(seconds: 4),
                 backgroundColor: const Color(0xFF1E1E1E),
                 action: SnackBarAction(
                   label: '刪除檔案',
-                  textColor: const Color(0xFFE50914),
+                  textColor: const Color(0xFFFF6B6B),
                   onPressed: () => _downloadManager.deleteDownload(_currentEpisode.id, finishedPart.label),
                 ),
               ),
@@ -1008,20 +1059,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         if (_hasNextPartOrEpisode) {
           _startAutoPlayCountdown();
           return;
-        }
-      }
-    }
-
-    if (_isAudioOnlyMode) {
-      if (controller.value.isPlaying) {
-        if (!_vinylAnimationController.isAnimating) {
-          _vinylAnimationController.repeat();
-          _waveformAnimationController.repeat(reverse: true);
-        }
-      } else {
-        if (_vinylAnimationController.isAnimating) {
-          _vinylAnimationController.stop();
-          _waveformAnimationController.stop();
         }
       }
     }
@@ -1069,6 +1106,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   void _cycleScaleMode() {
     setState(() {
+      _zoomScale = 1.0;
+      _showZoomHud = false;
       switch (_scaleMode) {
         case VideoScaleMode.fit:
           _scaleMode = VideoScaleMode.fill;
@@ -1111,17 +1150,28 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         VideoScaleMode.stretch => '畫面比例：拉伸 (Stretch)',
       };
 
+  double _estimateCoverZoomRatio(Size viewportSize) {
+    final c = _controller;
+    if (c == null || !c.value.isInitialized || viewportSize.height <= 0 || viewportSize.width <= 0) {
+      return 1.35;
+    }
+    final videoAspect = c.value.aspectRatio > 0 ? c.value.aspectRatio : (16 / 9);
+    final viewportAspect = viewportSize.width / viewportSize.height;
+    final ratio = viewportAspect > videoAspect
+        ? (viewportAspect / videoAspect)
+        : (videoAspect / viewportAspect);
+    return ratio.clamp(1.05, 3.0);
+  }
+
   Widget _buildScaledVideoPlayer(VideoPlayerController controller) {
     final videoAspect = controller.value.aspectRatio > 0 ? controller.value.aspectRatio : (16 / 9);
 
-    switch (_scaleMode) {
-      case VideoScaleMode.fit:
-        return AspectRatio(
+    final Widget baseVideo = switch (_scaleMode) {
+      VideoScaleMode.fit => AspectRatio(
           aspectRatio: videoAspect,
           child: VideoPlayer(controller),
-        );
-      case VideoScaleMode.fill:
-        return SizedBox.expand(
+        ),
+      VideoScaleMode.fill => SizedBox.expand(
           child: FittedBox(
             fit: BoxFit.cover,
             clipBehavior: Clip.hardEdge,
@@ -1131,9 +1181,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               child: VideoPlayer(controller),
             ),
           ),
-        );
-      case VideoScaleMode.stretch:
-        return SizedBox.expand(
+        ),
+      VideoScaleMode.stretch => SizedBox.expand(
           child: FittedBox(
             fit: BoxFit.fill,
             clipBehavior: Clip.hardEdge,
@@ -1143,269 +1192,18 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               child: VideoPlayer(controller),
             ),
           ),
-        );
+        ),
+    };
+
+    if (_zoomScale == 1.0) {
+      return baseVideo;
     }
-  }
 
-  void _toggleAudioOnlyMode() {
-    setState(() {
-      _isAudioOnlyMode = !_isAudioOnlyMode;
-    });
-    _syncAutoPip();
-    if (_isAudioOnlyMode) {
-      if (_controller?.value.isPlaying == true) {
-        _vinylAnimationController.repeat();
-        _waveformAnimationController.repeat(reverse: true);
-      }
-    } else {
-      _vinylAnimationController.stop();
-      _waveformAnimationController.stop();
-    }
-    ScaffoldMessenger.of(context).removeCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          _isAudioOnlyMode
-              ? '🎧 已開啟純音頻聽劇模式 (節省 70%+ 電量與流量)'
-              : '📺 已返回視訊播放模式',
-        ),
-        duration: const Duration(milliseconds: 1400),
-        behavior: SnackBarBehavior.floating,
-      ),
-    );
-  }
-
-  Widget _buildRadioPlayerView(VideoPlayerController? controller) {
-    final isPlaying = controller?.value.isPlaying ?? false;
-    final part = _currentEpisode.parts.isNotEmpty && _currentPartIndex < _currentEpisode.parts.length
-        ? _currentEpisode.parts[_currentPartIndex]
-        : null;
-    final partLabel = part?.label ?? 'Part ${_currentPartIndex + 1}';
-
-    return Container(
-      width: double.infinity,
-      height: double.infinity,
-      decoration: const BoxDecoration(
-        gradient: RadialGradient(
-          center: Alignment.center,
-          radius: 0.95,
-          colors: [
-            Color(0xFF23161A),
-            Color(0xFF0F0F10),
-            Colors.black,
-          ],
-        ),
-      ),
-      child: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            physics: const BouncingScrollPhysics(),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  // Audio mode pill badge
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE50914).withValues(alpha: 0.2),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFE50914).withValues(alpha: 0.5)),
-                    ),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.headphones, color: Color(0xFFE50914), size: 14),
-                        SizedBox(width: 6),
-                        Text(
-                          '純音頻聽劇模式 · 70%+ 極致省電',
-                          style: TextStyle(
-                            color: Color(0xFFFF8B8F),
-                            fontSize: 11,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Vinyl Disc Artwork with album cover
-                  RotationTransition(
-                    turns: _vinylAnimationController,
-                    child: Container(
-                      width: 170,
-                      height: 170,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: const Color(0xFF141414),
-                        border: Border.all(color: Colors.white24, width: 2),
-                        boxShadow: [
-                          BoxShadow(
-                            color: isPlaying ? const Color(0xFFE50914).withValues(alpha: 0.25) : Colors.black54,
-                            blurRadius: 28,
-                            spreadRadius: 4,
-                          ),
-                        ],
-                      ),
-                      child: Center(
-                        child: Container(
-                          width: 120,
-                          height: 120,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white12, width: 3),
-                            image: _currentEpisode.poster.isNotEmpty
-                                ? DecorationImage(
-                                    image: NetworkImage(_currentEpisode.poster),
-                                    fit: BoxFit.cover,
-                                    onError: (err, stack) {},
-                                  )
-                                : null,
-                          ),
-                          child: _currentEpisode.poster.isEmpty
-                              ? const Icon(Icons.music_note, color: Colors.white38, size: 48)
-                              : null,
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Animated Waveform Bars
-                  AnimatedBuilder(
-                    animation: _waveformAnimationController,
-                    builder: (context, _) {
-                      return Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: List.generate(11, (index) {
-                          final animVal = _waveformAnimationController.value;
-                          final offset = (index * 0.18) % 1.0;
-                          final factor = isPlaying ? ((animVal + offset) % 1.0) : 0.15;
-                          final barHeight = 8.0 + (factor * 26.0);
-                          return Container(
-                            width: 4,
-                            height: barHeight,
-                            margin: const EdgeInsets.symmetric(horizontal: 2.5),
-                            decoration: BoxDecoration(
-                              color: isPlaying
-                                  ? (index == 5 ? const Color(0xFFE50914) : const Color(0xFFFF5252))
-                                  : Colors.white24,
-                              borderRadius: BorderRadius.circular(2),
-                            ),
-                          );
-                        }),
-                      );
-                    },
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Episode Title
-                  Text(
-                    _currentEpisode.title,
-                    textAlign: TextAlign.center,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-
-                  // Part & Date Subtitle
-                  Text(
-                    '${_currentEpisode.date} · $partLabel · 綜藝玩很大',
-                    style: const TextStyle(
-                      color: Colors.white60,
-                      fontSize: 12,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-
-                  // Radio Quick Action Controls: -15s, Play/Pause, +15s
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      // -15s
-                      IconButton(
-                        tooltip: '快退 15 秒',
-                        iconSize: 32,
-                        icon: const Icon(Icons.fast_rewind, color: Colors.white),
-                        onPressed: () {
-                          if (controller == null) return;
-                          final cur = controller.value.position;
-                          final target = cur - const Duration(seconds: 15);
-                          controller.seekTo(target > Duration.zero ? target : Duration.zero);
-                        },
-                      ),
-                      const SizedBox(width: 16),
-
-                      // Play/Pause Big Button
-                      Container(
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Color(0xFFE50914),
-                        ),
-                        child: IconButton(
-                          iconSize: 38,
-                          color: Colors.white,
-                          icon: Icon(isPlaying ? Icons.pause : Icons.play_arrow),
-                          onPressed: () {
-                            if (controller == null) return;
-                            if (isPlaying) {
-                              controller.pause();
-                              _vinylAnimationController.stop();
-                              _waveformAnimationController.stop();
-                            } else {
-                              controller.play();
-                              _vinylAnimationController.repeat();
-                              _waveformAnimationController.repeat(reverse: true);
-                            }
-                            setState(() {});
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-
-                      // +15s
-                      IconButton(
-                        tooltip: '快進 15 秒',
-                        iconSize: 32,
-                        icon: const Icon(Icons.fast_forward, color: Colors.white),
-                        onPressed: () {
-                          if (controller == null) return;
-                          final cur = controller.value.position;
-                          final dur = controller.value.duration;
-                          final target = cur + const Duration(seconds: 15);
-                          controller.seekTo(target < dur ? target : dur);
-                        },
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-
-                  // Return to video button
-                  OutlinedButton.icon(
-                    onPressed: _toggleAudioOnlyMode,
-                    icon: const Icon(Icons.videocam, color: Colors.white70, size: 16),
-                    label: const Text(
-                      '返回視訊模式 (Return to Video)',
-                      style: TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                    style: OutlinedButton.styleFrom(
-                      side: const BorderSide(color: Colors.white24),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+    return ClipRect(
+      child: Transform.scale(
+        scale: _zoomScale,
+        alignment: Alignment.center,
+        child: baseVideo,
       ),
     );
   }
@@ -1478,10 +1276,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _singleTapDebounce?.cancel();
     _longPressTimer?.cancel();
     _unlockHintTimer?.cancel();
+    _zoomHudTimer?.cancel();
     _skipIntroTimer?.cancel();
     _autoPlayCountdownTimer?.cancel();
-    _vinylAnimationController.dispose();
-    _waveformAnimationController.dispose();
+    if (_playbackBridge.onMediaAction == _handleMediaAction) {
+      _playbackBridge.onMediaAction = null;
+    }
     WidgetsBinding.instance.removeObserver(this);
     AppSystemUi.restoreNormalChrome();
     _persistCurrentPosition(force: true);
@@ -1762,14 +1562,36 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   void _onPointerDown(PointerDownEvent event) {
     if (_isScreenLocked) {
+      _activePointerIds.clear();
       _isPointerDown = false;
       return;
     }
+    _activePointerIds.add(event.pointer);
     _isPointerDown = true;
     _pointerDownPos = event.localPosition;
     _longPressTimer?.cancel();
+    if (_activePointerIds.length > 1) {
+      _longPressTimer = null;
+      _singleTapDebounce?.cancel();
+      _singleTapDebounce = null;
+      if (_isFastForwarding) {
+        _isFastForwarding = false;
+        _safeSetPlaybackSpeed(_controller, _preFastForwardSpeed);
+        if (mounted) {
+          setState(() {
+            _showFastForwardHud = false;
+          });
+        }
+      }
+      return;
+    }
     _longPressTimer = Timer(const Duration(milliseconds: 350), () {
-      if (mounted && _isPointerDown && !_isVerticalDragging && !_showSeekFeedback) {
+      if (mounted &&
+          _isPointerDown &&
+          _activePointerIds.length == 1 &&
+          !_isVerticalDragging &&
+          !_isPinching &&
+          !_showSeekFeedback) {
         final c = _controller;
         if (c != null && c.value.isInitialized && c.value.isPlaying) {
           _preFastForwardSpeed = _playbackSpeed;
@@ -1787,14 +1609,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _onPointerMove(PointerMoveEvent event) {
-    if ((event.localPosition - _pointerDownPos).distance > 12) {
+    if ((event.localPosition - _pointerDownPos).distance > 12 || _activePointerIds.length > 1) {
       _longPressTimer?.cancel();
       _longPressTimer = null;
     }
   }
 
   void _onPointerUp(PointerUpEvent event) {
-    _isPointerDown = false;
+    _activePointerIds.remove(event.pointer);
+    _isPointerDown = _activePointerIds.isNotEmpty;
     _longPressTimer?.cancel();
     _longPressTimer = null;
     if (_isFastForwarding) {
@@ -1809,7 +1632,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _onPointerCancel(PointerCancelEvent event) {
-    _isPointerDown = false;
+    _activePointerIds.remove(event.pointer);
+    _isPointerDown = _activePointerIds.isNotEmpty;
     _longPressTimer?.cancel();
     _longPressTimer = null;
     if (_isFastForwarding) {
@@ -1828,7 +1652,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _showUnlockPrompt();
       return;
     }
-    if (_isFastForwarding || screenWidth <= 0) return;
+    if (_isFastForwarding || _isPinching || _activePointerIds.length > 1 || screenWidth <= 0) return;
     final now = DateTime.now().millisecondsSinceEpoch;
     final pos = details.localPosition;
     final isDoubleTap = (now - _lastTapTime < 380) && ((pos - _lastTapPosition).distance < 120);
@@ -1892,24 +1716,69 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     });
   }
 
-  void _onVerticalDragStart(DragStartDetails details, double screenWidth) {
+  void _onPlayerScaleStart(ScaleStartDetails details, Size viewportSize) {
     if (_isScreenLocked) return;
     _longPressTimer?.cancel();
     _longPressTimer = null;
-    final pos = details.localPosition;
+
+    if (details.pointerCount >= 2) {
+      _beginPinchZoom(viewportSize);
+      return;
+    }
+
+    _isPinching = false;
+    final pos = details.localFocalPoint;
     _dragStartY = pos.dy;
-    _isDragLeft = pos.dx < screenWidth * 0.45;
+    _isDragLeft = pos.dx < viewportSize.width * 0.45;
     _isVerticalDragging = false;
 
     if (_isDragLeft) {
       _dragStartValue = _currentBrightness;
-    } else if (pos.dx > screenWidth * 0.55) {
+    } else if (pos.dx > viewportSize.width * 0.55) {
       _dragStartValue = _currentVolume;
     }
   }
 
-  void _onVerticalDragUpdate(DragUpdateDetails details, double screenHeight) {
-    final deltaY = _dragStartY - details.localPosition.dy;
+  void _beginPinchZoom(Size viewportSize) {
+    _isPinching = true;
+    _isVerticalDragging = false;
+    _showBrightnessHud = false;
+    _showVolumeHud = false;
+    _singleTapDebounce?.cancel();
+    _singleTapDebounce = null;
+    _zoomHudTimer?.cancel();
+    if (_scaleMode == VideoScaleMode.fill) {
+      _pinchBaseZoom = _estimateCoverZoomRatio(viewportSize);
+      _pinchConvertedFromFill = true;
+    } else {
+      _pinchBaseZoom = _zoomScale;
+      _pinchConvertedFromFill = false;
+    }
+  }
+
+  void _onPlayerScaleUpdate(ScaleUpdateDetails details, Size viewportSize) {
+    if (_isScreenLocked) return;
+
+    if (details.pointerCount >= 2 || _isPinching) {
+      if (!_isPinching) {
+        _beginPinchZoom(viewportSize);
+      }
+      _singleTapDebounce?.cancel();
+      _singleTapDebounce = null;
+      _zoomHudTimer?.cancel();
+
+      final nextScale = (_pinchBaseZoom * details.scale).clamp(0.85, 4.0);
+      setState(() {
+        if (_pinchConvertedFromFill && _scaleMode == VideoScaleMode.fill && (details.scale - 1.0).abs() > 0.02) {
+          _scaleMode = VideoScaleMode.fit;
+        }
+        _zoomScale = nextScale;
+        _showZoomHud = true;
+      });
+      return;
+    }
+
+    final deltaY = _dragStartY - details.localFocalPoint.dy;
     if (!_isVerticalDragging && deltaY.abs() < 10) {
       return;
     }
@@ -1918,7 +1787,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _singleTapDebounce?.cancel();
     _singleTapDebounce = null;
 
-    final change = deltaY / (screenHeight * 0.65);
+    final change = deltaY / (viewportSize.height > 0 ? viewportSize.height * 0.65 : 400);
     final newValue = (_dragStartValue + change).clamp(0.0, 1.0);
 
     if (_isDragLeft) {
@@ -1937,11 +1806,34 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     setState(() {});
   }
 
-  void _onVerticalDragEnd(DragEndDetails details) {
+  void _onPlayerScaleEnd(ScaleEndDetails details) {
+    if (_isPinching) {
+      _isPinching = false;
+      _pinchConvertedFromFill = false;
+      if (_zoomScale <= 1.08) {
+        _zoomScale = 1.0;
+        if (_scaleMode == VideoScaleMode.fill) {
+          _scaleMode = VideoScaleMode.fit;
+        }
+      }
+      _resetZoomHudTimer();
+      setState(() {});
+    }
     if (_isVerticalDragging) {
       _resetHudFadeTimer();
     }
     _isVerticalDragging = false;
+  }
+
+  void _resetZoomHudTimer() {
+    _zoomHudTimer?.cancel();
+    _zoomHudTimer = Timer(const Duration(milliseconds: 900), () {
+      if (mounted) {
+        setState(() {
+          _showZoomHud = false;
+        });
+      }
+    });
   }
 
   void _resetHudFadeTimer() {
@@ -2010,6 +1902,55 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                   color: Colors.white,
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildZoomHud() {
+    final bool isDefault = _zoomScale <= 1.02;
+    final String label = isDefault
+        ? '原始比例 1.0x'
+        : '畫面縮放 ${_zoomScale.toStringAsFixed(1)}x';
+
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 150),
+        opacity: _showZoomHud ? 1.0 : 0.0,
+        child: Container(
+          key: const ValueKey('player_zoom_hud'),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.82),
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white24, width: 1.0),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.5),
+                blurRadius: 14,
+                spreadRadius: 2,
+              ),
+            ],
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isDefault ? Icons.fit_screen : Icons.zoom_in,
+                color: Colors.white,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13,
                 ),
               ),
             ],
@@ -2230,11 +2171,14 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     final messenger = ScaffoldMessenger.of(context);
     messenger.showSnackBar(
       SnackBar(
-        content: Text('開始下載 ${widget.episode.title} - ${part.label}'),
+        content: Text(
+          '開始下載 ${widget.episode.title} - ${part.label}',
+          style: TextStyle(color: AppColors.onAccent),
+        ),
         backgroundColor: AppColors.accent,
         action: SnackBarAction(
           label: '查看進度',
-          textColor: AppColors.textPrimary,
+          textColor: AppColors.onAccent,
           onPressed: () {
             Navigator.of(context).push(
               MaterialPageRoute(builder: (_) => const DownloadsScreen()),
@@ -2255,7 +2199,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           messenger.removeCurrentSnackBar();
           messenger.showSnackBar(
             SnackBar(
-              content: Text('下載失敗 (${part.label})：${failedItem?.error ?? "請稍後重試"}'),
+              content: Text(
+                '下載失敗 (${part.label})：${failedItem?.error ?? "請稍後重試"}',
+                style: TextStyle(color: AppColors.textPrimary),
+              ),
               backgroundColor: AppColors.warningSurface,
               action: SnackBarAction(
                 label: '重試',
@@ -2463,33 +2410,31 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTapDown: (details) => _handleScreenTapDown(details, MediaQuery.of(context).size.width),
-              onVerticalDragStart: (details) => _onVerticalDragStart(details, MediaQuery.of(context).size.width),
-              onVerticalDragUpdate: (details) => _onVerticalDragUpdate(details, MediaQuery.of(context).size.height),
-              onVerticalDragEnd: _onVerticalDragEnd,
+              onScaleStart: (details) => _onPlayerScaleStart(details, MediaQuery.of(context).size),
+              onScaleUpdate: (details) => _onPlayerScaleUpdate(details, MediaQuery.of(context).size),
+              onScaleEnd: _onPlayerScaleEnd,
               child: Stack(
                 fit: StackFit.expand,
                 children: [
                   // Video Surface View (Backed by native Android Media3 ExoPlayer)
                   Center(
-                    child: _isAudioOnlyMode
-                        ? _buildRadioPlayerView(controller)
-                        : (!isInitialized
-                            ? (_isLoading
-                                ? Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      const CircularProgressIndicator(color: Color(0xFFE50914)),
-                                      const SizedBox(height: 16),
-                                      const Text(
-                                        '正在連線即時串流... (Connecting live stream)',
-                                        key: ValueKey('player_precache_status'),
-                                        textAlign: TextAlign.center,
-                                        style: TextStyle(color: Colors.white70, fontSize: 13),
-                                      ),
-                                    ],
-                                  )
-                                : Container(color: Colors.black))
-                            : _buildScaledVideoPlayer(controller)),
+                    child: !isInitialized
+                        ? (_isLoading
+                            ? Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  const CircularProgressIndicator(color: Color(0xFFE50914)),
+                                  const SizedBox(height: 16),
+                                  const Text(
+                                    '正在連線即時串流... (Connecting live stream)',
+                                    key: ValueKey('player_precache_status'),
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(color: Colors.white70, fontSize: 13),
+                                  ),
+                                ],
+                              )
+                            : Container(color: Colors.black))
+                        : _buildScaledVideoPlayer(controller),
                   ),
 
                 // Error Overlay with Self-Healing Action
@@ -2650,6 +2595,17 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                     right: 0,
                     child: Center(
                       child: _buildFastForwardHud(),
+                    ),
+                  ),
+
+                // Top Pinch-to-Zoom Capsule HUD
+                if (_showZoomHud && !_showFastForwardHud)
+                  Positioned(
+                    top: 28,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: _buildZoomHud(),
                     ),
                   ),
 
@@ -2858,20 +2814,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                               ),
                                             ),
                                         ],
-                                      ),
-
-                                      // Audio-Only Radio Mode Button in OSD (Feature 11)
-                                      TvFocusableIconButton(
-                                        tooltip: _isAudioOnlyMode
-                                            ? '切換回視訊播放模式 (Video)'
-                                            : '切換純音頻聽劇模式 (Audio-Only)',
-                                        size: 40,
-                                        icon: Icon(
-                                          _isAudioOnlyMode ? Icons.headphones : Icons.headphones_outlined,
-                                          color: _isAudioOnlyMode ? const Color(0xFFE50914) : Colors.white,
-                                          size: 22,
-                                        ),
-                                        onPressed: _toggleAudioOnlyMode,
                                       ),
 
                                       // Playback Settings Button in OSD
