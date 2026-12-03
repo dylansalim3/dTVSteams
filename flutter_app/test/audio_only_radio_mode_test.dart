@@ -639,5 +639,62 @@ void main() {
       final img = tester.widget<Image>(find.byType(Image));
       expect((img.image as AssetImage).assetName, 'assets/media/shows/mr_player.jpg');
     });
+
+    testWidgets('Side lock & unlock buttons shift past left safe area inset when landing inside safe area',
+        (WidgetTester tester) async {
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_lock_safearea/',
+        title: '綜藝玩很大 Lock SafeArea Test',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_lock_safearea/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_lock_safearea/1'),
+        ],
+      );
+
+      // 1. Without left safe area inset -> default 20px left margin preserved
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(840, 390), padding: EdgeInsets.zero),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final osdLockBtn = find.byKey(const ValueKey('player_osd_side_lock_button'));
+      expect(osdLockBtn, findsOneWidget);
+      expect(tester.getTopLeft(osdLockBtn).dx, equals(20));
+
+      // 2. With 44px left camera cutout / safe area -> lock button shifts cleanly past 44px (44 + 12 = 56)
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(840, 390), padding: EdgeInsets.only(left: 44)),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      final shiftedOsdX = tester.getTopLeft(osdLockBtn).dx;
+      expect(shiftedOsdX, greaterThanOrEqualTo(44));
+      expect(shiftedOsdX, equals(56));
+
+      // 3. Lock screen via side button -> locked unlock button also clears 44px safe area
+      await tester.tap(osdLockBtn);
+      await tester.pump(const Duration(milliseconds: 250));
+
+      final lockedSideBtn = find.byKey(const ValueKey('player_side_lock_button'));
+      expect(lockedSideBtn, findsOneWidget);
+      expect(tester.getTopLeft(lockedSideBtn).dx, greaterThanOrEqualTo(44));
+      expect(tester.getTopLeft(lockedSideBtn).dx, equals(56));
+    });
   });
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -230,6 +231,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       return darkAccent;
     }
     return AppColors.accentForeground;
+  }
+
+  /// Ensures side-mounted lock/unlock buttons clear any display cutout or system nav safe area
+  /// while preserving the default 20px resting margin when no left safe-area inset is present.
+  Positioned _buildSideLockPositioned({
+    required BuildContext context,
+    required EdgeInsets tvOverscan,
+    required Widget child,
+  }) {
+    final safePad = MediaQuery.paddingOf(context);
+    return Positioned(
+      left: math.max(20.0, safePad.left + 12.0) + tvOverscan.left,
+      top: safePad.top,
+      bottom: safePad.bottom,
+      child: Center(child: child),
+    );
   }
 
   void _syncSystemUiMode({bool? isLandscape}) {
@@ -2728,13 +2745,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                       child: Stack(
                         children: [
                           // Left-side Floating Lock Button
-                          Positioned(
-                            left: 20 + tvOverscan.left,
-                            top: 0,
-                            bottom: 0,
-                            child: Center(
-                              child: TvFocusableIconButton(
-                                tooltip: '鎖定螢幕 (防誤觸)',
+                          _buildSideLockPositioned(
+                            context: context,
+                            tvOverscan: tvOverscan,
+                            child: TvFocusableIconButton(
+                              key: const ValueKey('player_osd_side_lock_button'),
+                              tooltip: '鎖定螢幕 (防誤觸)',
                                 size: 44,
                                 decoration: BoxDecoration(
                                   shape: BoxShape.circle,
@@ -2743,7 +2759,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                 ),
                                 icon: const Icon(Icons.lock_open_rounded, color: Colors.white, size: 22),
                                 onPressed: _lockScreen,
-                              ),
                             ),
                           ),
                           // Center Play / Pause Button
@@ -3279,12 +3294,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                         ignoring: !_showUnlockHint,
                         child: Stack(
                           children: [
-                            Positioned(
-                              left: 20 + tvOverscan.left,
-                              top: 0,
-                              bottom: 0,
-                              child: Center(
-                                child: Focus(
+                            _buildSideLockPositioned(
+                              context: context,
+                              tvOverscan: tvOverscan,
+                              child: Focus(
                                   focusNode: _unlockFocusNode,
                                   onKeyEvent: (node, event) {
                                     if (!DeviceProfile().isTvDevice || event is! KeyDownEvent) {
@@ -3357,7 +3370,6 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     ),
                                   ),
                                 ),
-                              ),
                             ),
                           ],
                         ),

@@ -1748,7 +1748,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
         {/* Screen Lock Anti-Accidental-Touch Overlay */}
         {isScreenLocked && (
-          <div className="absolute inset-0 z-40 flex items-end justify-center bg-black/25 p-4">
+          <div className="absolute inset-0 z-40 flex items-end justify-center bg-black/25 p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
             <button
               type="button"
               aria-label="解除螢幕鎖定"
