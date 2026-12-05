@@ -208,7 +208,7 @@ class DownloadsScreen extends StatefulWidget {
   State<DownloadsScreen> createState() => _DownloadsScreenState();
 }
 
-class _DownloadsScreenState extends State<DownloadsScreen> {
+class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingObserver {
   final DownloadManager _manager = DownloadManager();
   final FavoritesManager _favoritesManager = FavoritesManager();
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
@@ -221,6 +221,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _currentTabIndex = widget.initialTabIndex.clamp(0, 2);
     _manager.addListener(_onManagerUpdate);
     _manager.init();
@@ -230,6 +231,14 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     _historyManager.init();
     _refreshBatteryPermissionStatus();
     _checkAutoResumePending();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshBatteryPermissionStatus();
+      _checkAutoResumePending();
+    }
   }
 
   Future<void> _checkAutoResumePending() async {
@@ -249,6 +258,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _manager.removeListener(_onManagerUpdate);
     _favoritesManager.removeListener(_onManagerUpdate);
     _historyManager.removeListener(_onManagerUpdate);
@@ -776,94 +786,172 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                     ],
                   ),
                   const SizedBox(height: AppSpacing.md),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
-                    children: [
-                      if (failedList.any((it) => it.partUrl.isNotEmpty)) ...[
-                        TvFocusableButton(
-                          borderRadius: BorderRadius.circular(AppRadius.control),
-                          onPressed: () => _manager.resumePendingDownloads(),
-                          child: ExcludeFocus(
-                            child: OutlinedButton.icon(
-                              key: const Key('downloads_resume_all_btn'),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: AppColors.accentForeground,
-                                side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
-                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-                                minimumSize: const Size(0, 44),
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                              ),
-                              onPressed: () => _manager.resumePendingDownloads(),
-                              icon: const Icon(Icons.play_arrow_rounded, size: 16),
-                              label: Text(
-                                '繼續全部 (${failedList.where((it) => it.partUrl.isNotEmpty).length})',
-                                style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                  SizedBox(
+                    width: double.infinity,
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        if (activeList.isNotEmpty || queuedList.isNotEmpty)
+                          TvFocusableButton(
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                            onPressed: () async {
+                              final paused = await _manager.pauseAllDownloads(
+                                filter: isScoped ? _matchesScope : null,
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('已暫停 $paused 個下載任務')),
+                              );
+                            },
+                            child: ExcludeFocus(
+                              child: OutlinedButton.icon(
+                                key: const Key('downloads_pause_all_btn'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.textSecondary,
+                                  side: BorderSide(color: AppColors.borderDefault),
+                                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                                  minimumSize: const Size(0, 44),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                                ),
+                                onPressed: () async {
+                                  final paused = await _manager.pauseAllDownloads(
+                                    filter: isScoped ? _matchesScope : null,
+                                  );
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('已暫停 $paused 個下載任務')),
+                                  );
+                                },
+                                icon: const Icon(Icons.pause_rounded, size: 16),
+                                label: Text(
+                                  '暫停全部 (${activeList.length + queuedList.length})',
+                                  style: AppType.caption1Semibold,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                      ],
-                      if (_manager.isUsingCustomDirectory) ...[
+                        if (failedList.any((it) => it.partUrl.isNotEmpty))
+                          TvFocusableButton(
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                            onPressed: () async {
+                              final resumableCount = failedList.where((it) => it.partUrl.isNotEmpty).length;
+                              if (!await _manager.isNetworkAvailable()) {
+                                if (!context.mounted) return;
+                                ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('目前無網路連線，連線恢復後將自動續傳')),
+                                );
+                                return;
+                              }
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(content: Text('已排入繼續下載 ($resumableCount 個項目)')),
+                              );
+                              await _manager.resumePendingDownloads(
+                                filter: isScoped ? _matchesScope : null,
+                              );
+                            },
+                            child: ExcludeFocus(
+                              child: OutlinedButton.icon(
+                                key: const Key('downloads_resume_all_btn'),
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: AppColors.accentForeground,
+                                  side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
+                                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                                  minimumSize: const Size(0, 44),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                                ),
+                                onPressed: () async {
+                                  final resumableCount = failedList.where((it) => it.partUrl.isNotEmpty).length;
+                                  if (!await _manager.isNetworkAvailable()) {
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('目前無網路連線，連線恢復後將自動續傳')),
+                                    );
+                                    return;
+                                  }
+                                  if (!context.mounted) return;
+                                  ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('已排入繼續下載 ($resumableCount 個項目)')),
+                                  );
+                                  await _manager.resumePendingDownloads(
+                                    filter: isScoped ? _matchesScope : null,
+                                  );
+                                },
+                                icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                                label: Text(
+                                  '繼續全部 (${failedList.where((it) => it.partUrl.isNotEmpty).length})',
+                                  style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (_manager.isUsingCustomDirectory)
+                          TvFocusableButton(
+                            borderRadius: BorderRadius.circular(AppRadius.control),
+                            onPressed: () => StorageLocationHelper.handleResetStorage(
+                              context,
+                              onStorageChanged: () {
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                            child: ExcludeFocus(
+                              child: TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.textSecondary,
+                                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                                  minimumSize: const Size(0, 44),
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                                ),
+                                onPressed: () => StorageLocationHelper.handleResetStorage(
+                                  context,
+                                  onStorageChanged: () {
+                                    if (mounted) setState(() {});
+                                  },
+                                ),
+                                icon: const Icon(Icons.restore, size: 15),
+                                label: Text('還原預設', style: AppType.caption1Medium),
+                              ),
+                            ),
+                          ),
                         TvFocusableButton(
                           borderRadius: BorderRadius.circular(AppRadius.control),
-                          onPressed: () => StorageLocationHelper.handleResetStorage(
+                          onPressed: () => StorageLocationHelper.showStoragePickerSheet(
                             context,
                             onStorageChanged: () {
                               if (mounted) setState(() {});
                             },
                           ),
                           child: ExcludeFocus(
-                            child: TextButton.icon(
-                              style: TextButton.styleFrom(
-                                foregroundColor: AppColors.textSecondary,
-                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                            child: ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.accent,
+                                foregroundColor: AppColors.onAccent,
+                                elevation: 0,
+                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
                                 minimumSize: const Size(0, 44),
                                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                               ),
-                              onPressed: () => StorageLocationHelper.handleResetStorage(
+                              onPressed: () => StorageLocationHelper.showStoragePickerSheet(
                                 context,
                                 onStorageChanged: () {
                                   if (mounted) setState(() {});
                                 },
                               ),
-                              icon: const Icon(Icons.restore, size: 15),
-                              label: Text('還原預設', style: AppType.caption1Medium),
+                              icon: const Icon(Icons.drive_file_move_outlined, size: 15),
+                              label: Text('變更位置', style: AppType.caption1Semibold.copyWith(color: AppColors.onAccent)),
                             ),
                           ),
                         ),
-                        const SizedBox(width: AppSpacing.sm),
                       ],
-                      TvFocusableButton(
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        onPressed: () => StorageLocationHelper.showStoragePickerSheet(
-                          context,
-                          onStorageChanged: () {
-                            if (mounted) setState(() {});
-                          },
-                        ),
-                        child: ExcludeFocus(
-                          child: ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: AppColors.accent,
-                              foregroundColor: AppColors.onAccent,
-                              elevation: 0,
-                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.sm),
-                              minimumSize: const Size(0, 44),
-                              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
-                            ),
-                            onPressed: () => StorageLocationHelper.showStoragePickerSheet(
-                              context,
-                              onStorageChanged: () {
-                                if (mounted) setState(() {});
-                              },
-                            ),
-                            icon: const Icon(Icons.drive_file_move_outlined, size: 15),
-                            label: Text('變更位置', style: AppType.caption1Semibold.copyWith(color: AppColors.onAccent)),
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                   const SizedBox(height: AppSpacing.md),
                   Divider(color: AppColors.borderSeparator, height: 1),
@@ -956,13 +1044,13 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                       ),
                       const SizedBox(height: AppSpacing.lg),
                       Text(
-                        widget.dubokuOnly ? '尚無獨播庫離線影片' : '尚無已下載的離線影片',
+                        isScoped ? '尚無$scopedName離線影片' : '尚無已下載的離線影片',
                         style: AppType.title3Semibold,
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       Text(
-                        widget.dubokuOnly
-                            ? '在獨播庫影片詳情頁點擊「下載」或長按集數，即可儲存 HLS 影片隨時離線觀看。'
+                        isScoped
+                            ? '在$scopedName影片詳情頁點擊「下載」或長按集數，即可儲存 HLS 影片隨時離線觀看。'
                             : '在首頁或播放器中點擊「下載」按鈕，即可將節目儲存至本機資料夾隨時離線觀看。',
                         textAlign: TextAlign.center,
                         style: AppType.body2Medium.copyWith(
@@ -1147,6 +1235,100 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
         ),
       ),
     );
+  }
+
+  Future<void> _confirmDeleteSingleItem(DownloadItem it) async {
+    final isDownloadingOrQueued =
+        it.status == DownloadStatus.downloading || it.status == DownloadStatus.queued;
+    final isPausedOrFailed =
+        it.status == DownloadStatus.paused || it.status == DownloadStatus.failed;
+    final actionVerb = isDownloadingOrQueued
+        ? '停止並刪除下載'
+        : (it.status == DownloadStatus.paused
+            ? '刪除暫停下載與暫存'
+            : (isPausedOrFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案'));
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surfaceOverlay,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.modal),
+          side: BorderSide(color: AppColors.borderSubtle, width: 1),
+        ),
+        title: Text(actionVerb, style: AppType.title3Semibold),
+        content: Text(
+          isDownloadingOrQueued
+              ? '確定要停止下載「${it.partLabel}」並刪除已下載的部分檔案與佇列紀錄嗎？'
+              : '確定要刪除「${it.partLabel}」的${isPausedOrFailed ? "暫存與下載紀錄" : "離線檔案"}嗎？',
+          style: AppType.body2Medium.copyWith(color: AppColors.textSecondary, height: 1.4),
+        ),
+        actions: [
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.surfaceInteractive,
+              foregroundColor: AppColors.textPrimary,
+              minimumSize: const Size(0, 44),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(false),
+            child: const Text('取消'),
+          ),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              foregroundColor: AppColors.accentForeground,
+              side: BorderSide(color: AppColors.accentForeground),
+              minimumSize: const Size(0, 44),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+            ),
+            onPressed: () => Navigator.of(ctx).pop(true),
+            child: Text(isDownloadingOrQueued ? '停止並刪除' : '刪除',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true || !mounted) return;
+    final freedBytes = await _manager.deleteDownloadItems([it]);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).removeCurrentSnackBar();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          freedBytes > 0
+              ? '已刪除 ${it.partLabel}（釋出 ${_manager.formatBytes(freedBytes)}）'
+              : '已清除 ${it.partLabel} 下載紀錄',
+        ),
+      ),
+    );
+  }
+
+  Future<void> _resumeSingleItemWithFeedback(DownloadItem it, bool isFail) async {
+    final messenger = ScaffoldMessenger.of(context);
+    if (it.partUrl.isEmpty) {
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('此項目缺少下載來源網址，請前往詳情頁重新下載')),
+      );
+      return;
+    }
+    if (!await _manager.isNetworkAvailable()) {
+      if (!mounted) return;
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        const SnackBar(content: Text('目前無網路連線，連線恢復後將自動續傳')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    messenger.removeCurrentSnackBar();
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(isFail ? '已重新開始下載 ${it.partLabel}' : '已繼續下載 ${it.partLabel}'),
+      ),
+    );
+    await _manager.resumeDownload(it);
   }
 
   @override
@@ -1393,7 +1575,13 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                                       size: 20,
                                     ),
                                     tooltip: '暫停下載',
-                                    onPressed: () => _manager.pauseDownload(it),
+                                    onPressed: () {
+                                      _manager.pauseDownload(it);
+                                      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('已暫停下載 ${it.partLabel}')),
+                                      );
+                                    },
                                   )
                                 else if (isResumable && it.partUrl.isNotEmpty)
                                   IconButton(
@@ -1406,7 +1594,7 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                                       size: 20,
                                     ),
                                     tooltip: isFail ? '重試下載' : '繼續下載',
-                                    onPressed: () => _manager.resumeDownload(it),
+                                    onPressed: () => _resumeSingleItemWithFeedback(it, isFail),
                                   ),
                                 IconButton(
                                   key: ValueKey('delete_episode_item_${it.partLabel}'),
@@ -1416,29 +1604,21 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                                     size: 20,
                                   ),
                                   tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除下載檔案',
-                                  onPressed: () => _manager.deleteDownloadItems([it]),
+                                  onPressed: () => _confirmDeleteSingleItem(it),
                                 ),
                               ],
                             ),
                             onTap: () {
                               if (isDl || isQueued) {
                                 _manager.pauseDownload(it);
+                                ScaffoldMessenger.of(context).removeCurrentSnackBar();
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(content: Text('已暫停下載 ${it.partLabel}')),
                                 );
                                 return;
                               }
                               if (isResumable) {
-                                _manager.resumeDownload(it);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      isFail
-                                          ? '已重新開始下載 ${it.partLabel}'
-                                          : '已繼續下載 ${it.partLabel}',
-                                    ),
-                                  ),
-                                );
+                                _resumeSingleItemWithFeedback(it, isFail);
                                 return;
                               }
                               _playItem(currentEpisode, i, it);

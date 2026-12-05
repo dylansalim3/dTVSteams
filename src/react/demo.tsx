@@ -22,6 +22,7 @@ import {
   RiInformationLine,
   RiMapPinLine,
   RiMoonLine,
+  RiPauseFill,
   RiPlayFill,
   RiRefreshLine,
   RiSunLine,
@@ -2606,6 +2607,16 @@ function App() {
                 const partLabels = targetParts.map((p, i) => p.label || `Part ${i + 1}`).join("、");
                 const isAnyResolving = Object.values(partResolveStates).some((s) => s === "resolving");
                 const allStarted = partCount > 0 && targetParts.every((_, idx) => partDownloadStarted[idx]);
+                const desktopRemainingCount = desktopRuntime
+                  ? targetParts.filter((part, idx) => {
+                      const dlItem = desktopDownloads.find(
+                        (d) =>
+                          d.episodeId === downloadTargetEp.id &&
+                          (d.partIndex === idx || d.partLabel === part.label),
+                      );
+                      return dlItem?.status !== "completed" && dlItem?.status !== "downloading";
+                    }).length
+                  : partCount;
 
                 return (
                   <>
@@ -2690,6 +2701,7 @@ function App() {
                           : undefined;
                         const isDown = dlItem?.status === "completed";
                         const isDl = dlItem?.status === "downloading";
+                        const isPaused = dlItem?.status === "paused";
                         const isFail = dlItem?.status === "failed";
                         const pct =
                           dlItem && dlItem.totalBytes > 0
@@ -2721,6 +2733,10 @@ function App() {
                                 ) : isDl ? (
                                   <Chip variant="caption" color="cyan">
                                     下載中 {pct}%
+                                  </Chip>
+                                ) : isPaused ? (
+                                  <Chip variant="caption" color="yellow">
+                                    已暫停 {pct}%
                                   </Chip>
                                 ) : isFail ? (
                                   <Chip variant="caption" color="rose">
@@ -2781,12 +2797,68 @@ function App() {
                                     }}
                                   />
                                 </>
+                              ) : isDl && dlItem ? (
+                                <>
+                                  <Button
+                                    variant="secondary"
+                                    size="xs"
+                                    leadingIcon={RiPauseFill}
+                                    onClick={() => {
+                                      void desktopPauseDownload(dlItem.id).then(setDesktopDownloads);
+                                    }}
+                                  >
+                                    暫停
+                                  </Button>
+                                  <IconButton
+                                    size="small"
+                                    icon={RiDeleteBin6Line}
+                                    aria-label={`取消並刪除 ${part.label || `Part ${idx + 1}`}`}
+                                    onClick={() => {
+                                      setConfirmDialog({
+                                        title: "取消並刪除下載？",
+                                        message: `確定要取消下載「${downloadTargetEp.title} - ${part.label}」並清除暫存嗎？`,
+                                        confirmLabel: "取消下載",
+                                        onConfirm: () => {
+                                          void desktopCancelDownload(dlItem.id).then(setDesktopDownloads);
+                                        },
+                                      });
+                                    }}
+                                  />
+                                </>
+                              ) : isPaused && dlItem ? (
+                                <>
+                                  <Button
+                                    variant="secondary"
+                                    size="xs"
+                                    leadingIcon={RiPlayFill}
+                                    onClick={() => {
+                                      void desktopResumeDownload(dlItem.id).then(setDesktopDownloads);
+                                    }}
+                                  >
+                                    繼續
+                                  </Button>
+                                  <IconButton
+                                    size="small"
+                                    icon={RiDeleteBin6Line}
+                                    aria-label={`取消並刪除 ${part.label || `Part ${idx + 1}`}`}
+                                    onClick={() => {
+                                      setConfirmDialog({
+                                        title: "取消並刪除下載？",
+                                        message: `確定要取消下載「${downloadTargetEp.title} - ${part.label}」並清除暫存嗎？`,
+                                        confirmLabel: "取消下載",
+                                        onConfirm: () => {
+                                          void desktopCancelDownload(dlItem.id).then(setDesktopDownloads);
+                                        },
+                                      });
+                                    }}
+                                  />
+                                </>
                               ) : (
                                 <>
                                   <Button
                                     variant="secondary"
                                     size="xs"
-                                    leadingIcon={started || isDl ? RiCheckLine : RiDownloadLine}
+                                    leadingIcon={started ? RiCheckLine : RiDownloadLine}
                                     disabled={!canDownload}
                                     onClick={() => {
                                       const ok = handleDownloadPart(downloadTargetEp, idx);
@@ -2795,7 +2867,7 @@ function App() {
                                       }
                                     }}
                                   >
-                                    {isFail ? "重試" : started || isDl ? "再試" : "下載"}
+                                    {isFail ? "重試" : started ? "再試" : "下載"}
                                   </Button>
                                   {desktopRuntime && dlItem ? (
                                     <IconButton
@@ -2836,14 +2908,22 @@ function App() {
                         variant="primary"
                         size="small"
                         leadingIcon={RiDownloadLine}
-                        disabled={partCount === 0 || downloadBackendUnavailable}
+                        disabled={
+                          partCount === 0 ||
+                          downloadBackendUnavailable ||
+                          (desktopRuntime && desktopRemainingCount === 0)
+                        }
                         onClick={() => handleConfirmDownloadAll(downloadTargetEp)}
                       >
-                        {isAnyResolving
-                          ? `確認下載全部 (${partCount} 個分段)...`
-                          : allStarted
-                            ? `重新下載全部 (${partCount} 個分段)`
-                            : `確認下載全部 (${partCount} 個分段)`}
+                        {desktopRuntime
+                          ? desktopRemainingCount === 0
+                            ? "全部分段已下載或進行中"
+                            : `確認下載剩餘 (${desktopRemainingCount} 個分段)`
+                          : isAnyResolving
+                            ? `確認下載全部 (${partCount} 個分段)...`
+                            : allStarted
+                              ? `重新下載全部 (${partCount} 個分段)`
+                              : `確認下載全部 (${partCount} 個分段)`}
                       </Button>
                     </div>
                   </>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
   RiCheckLine,
   RiDeleteBin6Line,
@@ -52,12 +52,28 @@ export const DeleteDownloadsModal: React.FC<DeleteDownloadsModalProps> = ({
 
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
+  const wasOpenRef = useRef(false);
 
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       setSelectedIds(new Set(uniqueItems.map((it) => it.id)));
       setIsDeleting(false);
+    } else if (open) {
+      const validIds = new Set(uniqueItems.map((it) => it.id));
+      setSelectedIds((prev) => {
+        let changed = false;
+        const next = new Set<string>();
+        for (const id of prev) {
+          if (validIds.has(id)) {
+            next.add(id);
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
     }
+    wasOpenRef.current = open;
   }, [open, uniqueItems]);
 
   if (!open) return null;

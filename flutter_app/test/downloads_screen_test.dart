@@ -9,6 +9,7 @@ import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/services/download_manager.dart';
 import 'package:dtvsteams/services/favorites_manager.dart';
 import 'package:dtvsteams/services/playback_history_manager.dart';
+import 'package:dtvsteams/services/settings_manager.dart';
 import 'package:dtvsteams/ui/downloads_screen.dart';
 import 'package:dtvsteams/ui/episode_card.dart';
 import 'package:dtvsteams/ui/media_library_row.dart';
@@ -1153,6 +1154,401 @@ void main() {
       );
       expect(manualCount, equals(1));
       expect(manager.isDownloaded(ep.id, 'Part 1', showId: 'mr_player', title: ep.title), isTrue);
+    });
+
+    test('pauseDownload cancels active streaming MP4 immediately, and pauseAllDownloads + scoped resumePendingDownloads work accurately',
+        () async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_instant_pause/',
+        title: '綜藝玩很大 2026-12-03 高雄 即時暫停測試',
+        date: '2026-12-03',
+        url: 'https://srgoideas.com/ep_instant_pause/',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        parts: [
+          CatalogPart(
+            label: 'Part 1',
+            url: 'https://srgoideas.com/ep_instant_pause/',
+            streamUrl: 'https://cdn.example.com/stream_pause.mp4',
+          ),
+        ],
+      );
+
+      final chunkController = StreamController<List<int>>();
+      final streamStarted = Completer<void>();
+      final streamClient = MockClient.streaming((request, bodyStream) async {
+        if (request.url.toString() == ep.parts.first.url) {
+          return http.StreamedResponse(
+            Stream.value('<video><source src="https://cdn.example.com/stream_pause.mp4"></video>'.codeUnits),
+            200,
+          );
+        }
+        if (!streamStarted.isCompleted) streamStarted.complete();
+        return http.StreamedResponse(chunkController.stream, 200, contentLength: 5000);
+      });
+
+      final dlFuture = manager.startDownload(
+        ep,
+        ep.parts.first,
+        client: streamClient,
+        retryDelay: Duration.zero,
+      );
+
+      await streamStarted.future;
+      chunkController.add(List.filled(1400, 0x41));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final item = manager.getItem(ep.id, 'Part 1', showId: 'mr_player', title: ep.title)!;
+      await manager.pauseDownload(item);
+
+      // Sending another chunk after pause must NOT advance downloadedBytes or hang dlFuture
+      if (!chunkController.isClosed) {
+        chunkController.add(List.filled(1000, 0x42));
+      }
+      final ok = await dlFuture.timeout(const Duration(seconds: 2));
+      expect(ok, isFalse);
+      expect(item.status, DownloadStatus.paused);
+      expect(File(item.localFilePath).lengthSync(), equals(1400));
+      await chunkController.close();
+
+      // Add a paused TV item and a paused Kubb item, plus an active queued item
+      final tvQueued = DownloadItem(
+        episodeId: 'tv_q',
+        episodeTitle: 'TV排隊',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: 'https://srgoideas.com/tv_q/',
+        localFilePath: '${tempDir.path}/tv_q.mp4',
+        date: '2026-12-03',
+        status: DownloadStatus.queued,
+      );
+      final kubbPaused = DownloadItem(
+        episodeId: 'kubb_500',
+        episodeTitle: '酷播電影',
+        showId: 'kubb',
+        showName: '酷播',
+        partLabel: 'HD',
+        partUrl: 'https://kubb.tv/play/500/',
+        localFilePath: '${tempDir.path}/kubb_500.ts',
+        date: '2026',
+        status: DownloadStatus.paused,
+      );
+      manager.addItemForTesting(tvQueued);
+      manager.addItemForTesting(kubbPaused);
+
+      final pausedCount = await manager.pauseAllDownloads(
+        filter: (it) => it.showId == 'mr_player',
+      );
+      expect(pausedCount, equals(1));
+      expect(tvQueued.status, DownloadStatus.paused);
+
+      final requested = <String>[];
+      final scopedClient = MockClient.streaming((request, bodyStream) async {
+        requested.add(request.url.toString());
+        if (request.url.toString() == ep.parts.first.url) {
+          return http.StreamedResponse(
+            Stream.value('<video><source src="https://cdn.example.com/stream_pause.mp4"></video>'.codeUnits),
+            200,
+          );
+        }
+        if (request.url.toString().contains('stream_pause.mp4')) {
+          return http.StreamedResponse(Stream.value(List.filled(600, 0x43)), 206, contentLength: 600);
+        }
+        return http.StreamedResponse(
+          Stream.value('<video><source src="https://cdn.example.com/tv_q.mp4"></video>'.codeUnits),
+          200,
+        );
+      });
+
+      await manager.resumePendingDownloads(
+        filter: (it) => it.showId == 'mr_player',
+        client: scopedClient,
+        retryDelay: Duration.zero,
+      );
+      expect(requested.any((u) => u.contains('kubb.tv')), isFalse);
+      expect(kubbPaused.status, DownloadStatus.paused);
+    });
+
+    test('HLS partial .hls_parts bytes are preserved in downloadedBytes across network drop and init() reload',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (call) async {
+        return tempDir.path;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+        SettingsManager().resetForTesting();
+        manager.resetInitializedForTesting();
+      });
+
+      SettingsManager().resetForTesting(customDownloadPath: tempDir.path);
+      manager.setDirectoryForTesting(tempDir.path);
+
+      final ep = CatalogEpisode(
+        id: 'xbtv_hls_partial',
+        title: 'HLS 續傳進度測試',
+        date: '2026',
+        url: 'https://www.xiaobaotv.tv/movie/detail/88.html',
+        showId: 'xiaobao',
+        showName: '小寶影院',
+        parts: [
+          CatalogPart(
+            label: '第1集',
+            url: '',
+            streamUrl: 'https://cdn.example.com/hls/index.m3u8',
+          ),
+        ],
+      );
+
+      final hlsClient = MockClient((request) async {
+        final u = request.url.toString();
+        if (u.endsWith('index.m3u8')) {
+          return http.Response(
+            '#EXTM3U\n#EXTINF:5.0,\nseg0.ts\n#EXTINF:5.0,\nseg1.ts\n',
+            200,
+          );
+        }
+        if (u.endsWith('seg0.ts')) {
+          return http.Response.bytes(List.filled(512, 0x55), 200);
+        }
+        throw const SocketException('Network is unreachable');
+      });
+
+      final ok = await manager.startDownload(
+        ep,
+        ep.parts.first,
+        client: hlsClient,
+        retryDelay: Duration.zero,
+      );
+      expect(ok, isFalse);
+
+      final partialItem = manager.getItem(ep.id, '第1集', showId: 'xiaobao', title: ep.title);
+      expect(partialItem, isNotNull);
+      expect(partialItem!.status, DownloadStatus.paused);
+      expect(partialItem.waitingForNetwork, isTrue);
+      expect(partialItem.downloadedBytes, equals(512));
+
+      // Reload from manifest.json via init() and verify HLS partial bytes remain 512
+      manager.clearForTesting();
+      manager.resetInitializedForTesting();
+      await manager.init();
+
+      final reloaded = manager.getItem(ep.id, '第1集', showId: 'xiaobao', title: ep.title);
+      expect(reloaded, isNotNull);
+      expect(reloaded!.downloadedBytes, equals(512));
+    });
+
+    testWidgets('DownloadsScreen renders without overflow on 340px width, supports Pause All, and shows scoped empty state',
+        (WidgetTester tester) async {
+      addTearDown(() {
+        SettingsManager().resetForTesting();
+      });
+
+      SettingsManager().resetForTesting(customDownloadPath: tempDir.path);
+      manager.setDirectoryForTesting(tempDir.path);
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'kubb_1',
+        episodeTitle: '酷播測試電影',
+        showId: 'kubb',
+        showName: '酷播',
+        partLabel: 'HD',
+        partUrl: 'https://kubb.tv/play/1/',
+        localFilePath: '${tempDir.path}/kubb_1.ts',
+        date: '2026',
+        status: DownloadStatus.downloading,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'kubb_2',
+        episodeTitle: '酷播暫停電影',
+        showId: 'kubb',
+        showName: '酷播',
+        partLabel: 'HD',
+        partUrl: 'https://kubb.tv/play/2/',
+        localFilePath: '${tempDir.path}/kubb_2.ts',
+        date: '2026',
+        status: DownloadStatus.paused,
+      ));
+
+      tester.view.physicalSize = const Size(340, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      await tester.pumpWidget(const MaterialApp(
+        home: DownloadsScreen(kubbOnly: true),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const Key('downloads_pause_all_btn')), findsOneWidget);
+      expect(find.byKey(const Key('downloads_resume_all_btn')), findsOneWidget);
+      expect(find.text('還原預設'), findsOneWidget);
+      expect(find.text('變更位置'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('downloads_pause_all_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(manager.activeDownloads, isEmpty);
+      expect(find.textContaining('已暫停 1 個下載任務'), findsOneWidget);
+
+      // Scoped empty state for xiaobaoOnly shows 小寶影院 instead of generic or Duboku text
+      await tester.pumpWidget(const MaterialApp(
+        home: DownloadsScreen(xiaobaoOnly: true),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(find.text('尚無小寶影院離線影片'), findsOneWidget);
+      expect(find.text('返回瀏覽小寶影院'), findsOneWidget);
+    });
+
+    testWidgets('DownloadShowEpisodesScreen confirms before single delete and guards empty partUrl resume',
+        (WidgetTester tester) async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final f1 = File('${tempDir.path}/confirm_p1.mp4')..writeAsBytesSync(List.filled(256, 1));
+      final ep = CatalogEpisode(
+        id: 'ep_confirm_del',
+        title: '綜藝玩很大 2026-12-04 確認測試',
+        date: '2026-12-04',
+        url: 'https://srgoideas.com/confirm/',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/confirm/1'),
+          CatalogPart(label: 'Part 2', url: ''),
+        ],
+      );
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: ep.parts[0].url,
+        localFilePath: f1.path,
+        date: ep.date,
+        downloadedBytes: 256,
+        totalBytes: 256,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 2',
+        partUrl: '',
+        localFilePath: '${tempDir.path}/confirm_p2.mp4',
+        date: ep.date,
+        status: DownloadStatus.paused,
+      ));
+
+      await tester.pumpWidget(MaterialApp(
+        home: DownloadShowEpisodesScreen(episode: ep),
+      ));
+      await tester.pumpAndSettle();
+
+      // Tapping paused item with empty partUrl shows helpful message instead of fake resume toast
+      await tester.tap(find.byKey(const ValueKey('dl_part_Part 2_1')));
+      await tester.pump();
+      expect(find.text('此項目缺少下載來源網址，請前往詳情頁重新下載'), findsOneWidget);
+
+      // Tapping single delete icon asks for confirmation first
+      await tester.tap(find.byKey(const ValueKey('delete_episode_item_Part 1')));
+      await tester.pumpAndSettle();
+      expect(find.text('刪除離線檔案'), findsOneWidget);
+      expect(f1.existsSync(), isTrue);
+
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(f1.existsSync(), isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('delete_episode_item_Part 1')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('刪除'));
+      await tester.pumpAndSettle();
+      expect(f1.existsSync(), isFalse);
+      expect(find.textContaining('已刪除 Part 1'), findsOneWidget);
+    });
+
+    testWidgets('YouTubeEpisodeCard distinguishes waiting-for-network/paused badges from hard-failed and hides batch button when all parts active/queued',
+        (WidgetTester tester) async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/badge_test/',
+        title: '綜藝玩很大 2026-12-05 狀態區分測試',
+        date: '2026-12-05',
+        url: 'https://srgoideas.com/badge_test/',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/badge_test/1'),
+          CatalogPart(label: 'Part 2', url: 'https://srgoideas.com/badge_test/2'),
+        ],
+      );
+
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: ep.parts[0].url,
+        localFilePath: '${tempDir.path}/badge_p1.mp4',
+        date: ep.date,
+        status: DownloadStatus.paused,
+        waitingForNetwork: true,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 2',
+        partUrl: ep.parts[1].url,
+        localFilePath: '${tempDir.path}/badge_p2.mp4',
+        date: ep.date,
+        status: DownloadStatus.downloading,
+      ));
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: YouTubeEpisodeCard(
+            episode: ep,
+            onPlayTapped: () {},
+            onPartTapped: (_) {},
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.text('等待網路 1'), findsOneWidget);
+      expect(find.textContaining('下載失敗'), findsNothing);
+
+      // Now make Part 1 queued as well -> all parts active/queued, so batch button in sheet must be hidden
+      manager.addItemForTesting(DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: ep.parts[0].url,
+        localFilePath: '${tempDir.path}/badge_p1.mp4',
+        date: ep.date,
+        status: DownloadStatus.queued,
+      ));
+
+      await tester.tap(find.byType(TripleCircleDownloadButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('下載分段管理'), findsOneWidget);
+      expect(find.textContaining('一鍵下載全集'), findsNothing);
     });
   });
 }

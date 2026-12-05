@@ -1191,7 +1191,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 action: SnackBarAction(
                   label: '刪除檔案',
                   textColor: _playerAccentOnDark,
-                  onPressed: () => _downloadManager.deleteDownload(_currentEpisode.id, finishedPart.label),
+                  onPressed: () => _downloadManager.deleteDownload(
+                    _currentEpisode.id,
+                    finishedPart.label,
+                    showId: _currentEpisode.showId,
+                    title: _currentEpisode.title,
+                  ),
                 ),
               ),
             );
@@ -2361,15 +2366,17 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _triggerDownloadCurrentPart() {
-    final parts = widget.episode.parts;
+    final parts = _currentEpisode.parts;
     if (parts.isEmpty || _currentPartIndex >= parts.length) return;
     final part = parts[_currentPartIndex];
+    final messenger = ScaffoldMessenger.of(context);
 
-    if (_downloadManager.isDownloaded(widget.episode.id, part.label,
-        showId: widget.episode.showId, title: widget.episode.title)) {
-      ScaffoldMessenger.of(context).showSnackBar(
+    if (_downloadManager.isDownloaded(_currentEpisode.id, part.label,
+        showId: _currentEpisode.showId, title: _currentEpisode.title)) {
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
-          content: Text('已下載至本機：${widget.episode.title} - ${part.label}'),
+          content: Text('已下載至本機：${_currentEpisode.title} - ${part.label}'),
           action: SnackBarAction(
             label: '前往下載庫',
             textColor: _playerAccentOnDark,
@@ -2384,16 +2391,18 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       return;
     }
 
-    if (_downloadManager.isDownloading(widget.episode.id, part.label,
-        showId: widget.episode.showId, title: widget.episode.title)) {
-      final item = _downloadManager.getItem(widget.episode.id, part.label,
-          showId: widget.episode.showId, title: widget.episode.title);
+    if (_downloadManager.isDownloading(_currentEpisode.id, part.label,
+        showId: _currentEpisode.showId, title: _currentEpisode.title)) {
+      final item = _downloadManager.getItem(_currentEpisode.id, part.label,
+          showId: _currentEpisode.showId, title: _currentEpisode.title);
       final pct = item?.progressPercentage ?? '';
       final dlStr = _downloadManager.formatBytes(item?.downloadedBytes ?? 0);
       final totStr = item != null && item.totalBytes > 0 ? _downloadManager.formatBytes(item.totalBytes) : '';
-      ScaffoldMessenger.of(context).showSnackBar(
+      final sizeLabel = totStr.isNotEmpty ? '$dlStr / $totStr' : dlStr;
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
         SnackBar(
-          content: Text('正在下載中 ($pct $dlStr / $totStr)：${part.label}'),
+          content: Text('正在下載中 ($pct $sizeLabel)：${part.label}'),
           action: SnackBarAction(
             label: '查看進度',
             textColor: _playerAccentOnDark,
@@ -2408,11 +2417,32 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       return;
     }
 
-    final messenger = ScaffoldMessenger.of(context);
+    if (_downloadManager.isQueued(_currentEpisode.id, part.label,
+        showId: _currentEpisode.showId, title: _currentEpisode.title)) {
+      messenger.removeCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('已在下載佇列等待中：${part.label}'),
+          action: SnackBarAction(
+            label: '查看進度',
+            textColor: _playerAccentOnDark,
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+              );
+            },
+          ),
+        ),
+      );
+      return;
+    }
+
+    final targetEpisode = _currentEpisode;
+    messenger.removeCurrentSnackBar();
     messenger.showSnackBar(
       SnackBar(
         content: Text(
-          '開始下載 ${widget.episode.title} - ${part.label}',
+          '開始下載 ${targetEpisode.title} - ${part.label}',
           style: TextStyle(color: AppColors.onAccent),
         ),
         backgroundColor: AppColors.accent,
@@ -2427,13 +2457,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         ),
       ),
     );
-    _downloadManager.startDownload(widget.episode, part).then((ok) {
+    _downloadManager.startDownload(targetEpisode, part).then((ok) {
       if (!ok && mounted) {
         final failedItem = _downloadManager.getItem(
-          widget.episode.id,
+          targetEpisode.id,
           part.label,
-          showId: widget.episode.showId,
-          title: widget.episode.title,
+          showId: targetEpisode.showId,
+          title: targetEpisode.title,
         );
         if (failedItem?.status == DownloadStatus.failed) {
           messenger.removeCurrentSnackBar();
@@ -2447,8 +2477,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               action: SnackBarAction(
                 label: '重試',
                 textColor: AppColors.warning,
-                onPressed: () => _downloadManager.startDownload(widget.episode, part),
+                onPressed: _triggerDownloadCurrentPart,
               ),
+            ),
+          );
+        } else if (failedItem?.status == DownloadStatus.paused &&
+            (failedItem?.waitingForNetwork ?? false)) {
+          messenger.removeCurrentSnackBar();
+          messenger.showSnackBar(
+            SnackBar(
+              content: Text(
+                '網路連線中斷，連線恢復後將自動續傳：${part.label}',
+                style: TextStyle(color: AppColors.textPrimary),
+              ),
+              backgroundColor: AppColors.warningSurface,
             ),
           );
         }
@@ -2599,6 +2641,32 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             : 0);
     final isCurPartDownloading = currentPart != null &&
         _downloadManager.isDownloading(_currentEpisode.id, currentPart.label,
+            showId: _currentEpisode.showId, title: _currentEpisode.title);
+    final isCurPartQueued = currentPart != null &&
+        !isCurPartDownloaded &&
+        !isCurPartDownloading &&
+        _downloadManager.isQueued(_currentEpisode.id, currentPart.label,
+            showId: _currentEpisode.showId, title: _currentEpisode.title);
+    final isCurPartWaitingNet = currentPart != null &&
+        !isCurPartDownloaded &&
+        !isCurPartDownloading &&
+        !isCurPartQueued &&
+        _downloadManager.isWaitingForNetwork(_currentEpisode.id, currentPart.label,
+            showId: _currentEpisode.showId, title: _currentEpisode.title);
+    final isCurPartPaused = currentPart != null &&
+        !isCurPartDownloaded &&
+        !isCurPartDownloading &&
+        !isCurPartQueued &&
+        !isCurPartWaitingNet &&
+        _downloadManager.isPaused(_currentEpisode.id, currentPart.label,
+            showId: _currentEpisode.showId, title: _currentEpisode.title);
+    final isCurPartHardFailed = currentPart != null &&
+        !isCurPartDownloaded &&
+        !isCurPartDownloading &&
+        !isCurPartQueued &&
+        !isCurPartWaitingNet &&
+        !isCurPartPaused &&
+        _downloadManager.isHardFailed(_currentEpisode.id, currentPart.label,
             showId: _currentEpisode.showId, title: _currentEpisode.title);
     final downloadItem = currentPart != null
         ? _downloadManager.getItem(_currentEpisode.id, currentPart.label,
@@ -2975,21 +3043,50 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                       TvFocusableIconButton(
                                         tooltip: isCurPartDownloaded
                                             ? '已下載'
-                                            : (isCurPartDownloading ? '下載中' : '下載此分段'),
+                                            : (isCurPartDownloading
+                                                ? '下載中'
+                                                : (isCurPartQueued
+                                                    ? '排隊下載中'
+                                                    : (isCurPartWaitingNet
+                                                        ? '等待網路恢復自動續傳'
+                                                        : (isCurPartPaused
+                                                            ? '已暫停下載 (點擊繼續)'
+                                                            : (isCurPartHardFailed
+                                                                ? '下載失敗 (點擊重試)'
+                                                                : '下載此分段'))))),
                                         size: 40,
                                         icon: isCurPartDownloading
                                             ? SizedBox(
                                                 width: 22,
                                                 height: 22,
                                                 child: CircularProgressIndicator(
-                                                  value: downloadItem?.progress,
+                                                  value: (downloadItem != null && downloadItem.progress > 0)
+                                                      ? downloadItem.progress
+                                                      : null,
                                                   strokeWidth: 2.5,
                                                   color: _playerAccentOnDark,
                                                 ),
                                               )
                                             : Icon(
-                                                isCurPartDownloaded ? Icons.download_done : Icons.download,
-                                                color: isCurPartDownloaded ? const Color(0xFF46D369) : Colors.white,
+                                                isCurPartDownloaded
+                                                    ? Icons.download_done
+                                                    : (isCurPartQueued
+                                                        ? Icons.schedule_rounded
+                                                        : (isCurPartWaitingNet
+                                                            ? Icons.wifi_off_rounded
+                                                            : (isCurPartPaused
+                                                                ? Icons.pause_circle_outline_rounded
+                                                                : (isCurPartHardFailed
+                                                                    ? Icons.error_outline_rounded
+                                                                    : Icons.download)))),
+                                                color: isCurPartDownloaded
+                                                    ? const Color(0xFF46D369)
+                                                    : ((isCurPartQueued ||
+                                                            isCurPartWaitingNet ||
+                                                            isCurPartPaused ||
+                                                            isCurPartHardFailed)
+                                                        ? AppColors.warning
+                                                        : Colors.white),
                                                 size: 22,
                                               ),
                                         onPressed: _triggerDownloadCurrentPart,

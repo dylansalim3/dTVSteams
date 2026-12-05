@@ -15,7 +15,23 @@ enum DownloadStatus { idle, queued, downloading, paused, completed, failed }
 
 class _DownloadCancelToken {
   bool isCancelled = false;
-  void cancel() => isCancelled = true;
+  void Function()? _onCancel;
+
+  void setOnCancel(void Function()? cb) {
+    _onCancel = cb;
+    if (isCancelled && cb != null) {
+      final fn = cb;
+      _onCancel = null;
+      fn();
+    }
+  }
+
+  void cancel() {
+    isCancelled = true;
+    final fn = _onCancel;
+    _onCancel = null;
+    fn?.call();
+  }
 }
 
 class DownloadItem {
@@ -668,6 +684,11 @@ class DownloadManager extends ChangeNotifier {
     _isInitialized = true;
   }
 
+  @visibleForTesting
+  void resetInitializedForTesting() {
+    _isInitialized = false;
+  }
+
   Future<void> init() async {
     if (_isInitialized) return;
     try {
@@ -713,14 +734,15 @@ class DownloadManager extends ChangeNotifier {
 
             final file = item.localFilePath.isNotEmpty ? File(item.localFilePath) : null;
             final exists = file != null && await file.exists();
+            final diskBytes = _measureItemBytesOnDisk(item.localFilePath);
             if (item.status == DownloadStatus.queued || item.status == DownloadStatus.downloading) {
               item.status = DownloadStatus.paused;
               item.waitingForNetwork = item.partUrl.isNotEmpty;
               item.error = item.partUrl.isNotEmpty ? '下載中斷，連線恢復後將自動續傳' : null;
-              item.downloadedBytes = exists ? await file.length() : 0;
+              item.downloadedBytes = diskBytes;
               _items[_buildKey(item.episodeId, item.partLabel)] = item;
             } else if (item.status == DownloadStatus.failed || item.status == DownloadStatus.paused) {
-              item.downloadedBytes = exists ? await file.length() : 0;
+              item.downloadedBytes = diskBytes;
               _items[_buildKey(item.episodeId, item.partLabel)] = item;
             } else if (exists) {
               final len = await file.length();
@@ -884,6 +906,30 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// Measures bytes already downloaded on disk for [localFilePath], including
+  /// `.hls_parts` segments when an HLS download is paused or interrupted.
+  int _measureItemBytesOnDisk(String localFilePath) {
+    if (localFilePath.isEmpty) return 0;
+    try {
+      final file = File(localFilePath);
+      if (file.existsSync()) {
+        final len = file.lengthSync();
+        if (len > 0) return len;
+      }
+      final partsDir = Directory('$localFilePath.hls_parts');
+      if (partsDir.existsSync()) {
+        int sum = 0;
+        for (final entity in partsDir.listSync()) {
+          if (entity is File) {
+            sum += entity.lengthSync();
+          }
+        }
+        return sum;
+      }
+    } catch (_) {}
+    return 0;
+  }
+
   /// Migrates all downloaded videos and manifest to [targetPath].
   /// Returns the count of files successfully migrated.
   Future<int> migrateDownloadDirectory(String targetPath) async {
@@ -904,6 +950,10 @@ class DownloadManager extends ChangeNotifier {
       }
       notifyListeners();
       return 0;
+    }
+
+    if (pendingDownloads.isNotEmpty) {
+      await pauseAllDownloads();
     }
 
     final oldDir = Directory(oldDirPath);
@@ -935,6 +985,31 @@ class DownloadManager extends ChangeNotifier {
         }
       } else {
         item.localFilePath = newFilePath;
+      }
+
+      // Migrate any partial HLS segment cache alongside the item
+      final oldPartsDir = Directory('${oldFile.path}.hls_parts');
+      if (await oldPartsDir.exists()) {
+        try {
+          final newPartsDir = Directory('$newFilePath.hls_parts');
+          if (!await newPartsDir.exists()) {
+            await newPartsDir.create(recursive: true);
+          }
+          for (final entity in oldPartsDir.listSync()) {
+            if (entity is File) {
+              final segName = entity.uri.pathSegments.isNotEmpty
+                  ? entity.uri.pathSegments.last
+                  : entity.path.split(Platform.pathSeparator).last;
+              final destSeg = File('${newPartsDir.path}/$segName');
+              if (!await destSeg.exists() || await destSeg.length() != await entity.length()) {
+                await entity.copy(destSeg.path);
+              }
+            }
+          }
+          _deleteDirQuietly(oldPartsDir);
+        } catch (e) {
+          debugPrint('Error migrating HLS parts ${oldPartsDir.path}: $e');
+        }
       }
     }
 
@@ -1023,6 +1098,21 @@ class DownloadManager extends ChangeNotifier {
   bool isFailed(String episodeId, String partLabel, {String? showId, String? title}) {
     final item = _findItem(episodeId, partLabel, showId: showId, title: title);
     return item?.status == DownloadStatus.failed || item?.status == DownloadStatus.paused;
+  }
+
+  bool isPaused(String episodeId, String partLabel, {String? showId, String? title}) {
+    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
+    return item?.status == DownloadStatus.paused;
+  }
+
+  bool isWaitingForNetwork(String episodeId, String partLabel, {String? showId, String? title}) {
+    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
+    return item?.status == DownloadStatus.paused && (item?.waitingForNetwork ?? false);
+  }
+
+  bool isHardFailed(String episodeId, String partLabel, {String? showId, String? title}) {
+    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
+    return item?.status == DownloadStatus.failed;
   }
 
   /// Returns all tracked [DownloadItem]s belonging to [episode] (completed, downloading, queued, failed, paused),
@@ -1156,6 +1246,32 @@ class DownloadManager extends ChangeNotifier {
     }
     await _saveManifest();
     notifyListeners();
+  }
+
+  /// Pauses all active and queued downloads (optionally scoped by [filter])
+  /// and persists the manifest once. Returns the number of items paused.
+  Future<int> pauseAllDownloads({bool Function(DownloadItem)? filter}) async {
+    int pausedCount = 0;
+    final seen = <DownloadItem>{};
+    for (final entry in _items.entries.toList()) {
+      final item = entry.value;
+      if (!seen.add(item)) continue;
+      if (filter != null && !filter(item)) continue;
+      if (item.status == DownloadStatus.downloading || item.status == DownloadStatus.queued) {
+        _cancelActiveKey(entry.key);
+        _cancelActiveKey(_buildKey(item.episodeId, item.partLabel));
+        item.status = DownloadStatus.paused;
+        item.waitingForNetwork = false;
+        item.error = null;
+        item.speedBytesPerSec = 0.0;
+        pausedCount++;
+      }
+    }
+    if (pausedCount > 0) {
+      await _saveManifest();
+      notifyListeners();
+    }
+    return pausedCount;
   }
 
   Future<void> finalizeDownload(String episodeId, String partLabel, {String? showId, String? title}) async {
@@ -1587,6 +1703,13 @@ class DownloadManager extends ChangeNotifier {
 
           subscription = streamedResponse.stream.listen(
             (chunk) {
+              if (cancelToken.isCancelled ||
+                  currentItem.status == DownloadStatus.paused ||
+                  !identical(_items[activeKey], currentItem)) {
+                subscription.cancel();
+                if (!completer.isCompleted) completer.complete();
+                return;
+              }
               sink?.add(chunk);
               received += chunk.length;
               currentItem.downloadedBytes = received;
@@ -1616,7 +1739,16 @@ class DownloadManager extends ChangeNotifier {
             cancelOnError: true,
           );
 
-          await completer.future;
+          cancelToken.setOnCancel(() {
+            unawaited(subscription.cancel());
+            if (!completer.isCompleted) completer.complete();
+          });
+
+          try {
+            await completer.future;
+          } finally {
+            cancelToken.setOnCancel(null);
+          }
 
           await sink.flush();
           await sink.close();
@@ -1695,7 +1827,7 @@ class DownloadManager extends ChangeNotifier {
           currentItem.waitingForNetwork = false;
           currentItem.error = _formatDownloadError(lastError ?? Exception('未知錯誤'));
         }
-        currentItem.downloadedBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+        currentItem.downloadedBytes = _measureItemBytesOnDisk(currentItem.localFilePath);
         await _saveManifest();
         notifyListeners();
       }
@@ -1834,6 +1966,9 @@ class DownloadManager extends ChangeNotifier {
             return;
           }
           final bytes = segRes.bodyBytes;
+          if (bytes.isEmpty) {
+            throw Exception('下載到空白 HLS 分段');
+          }
           await segFile.writeAsBytes(bytes, flush: false);
 
           completedSegments++;
@@ -1918,6 +2053,7 @@ class DownloadManager extends ChangeNotifier {
     currentItem.totalBytes = finalLen;
     currentItem.speedBytesPerSec = 0.0;
     currentItem.error = null;
+    currentItem.waitingForNetwork = false;
     currentItem.status = DownloadStatus.completed;
     await _saveManifest();
     notifyListeners();
@@ -2046,7 +2182,6 @@ class DownloadManager extends ChangeNotifier {
       final normalizedPart = normalizePartLabel(part.label);
       final key = _buildKey(episode.id, normalizedPart);
       var targetPath = _resolveTargetPath(episode, part, showId: showId);
-      var targetFile = File(targetPath);
 
       final existingItem = _findItem(
         episode.id,
@@ -2059,11 +2194,11 @@ class DownloadManager extends ChangeNotifier {
       if (existingItem != null &&
           existingItem.localFilePath.isNotEmpty &&
           existingItem.localFilePath != targetPath &&
-          File(existingItem.localFilePath).existsSync()) {
+          (File(existingItem.localFilePath).existsSync() ||
+              Directory('${existingItem.localFilePath}.hls_parts').existsSync())) {
         targetPath = existingItem.localFilePath;
-        targetFile = File(targetPath);
       }
-      final existingBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+      final existingBytes = _measureItemBytesOnDisk(targetPath);
 
       final item = existingItem ??
           DownloadItem(
@@ -2160,12 +2295,14 @@ class DownloadManager extends ChangeNotifier {
   /// Resumes paused/failed downloads (either only items waiting for network, or all resumable items).
   Future<int> resumePendingDownloads({
     bool networkOnly = false,
+    bool Function(DownloadItem)? filter,
     http.Client? client,
     Duration retryDelay = const Duration(milliseconds: 600),
   }) async {
     await init();
     final candidates = failedDownloads.where((it) {
       if (it.partUrl.isEmpty) return false;
+      if (filter != null && !filter(it)) return false;
       if (networkOnly) {
         return it.waitingForNetwork ||
             (it.status == DownloadStatus.failed &&

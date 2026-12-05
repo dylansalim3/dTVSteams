@@ -28,7 +28,7 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
         d.episodeId === episode.id &&
         (d.partIndex === idx || d.partLabel === p.label),
     );
-    const status = match?.status || "idle";
+    const status = match?.status || "none";
     const progress =
       status === "completed"
         ? 1
@@ -40,11 +40,13 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
     return { status, progress };
   });
 
-  const allCompleted =
-    partStates.length > 0 && partStates.every((s) => s.status === "completed");
+  const completedCount = partStates.filter((s) => s.status === "completed").length;
+  const allCompleted = partStates.length > 0 && completedCount === partStates.length;
+  const anyCompleted = completedCount > 0;
   const anyActive = partStates.some(
-    (s) => s.status === "downloading" || s.status === "paused" || s.status === "idle",
-  ) && downloads.some((d) => d.episodeId === episode.id);
+    (s) => s.status === "downloading" || s.status === "idle",
+  );
+  const anyPaused = partStates.some((s) => s.status === "paused");
   const anyFailed = partStates.some((s) => s.status === "failed");
 
   const radius = 16;
@@ -58,7 +60,11 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
       ? "分段下載中 (點擊查看)"
       : anyFailed
         ? "部分分段下載失敗 (點擊重試)"
-        : "下載此集影片";
+        : anyPaused
+          ? "部分分段已暫停 (點擊繼續)"
+          : anyCompleted
+            ? `已下載 ${completedCount}/${totalParts} 個分段 (點擊管理)`
+            : "下載此集影片";
 
   return (
     <button
@@ -78,7 +84,7 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
               : "text-foreground-icon-secondary hover:text-text-primary",
         )}
       >
-        {(allCompleted || anyActive || anyFailed) && (
+        {(allCompleted || anyCompleted || anyActive || anyPaused || anyFailed) && (
           <svg
             viewBox="0 0 36 36"
             className="pointer-events-none absolute inset-0 size-9 -rotate-90"

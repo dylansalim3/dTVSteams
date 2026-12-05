@@ -308,6 +308,18 @@ class StorageLocationHelper {
           ),
         );
         if (proceed != true) return;
+        final grantedAfter = await StorageService.hasStoragePermission();
+        if (!grantedAfter) {
+          if (!context.mounted) return;
+          ScaffoldMessenger.of(context).removeCurrentSnackBar();
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('請於系統設定開啟「所有檔案存取權限」後，返回再次選擇儲存位置'),
+              duration: Duration(seconds: 4),
+            ),
+          );
+          return;
+        }
       }
     }
 

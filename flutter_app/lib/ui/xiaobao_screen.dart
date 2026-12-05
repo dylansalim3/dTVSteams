@@ -1587,27 +1587,79 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
     );
 
     if (isDl || isQueued) {
-      await _downloadManager.deleteDownload(
+      final item = _downloadManager.getItem(
         catalogEp.id,
         ep.label,
         showId: 'xiaobao',
         title: catalogEp.title,
       );
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).removeCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已停止並刪除 ${ep.label}'),
-          action: SnackBarAction(
-            label: '下載庫',
-            textColor: AppColors.accentForeground,
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => DownloadsScreen(xiaobaoService: _service),
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        backgroundColor: AppColors.surfaceOverlay,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+        ),
+        builder: (ctx) {
+          AppColors.watch(ctx);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item != null)
+                    ListTile(
+                      leading: Icon(Icons.pause_circle_outline_rounded, color: AppColors.accentForeground),
+                      title: Text('暫停下載 ${ep.label}', style: AppType.bodyMedium),
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        await _downloadManager.pauseDownload(item);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已暫停下載 ${ep.label}')),
+                        );
+                      },
+                    ),
+                  ListTile(
+                    leading: Icon(Icons.delete_outline_rounded, color: AppColors.warning),
+                    title: Text('停止並刪除 ${ep.label}', style: AppType.bodyMedium.copyWith(color: AppColors.warning)),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final freed = await _downloadManager.deleteDownload(
+                        catalogEp.id,
+                        ep.label,
+                        showId: 'xiaobao',
+                        title: catalogEp.title,
+                      );
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            freed > 0
+                                ? '已停止並刪除 ${ep.label}（釋出 ${_downloadManager.formatBytes(freed)}）'
+                                : '已停止並刪除 ${ep.label}',
+                          ),
+                          action: SnackBarAction(
+                            label: '下載庫',
+                            textColor: AppColors.accentForeground,
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => DownloadsScreen(xiaobaoService: _service),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
       return;
     }
@@ -1689,6 +1741,8 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
         selectedIndices.add(i);
       }
     }
+    final rootMessenger = ScaffoldMessenger.of(context);
+    final rootNavigator = Navigator.of(context);
 
     showModalBottomSheet(
       context: context,
@@ -1959,25 +2013,38 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                                       done
                                           ? '已下載至本機${dlItem != null && dlItem.downloadedBytes > 0 ? " • ${_downloadManager.formatBytes(dlItem.downloadedBytes)}" : ""}'
                                           : (active
-                                              ? '下載中...'
+                                              ? (dlItem != null
+                                                  ? '下載中 ${dlItem.progressPercentage} • ${_downloadManager.formatBytes(dlItem.downloadedBytes)}'
+                                                  : '下載中...')
                                               : (queued
                                                   ? '排隊等待中 · 將自動接續下載'
-                                                  : (failed ? '上次下載失敗 · 點擊重試' : 'HLS 串流下載 (.ts)'))),
+                                                  : (failed
+                                                      ? (dlItem?.status == DownloadStatus.paused
+                                                          ? ((dlItem?.waitingForNetwork ?? false)
+                                                              ? '等待網路自動續傳'
+                                                              : '已暫停 · 勾選可繼續')
+                                                          : '上次下載失敗 · 勾選可重試')
+                                                      : 'HLS 串流下載 (.ts)'))),
                                       style: AppType.caption1Regular.copyWith(
                                         color: done
                                             ? AppColors.success
-                                            : ((failed || queued) ? AppColors.warning : AppColors.textSecondary),
+                                            : (active
+                                                ? AppColors.accentForeground
+                                                : ((failed || queued) ? AppColors.warning : AppColors.textSecondary)),
                                       ),
                                     ),
                                     trailing: (active || queued || done || failed)
                                         ? IconButton(
                                             icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
                                             tooltip: (active || queued) ? '停止並刪除' : '刪除',
-                                            onPressed: () => _downloadManager.deleteDownload(
-                                              catalogEpisode.id,
-                                              part.label,
+                                            onPressed: () => confirmAndDeleteSingleDownload(
+                                              context: sheetCtx,
+                                              messenger: rootMessenger,
+                                              downloadManager: _downloadManager,
+                                              episodeId: catalogEpisode.id,
+                                              partLabel: part.label,
                                               showId: 'xiaobao',
-                                              title: catalogEpisode.title,
+                                              episodeTitle: catalogEpisode.title,
                                             ),
                                           )
                                         : null,
@@ -2012,13 +2079,14 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                                       final targetParts = pickedParts.map((i) => parts[i]).toList();
                                       Navigator.of(ctx).pop();
                                       _downloadManager.startBatchPartsDownload(catalogEpisode, targetParts);
-                                      ScaffoldMessenger.of(context).showSnackBar(
+                                      rootMessenger.removeCurrentSnackBar();
+                                      rootMessenger.showSnackBar(
                                         SnackBar(
                                           content: Text('已排入 ${targetParts.length} 集下載任務'),
                                           action: SnackBarAction(
                                             label: '查看進度',
                                             textColor: AppColors.accentForeground,
-                                            onPressed: () => Navigator.of(context).push(
+                                            onPressed: () => rootNavigator.push(
                                               MaterialPageRoute(
                                                 builder: (_) => DownloadsScreen(
                                                   xiaobaoService: _service,

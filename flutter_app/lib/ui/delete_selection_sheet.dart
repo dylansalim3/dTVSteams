@@ -64,6 +64,10 @@ Future<int?> showDeleteDownloadsSheet({
                   currentItems.where((e) => e.status == DownloadStatus.downloading).length;
               final queuedCount =
                   currentItems.where((e) => e.status == DownloadStatus.queued).length;
+              final pausedCount =
+                  currentItems.where((e) => e.status == DownloadStatus.paused).length;
+              final hardFailedCount =
+                  currentItems.where((e) => e.status == DownloadStatus.failed).length;
               final completedCount =
                   currentItems.where((e) => e.status == DownloadStatus.completed).length;
 
@@ -79,6 +83,8 @@ Future<int?> showDeleteDownloadsSheet({
               final statusParts = <String>[
                 if (activeCount > 0) '$activeCount 下載中',
                 if (queuedCount > 0) '$queuedCount 排隊中',
+                if (pausedCount > 0) '$pausedCount 已暫停',
+                if (hardFailedCount > 0) '$hardFailedCount 失敗',
                 if (completedCount > 0) '$completedCount 已下載',
               ];
               final statusSummary = statusParts.isNotEmpty
@@ -365,7 +371,11 @@ Future<int?> showDeleteDownloadsSheet({
                                                   )
                                                 : (isFailed
                                                     ? Icon(
-                                                        Icons.error_outline_rounded,
+                                                        it.status == DownloadStatus.paused
+                                                            ? (it.waitingForNetwork
+                                                                ? Icons.wifi_off_rounded
+                                                                : Icons.pause_circle_outline_rounded)
+                                                            : Icons.error_outline_rounded,
                                                         color: AppColors.warning,
                                                         size: 18,
                                                       )
@@ -435,4 +445,97 @@ Future<int?> showDeleteDownloadsSheet({
       );
     },
   );
+}
+
+/// Shows a confirmation dialog before deleting or stopping a single download item
+/// and displays a SnackBar reporting freed storage bytes.
+Future<bool> confirmAndDeleteSingleDownload({
+  required BuildContext context,
+  required DownloadManager downloadManager,
+  required String episodeId,
+  required String partLabel,
+  required String showId,
+  required String episodeTitle,
+  ScaffoldMessengerState? messenger,
+}) async {
+  final rootMessenger = messenger ?? ScaffoldMessenger.maybeOf(context);
+  final item = downloadManager.getItem(
+    episodeId,
+    partLabel,
+    showId: showId,
+    title: episodeTitle,
+  );
+  final isDownloadingOrQueued = item?.status == DownloadStatus.downloading ||
+      item?.status == DownloadStatus.queued;
+  final isPaused = item?.status == DownloadStatus.paused;
+  final isFailed = item?.status == DownloadStatus.failed;
+  final actionVerb = isDownloadingOrQueued
+      ? '停止並刪除下載'
+      : (isPaused
+          ? '刪除暫停下載與暫存'
+          : (isFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案'));
+
+  final confirmed = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      backgroundColor: AppColors.surfaceOverlay,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.modal),
+        side: BorderSide(color: AppColors.borderSubtle, width: 1),
+      ),
+      title: Text(actionVerb, style: AppType.title3Semibold),
+      content: Text(
+        isDownloadingOrQueued
+            ? '確定要停止下載「$partLabel」並刪除已下載的部分檔案與佇列紀錄嗎？'
+            : '確定要刪除「$partLabel」的${(isPaused || isFailed) ? "暫存與下載紀錄" : "離線檔案"}嗎？',
+        style: AppType.body2Medium.copyWith(color: AppColors.textSecondary, height: 1.4),
+      ),
+      actions: [
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppColors.surfaceInteractive,
+            foregroundColor: AppColors.textPrimary,
+            minimumSize: const Size(0, 44),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(false),
+          child: const Text('取消'),
+        ),
+        OutlinedButton(
+          style: OutlinedButton.styleFrom(
+            foregroundColor: AppColors.accentForeground,
+            side: BorderSide(color: AppColors.accentForeground),
+            minimumSize: const Size(0, 44),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+          ),
+          onPressed: () => Navigator.of(ctx).pop(true),
+          child: Text(
+            isDownloadingOrQueued ? '停止並刪除' : '刪除',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  if (confirmed != true) return false;
+  final freedBytes = await downloadManager.deleteDownload(
+    episodeId,
+    partLabel,
+    showId: showId,
+    title: episodeTitle,
+  );
+  if (rootMessenger != null && rootMessenger.mounted) {
+    rootMessenger.removeCurrentSnackBar();
+    rootMessenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          freedBytes > 0
+              ? '已刪除 $partLabel（釋出 ${downloadManager.formatBytes(freedBytes)}）'
+              : '已清除 $partLabel 下載紀錄',
+        ),
+      ),
+    );
+  }
+  return true;
 }

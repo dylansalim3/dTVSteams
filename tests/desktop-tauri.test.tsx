@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { App } from "../src/react/demo.js";
+import { DeleteDownloadsModal } from "../src/react/DeleteDownloadsModal.js";
 import { DesktopSettingsModal } from "../src/react/DesktopSettingsModal.js";
 import { TripleCircleDownloadButton } from "../src/react/TripleCircleDownloadButton.js";
 import { ShareQrCode } from "../src/react/ShareQrCode.js";
@@ -710,5 +711,118 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
         ),
       ).toBe(true);
     });
+  });
+
+  it("DeleteDownloadsModal preserves checkbox deselections across live progress updates", () => {
+    const baseItems = [
+      {
+        id: "ep-live::0",
+        episodeId: "ep-live",
+        episodeTitle: "進度更新測試",
+        showId: "mr_player",
+        showName: "綜藝玩很大",
+        partIndex: 0,
+        partLabel: "Part 1",
+        partUrl: "https://srgoideas.com/ep-live/",
+        localFilePath: "",
+        date: "2026-12-05",
+        totalBytes: 1000,
+        downloadedBytes: 200,
+        status: "downloading" as const,
+        speedBytesPerSec: 100,
+        updatedAt: 1,
+      },
+      {
+        id: "ep-live::1",
+        episodeId: "ep-live",
+        episodeTitle: "進度更新測試",
+        showId: "mr_player",
+        showName: "綜藝玩很大",
+        partIndex: 1,
+        partLabel: "Part 2",
+        partUrl: "https://srgoideas.com/ep-live/2/",
+        localFilePath: "",
+        date: "2026-12-05",
+        totalBytes: 1000,
+        downloadedBytes: 1000,
+        status: "completed" as const,
+        speedBytesPerSec: 0,
+        updatedAt: 2,
+      },
+    ];
+
+    const { rerender } = render(
+      <DeleteDownloadsModal
+        open={true}
+        onClose={() => {}}
+        items={baseItems}
+        onDownloadsChanged={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "停止並刪除所選 (2 集)" })).toBeTruthy();
+
+    // User unchecks Part 1
+    fireEvent.click(screen.getByText("Part 1"));
+    expect(screen.getByRole("button", { name: "刪除所選 (1 集)" })).toBeTruthy();
+
+    // Live progress tick updates downloadedBytes while modal stays open
+    rerender(
+      <DeleteDownloadsModal
+        open={true}
+        onClose={() => {}}
+        items={[
+          { ...baseItems[0], downloadedBytes: 600 },
+          baseItems[1],
+        ]}
+        onDownloadsChanged={() => {}}
+      />,
+    );
+
+    // Selection must remain at 1 item (Part 1 stays deselected)
+    expect(screen.getByRole("button", { name: "刪除所選 (1 集)" })).toBeTruthy();
+  });
+
+  it("TripleCircleDownloadButton shows partial completion instead of downloading when remaining parts are untouched", () => {
+    const ep = {
+      id: "ep-partial",
+      title: "部分完成測試",
+      date: "2026-12-05",
+      url: "https://srgoideas.com/ep-partial/",
+      parts: [
+        { label: "Part 1", url: "https://srgoideas.com/ep-partial/1/" },
+        { label: "Part 2", url: "https://srgoideas.com/ep-partial/2/" },
+        { label: "Part 3", url: "https://srgoideas.com/ep-partial/3/" },
+      ],
+    };
+
+    render(
+      <TripleCircleDownloadButton
+        episode={ep}
+        downloads={[
+          {
+            id: "ep-partial::0",
+            episodeId: "ep-partial",
+            episodeTitle: "部分完成測試",
+            showId: "mr_player",
+            showName: "綜藝玩很大",
+            partIndex: 0,
+            partLabel: "Part 1",
+            partUrl: "https://srgoideas.com/ep-partial/1/",
+            localFilePath: "",
+            date: "2026-12-05",
+            totalBytes: 1000,
+            downloadedBytes: 1000,
+            status: "completed",
+            speedBytesPerSec: 0,
+            updatedAt: 1,
+          },
+        ]}
+        onClick={() => {}}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "已下載 1/3 個分段 (點擊管理)" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /分段下載中/ })).toBeNull();
   });
 });

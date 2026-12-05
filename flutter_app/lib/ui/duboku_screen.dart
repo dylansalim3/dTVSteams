@@ -1640,22 +1640,70 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
         showId: 'dbku', title: catalogEp.title);
 
     if (isDl || isQueued) {
-      await _downloadManager.deleteDownload(catalogEp.id, ep.label,
+      final item = _downloadManager.getItem(catalogEp.id, ep.label,
           showId: 'dbku', title: catalogEp.title);
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).removeCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已停止並刪除 ${ep.label}'),
-          action: SnackBarAction(
-            label: '下載庫',
-            onPressed: () => Navigator.of(context).push(
-              MaterialPageRoute(
-                builder: (_) => DownloadsScreen(dubokuService: _service),
+      await showModalBottomSheet<void>(
+        context: context,
+        useSafeArea: true,
+        backgroundColor: AppColors.surfaceOverlay,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+        ),
+        builder: (ctx) {
+          AppColors.watch(ctx);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (item != null)
+                    ListTile(
+                      leading: Icon(Icons.pause_circle_outline_rounded, color: AppColors.accentForeground),
+                      title: Text('暫停下載 ${ep.label}', style: AppType.bodyMedium),
+                      onTap: () async {
+                        Navigator.of(ctx).pop();
+                        await _downloadManager.pauseDownload(item);
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(content: Text('已暫停下載 ${ep.label}')),
+                        );
+                      },
+                    ),
+                  ListTile(
+                    leading: Icon(Icons.delete_outline_rounded, color: AppColors.warning),
+                    title: Text('停止並刪除 ${ep.label}', style: AppType.bodyMedium.copyWith(color: AppColors.warning)),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      final freed = await _downloadManager.deleteDownload(catalogEp.id, ep.label,
+                          showId: 'dbku', title: catalogEp.title);
+                      if (!mounted) return;
+                      ScaffoldMessenger.of(context).removeCurrentSnackBar();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            freed > 0
+                                ? '已停止並刪除 ${ep.label}（釋出 ${_downloadManager.formatBytes(freed)}）'
+                                : '已停止並刪除 ${ep.label}',
+                          ),
+                          action: SnackBarAction(
+                            label: '下載庫',
+                            onPressed: () => Navigator.of(context).push(
+                              MaterialPageRoute(
+                                builder: (_) => DownloadsScreen(dubokuService: _service),
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ],
               ),
             ),
-          ),
-        ),
+          );
+        },
       );
       return;
     }
@@ -1983,7 +2031,11 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                                   )
                                                 : (isFail
                                                     ? Text(
-                                                        item?.error ?? '下載失敗，勾選可重試',
+                                                        item?.status == DownloadStatus.paused
+                                                            ? ((item?.waitingForNetwork ?? false)
+                                                                ? '等待網路自動續傳'
+                                                                : '已暫停 · 勾選可繼續')
+                                                            : (item?.error ?? '下載失敗，勾選可重試'),
                                                         maxLines: 1,
                                                         overflow: TextOverflow.ellipsis,
                                                         style: AppType.caption1Regular.copyWith(color: AppColors.warning),
@@ -1993,11 +2045,14 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
                                         ? IconButton(
                                             icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 18),
                                             tooltip: (isDl || isQueued) ? '停止並刪除' : '刪除',
-                                            onPressed: () => _downloadManager.deleteDownload(
-                                              catalogEpisode.id,
-                                              p.label,
+                                            onPressed: () => confirmAndDeleteSingleDownload(
+                                              context: sheetCtx,
+                                              messenger: rootMessenger,
+                                              downloadManager: _downloadManager,
+                                              episodeId: catalogEpisode.id,
+                                              partLabel: p.label,
                                               showId: 'dbku',
-                                              title: catalogEpisode.title,
+                                              episodeTitle: catalogEpisode.title,
                                             ),
                                           )
                                         : null,

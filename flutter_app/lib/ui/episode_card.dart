@@ -42,6 +42,9 @@ class TripleCircleDownloadButton extends StatelessWidget {
     final isDownloadingList = <bool>[];
     final isDownloadedList = <bool>[];
     final isFailedList = <bool>[];
+    bool anyHardFailed = false;
+    bool anyWaitingNet = false;
+    bool anyPaused = false;
 
     for (int i = 0; i < totalParts; i++) {
       if (i < parts.length) {
@@ -56,6 +59,15 @@ class TripleCircleDownloadButton extends StatelessWidget {
                 showId: episode.showId, title: episode.title);
         final item = downloadManager.getItem(episode.id, p.label,
             showId: episode.showId, title: episode.title);
+        if (isFail) {
+          if (item?.status == DownloadStatus.paused && (item?.waitingForNetwork ?? false)) {
+            anyWaitingNet = true;
+          } else if (item?.status == DownloadStatus.paused) {
+            anyPaused = true;
+          } else {
+            anyHardFailed = true;
+          }
+        }
 
         isDownloadedList.add(isDown);
         isDownloadingList.add(isDl);
@@ -73,15 +85,21 @@ class TripleCircleDownloadButton extends StatelessWidget {
     final anyDownloading = isDownloadingList.any((d) => d);
     final anyFailed = isFailedList.any((f) => f);
 
+    final String tooltipMsg = allDownloaded
+        ? '已下載全部分段 (點擊管理)'
+        : (anyDownloading
+            ? '分段下載中 (點擊查看)'
+            : (anyHardFailed
+                ? '部分分段下載失敗 (點擊重試)'
+                : (anyWaitingNet
+                    ? '等待網路恢復後自動續傳'
+                    : (anyPaused ? '部分分段已暫停 (點擊繼續)' : '下載此集分段'))));
+
     return TvFocusableButton(
       borderRadius: BorderRadius.circular(AppCardTokens.actionHitSize / 2),
       onPressed: onTap,
       child: Tooltip(
-        message: allDownloaded
-            ? '已下載全部分段 (點擊管理)'
-            : (anyDownloading
-                ? '分段下載中 (點擊查看)'
-                : (anyFailed ? '部分分段下載失敗 (點擊重試)' : '下載此集分段')),
+        message: tooltipMsg,
         child: SizedBox(
           width: AppCardTokens.actionHitSize,
           height: AppCardTokens.actionHitSize,
@@ -364,6 +382,19 @@ void _startPartDownloadWithFeedback({
             ),
           ),
         );
+      } else if (failedItem?.status == DownloadStatus.paused &&
+          (failedItem?.waitingForNetwork ?? false)) {
+        messenger.removeCurrentSnackBar();
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              '網路中斷 (${part.label})，連線恢復後將自動續傳',
+              style: TextStyle(color: AppColors.textPrimary),
+            ),
+            backgroundColor: AppColors.warningSurface,
+            duration: const Duration(seconds: 4),
+          ),
+        );
       }
     }
   });
@@ -378,9 +409,14 @@ Future<void> _confirmDeletePart({
   required String showId,
   required bool isDownloading,
   required bool isFailed,
+  bool isPaused = false,
   required VoidCallback onDeleted,
 }) async {
-  final actionVerb = isDownloading ? '停止並刪除下載' : (isFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案');
+  final actionVerb = isDownloading
+      ? '停止並刪除下載'
+      : (isPaused
+          ? '刪除暫停下載與暫存'
+          : (isFailed ? '刪除失敗紀錄與暫存' : '刪除離線檔案'));
   final confirmed = await showDialog<bool>(
     context: dialogContext,
     builder: (ctx) => AlertDialog(
@@ -393,7 +429,7 @@ Future<void> _confirmDeletePart({
       content: Text(
         isDownloading
             ? '確定要停止下載「${episode.title} - ${part.label}」並刪除已下載的部分檔案與佇列紀錄嗎？'
-            : '確定要刪除「${episode.title} - ${part.label}」的${isFailed ? "失敗下載紀錄與暫存檔" : "離線檔案"}嗎？',
+            : '確定要刪除「${episode.title} - ${part.label}」的${isPaused ? "暫停下載紀錄與暫存檔" : (isFailed ? "失敗下載紀錄與暫存檔" : "離線檔案")}嗎？',
         style: TextStyle(color: AppColors.textSecondary, height: 1.4),
       ),
       actions: [
@@ -476,6 +512,13 @@ void showDownloadSelectionSheet(
           final downloadedCount = parts
               .where((p) => downloadManager.isDownloaded(episode.id, p.label,
                   showId: showId, title: episode.title))
+              .length;
+          final remainingDownloadableCount = parts
+              .where((p) =>
+                  !downloadManager.isDownloaded(episode.id, p.label,
+                      showId: showId, title: episode.title) &&
+                  !downloadManager.isActiveOrQueued(episode.id, p.label,
+                      showId: showId, title: episode.title))
               .length;
           final allDone = parts.isNotEmpty && downloadedCount == parts.length;
           final bottomInset = MediaQuery.of(sheetContext).padding.bottom;
@@ -567,7 +610,7 @@ void showDownloadSelectionSheet(
                     const SizedBox(height: AppSpacing.md),
 
                     // One-tap Batch Download All Parts Button
-                    if (!allDone) ...[
+                    if (remainingDownloadableCount > 0) ...[
                       SizedBox(
                         width: double.infinity,
                         child: ElevatedButton.icon(
@@ -580,7 +623,7 @@ void showDownloadSelectionSheet(
                           ),
                           icon: const Icon(Icons.download_for_offline, size: 18),
                           label: Text(
-                            '一鍵下載全集 (剩餘 ${parts.length - downloadedCount} 個未下載分段)',
+                            '一鍵下載全集 (剩餘 $remainingDownloadableCount 個未下載分段)',
                             style: AppType.body2Medium.copyWith(
                               color: AppColors.onAccent,
                               fontWeight: FontWeight.w600,
@@ -590,7 +633,8 @@ void showDownloadSelectionSheet(
                           onPressed: () {
                             Navigator.of(ctx).pop();
                             downloadManager.startBatchDownload(episode);
-                            ScaffoldMessenger.of(context).showSnackBar(
+                            rootMessenger.removeCurrentSnackBar();
+                            rootMessenger.showSnackBar(
                               SnackBar(
                                 content: Text(
                                   '已開始批量下載「${episode.title}」所有分段',
@@ -600,7 +644,7 @@ void showDownloadSelectionSheet(
                                 action: SnackBarAction(
                                   label: '查看進度',
                                   textColor: AppColors.onAccent,
-                                  onPressed: () => Navigator.of(context).push(
+                                  onPressed: () => rootNavigator.push(
                                     MaterialPageRoute(builder: (_) => const DownloadsScreen()),
                                   ),
                                 ),
@@ -864,7 +908,9 @@ void showDownloadSelectionSheet(
                                           constraints: const BoxConstraints.tightFor(width: 44, height: 44),
                                           style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
                                           icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 19),
-                                          tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除失敗下載檔案',
+                                          tooltip: (isDl || isQueued)
+                                              ? '停止並刪除下載'
+                                              : ((isPaused || isWaitingNet) ? '刪除暫停下載檔案' : '刪除失敗下載檔案'),
                                           onPressed: () => _confirmDeletePart(
                                             dialogContext: sheetContext,
                                             messenger: rootMessenger,
@@ -873,7 +919,8 @@ void showDownloadSelectionSheet(
                                             part: p,
                                             showId: showId,
                                             isDownloading: isDl || isQueued,
-                                            isFailed: isFail,
+                                            isFailed: isHardFail,
+                                            isPaused: isPaused || isWaitingNet,
                                             onDeleted: () {},
                                           ),
                                         ),
@@ -1006,10 +1053,22 @@ class YouTubeEpisodeCard extends StatelessWidget {
         .where((p) => downloadManager.isDownloaded(episode.id, p.label,
             showId: showId, title: episode.title))
         .length;
-    final failedParts = episode.parts
-        .where((p) => downloadManager.isFailed(episode.id, p.label,
+    final hardFailedParts = episode.parts
+        .where((p) => downloadManager.isHardFailed(episode.id, p.label,
             showId: showId, title: episode.title))
         .length;
+    final waitingNetParts = episode.parts
+        .where((p) => downloadManager.isWaitingForNetwork(episode.id, p.label,
+            showId: showId, title: episode.title))
+        .length;
+    final pausedParts = episode.parts
+        .where((p) =>
+            downloadManager.isPaused(episode.id, p.label,
+                showId: showId, title: episode.title) &&
+            !downloadManager.isWaitingForNetwork(episode.id, p.label,
+                showId: showId, title: episode.title))
+        .length;
+    final failedParts = hardFailedParts + waitingNetParts + pausedParts;
     final isEpDone = historyManager.isEpisodeCompleted(episode.id, episode.parts.length);
     final epProgress = historyManager.getEpisodeProgress(episode.id, episode.parts.length);
 
@@ -1227,7 +1286,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                 ),
                               ),
                             ],
-                            if (failedParts > 0) ...[
+                            if (hardFailedParts > 0) ...[
                               GestureDetector(
                                 onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
                                 child: Container(
@@ -1244,7 +1303,48 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                       const SizedBox(width: 3),
                                       Flexible(
                                         child: Text(
-                                          '下載失敗 $failedParts • 點擊重試',
+                                          '下載失敗 $hardFailedParts • 點擊重試',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            color: AppColors.warning,
+                                            fontWeight: FontWeight.bold,
+                                            fontFeatures: const [FontFeature.tabularFigures()],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                            if (waitingNetParts > 0 || pausedParts > 0) ...[
+                              GestureDetector(
+                                onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                  decoration: BoxDecoration(
+                                    color: AppColors.warningSurface,
+                                    borderRadius: BorderRadius.circular(AppRadius.badge),
+                                    border: Border.all(color: AppColors.warning.withValues(alpha: 0.7)),
+                                  ),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        waitingNetParts > 0
+                                            ? Icons.wifi_off_rounded
+                                            : Icons.pause_circle_outline,
+                                        size: 10,
+                                        color: AppColors.warning,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Flexible(
+                                        child: Text(
+                                          waitingNetParts > 0
+                                              ? '等待網路 $waitingNetParts'
+                                              : '已暫停 $pausedParts • 點擊繼續',
                                           maxLines: 1,
                                           overflow: TextOverflow.ellipsis,
                                           style: TextStyle(
@@ -1376,6 +1476,13 @@ class YouTubeEpisodeCard extends StatelessWidget {
                           showId: showId, title: episode.title);
                   final item = downloadManager.getItem(episode.id, p.label,
                       showId: showId, title: episode.title);
+                  final isPartWaitingNet = isPartFailed &&
+                      item?.status == DownloadStatus.paused &&
+                      (item?.waitingForNetwork ?? false);
+                  final isPartPaused = isPartFailed &&
+                      item?.status == DownloadStatus.paused &&
+                      !(item?.waitingForNetwork ?? false);
+                  final isPartHardFailed = isPartFailed && !isPartWaitingNet && !isPartPaused;
                   final partRec = historyManager.getRecord(episode.id, p.label);
                   final isPartWatched = partRec != null && partRec.isCompleted;
                   final inProgressWatched = partRec != null && !partRec.isCompleted && partRec.progress > 0.05;
@@ -1442,9 +1549,13 @@ class YouTubeEpisodeCard extends StatelessWidget {
                               Icon(
                                 isPartDown
                                     ? Icons.check_circle
-                                    : (isPartFailed
-                                        ? Icons.error_outline
-                                        : (isPartWatched ? Icons.check : Icons.play_arrow)),
+                                    : (isPartWaitingNet
+                                        ? Icons.wifi_off_rounded
+                                        : (isPartPaused
+                                            ? Icons.pause_circle_outline
+                                            : (isPartHardFailed
+                                                ? Icons.error_outline
+                                                : (isPartWatched ? Icons.check : Icons.play_arrow)))),
                                 size: 12,
                                 color: isPartDown
                                     ? AppColors.success
@@ -1483,7 +1594,8 @@ class YouTubeEpisodeCard extends StatelessWidget {
                                     part: p,
                                     showId: showId,
                                     isDownloading: isPartDownloading || isPartQueued,
-                                    isFailed: isPartFailed,
+                                    isFailed: isPartHardFailed,
+                                    isPaused: isPartPaused || isPartWaitingNet,
                                     onDeleted: () {},
                                   ),
                                   child: Padding(
