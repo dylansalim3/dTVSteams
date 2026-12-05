@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.27.0](https://github.com/dylansalim3/dTVSteams/compare/v1.26.1...v1.27.0) (2026-12-05)
+
+
+### Features
+
+* **web,tv:** add device-aware install tabs on AppDownloadPage and Kubb probe test ([f8f7a0d](https://github.com/dylansalim3/dTVSteams/commit/f8f7a0de90d33fef318a411476f96cd83a5b31f3))
+
+
+### Bug Fixes
+
+* **portals:** harden first-page home loading across 5 sources and add 全局搜索 toggle ([b1423db](https://github.com/dylansalim3/dTVSteams/commit/b1423db408237ca8235ed95ab3a60e46e00e6205))
+* **search:** remove top 全局搜索 button and keep focused panel switch ([8d16562](https://github.com/dylansalim3/dTVSteams/commit/8d16562f7d88ecdea86b89b4e60e637026f6b8a8))
+* **web:** include huarenok, kkys20, girigiri, kazumi, and xifanacg in isHomeMode ([5e7fcf6](https://github.com/dylansalim3/dTVSteams/commit/5e7fcf670674cd0ba96404284574f21007934f69))
+
 ## [1.26.1](https://github.com/dylansalim3/dTVSteams/compare/v1.26.0...v1.26.1) (2026-12-05)
 
 
