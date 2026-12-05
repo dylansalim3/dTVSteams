@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.31.0](https://github.com/dylansalim3/dTVSteams/compare/v1.30.0...v1.31.0) (2026-12-05)
+
+
+### Features
+
+* add Samsung Tizen TV app scaffold and Cloudflare pairing code cast relay ([ff1e61d](https://github.com/dylansalim3/dTVSteams/commit/ff1e61dc5146c584d3eb8d159b40cd44f449ad1a))
+
+
+### Bug Fixes
+
+* **playback:** harden kkys20 4K auto-advance, xifanacg timeout failover, and moonci headers across platforms ([13db809](https://github.com/dylansalim3/dTVSteams/commit/13db809ada82557a803dbe0e7b48bf3e8ff26682))
+
 ## [1.30.0](https://github.com/dylansalim3/dTVSteams/compare/v1.29.1...v1.30.0) (2026-12-05)
 
 
