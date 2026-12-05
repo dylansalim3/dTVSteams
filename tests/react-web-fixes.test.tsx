@@ -1745,4 +1745,62 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       ).toContain("/api/xifanacg?action=stream");
     });
   });
+
+  it.each([
+    ["huarenok", "熱映排行", "華人首頁測試影片"],
+    ["kkys20", "近期熱門電影", "可可首頁測試影片"],
+    ["girigiri", "日番更新", "Giri首頁測試番劇"],
+    ["kazumi", "今日放送", "Kazumi首頁測試動畫"],
+    ["xifanacg", "連載新番", "稀飯首頁測試動漫"],
+  ])(
+    "renders home sections on first page for /%s",
+    async (portal, sectionTitle, itemTitle) => {
+      cleanup();
+      window.history.replaceState({}, "", `/${portal}`);
+      const homeFetch = vi.fn(async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.includes(`/api/${portal}?action=home`)) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              sections: [
+                {
+                  title: sectionTitle,
+                  typeId: portal === "kazumi" ? "tv" : "1",
+                  items: [
+                    {
+                      id: "1001",
+                      title: itemTitle,
+                      detailUrl: `https://example.com/${portal}/1001`,
+                      posterUrl: `https://cdn.example.com/${portal}-1001.jpg`,
+                      score: "9.1",
+                      status: "更新至第1話",
+                      actors: "",
+                      director: "",
+                      categoryName: sectionTitle,
+                      region: "日本",
+                      year: "2026",
+                      lang: "",
+                      cid: "",
+                      overview: "",
+                    },
+                  ],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, items: [], totalPages: 1 }), { status: 200 });
+      });
+      vi.stubGlobal("fetch", homeFetch);
+
+      render(<App />);
+      await waitFor(() => {
+        expect(screen.getByRole("heading", { name: sectionTitle })).toBeTruthy();
+        expect(screen.getByText(itemTitle)).toBeTruthy();
+      });
+      expect(screen.queryByText("找不到符合條件的影片")).toBeNull();
+    },
+  );
 });

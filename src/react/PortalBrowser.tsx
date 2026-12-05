@@ -1500,9 +1500,8 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const isHomeMode =
     !activeSearchQuery &&
     ((isDuboku && (activeCategoryId === "-1" || activeCategoryId === "-2")) ||
-      (isKubb && activeCategoryId === "home") ||
       (isXiaobao && (activeCategoryId === "home" || activeCategoryId === "updates")) ||
-      (isNunuyy && activeCategoryId === "home"));
+      activeCategoryId === "home");
 
   const activeGroup =
     selectedDetail?.sourceGroups?.[selectedGroupIdx] || selectedDetail?.sourceGroups?.[0];
@@ -1629,7 +1628,15 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             <button
               type="button"
               onClick={() => {
-                const catId = isDuboku ? "2" : isKubb ? "0,1,4" : isNunuyy ? "tv" : "2";
+                const catId = isDuboku
+                  ? "2"
+                  : isKubb
+                    ? "0,1,4"
+                    : isNunuyy || isKazumi
+                      ? "tv"
+                      : isHuarenok || isXifanacg
+                        ? "1"
+                        : "2";
                 navigate(
                   buildPortalCategoryPath(mode, catId, {
                     filters: { year: detail.year },
@@ -2448,6 +2455,20 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               </Button>
             </div>
           ) : isHomeMode ? (
+            homeSections.length === 0 ? (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-separator-border bg-background-secondary-default px-6 py-12 text-center">
+                <RiFilmLine className="size-8 text-text-tertiary" aria-hidden="true" />
+                <p className="text-body-2-medium text-text-secondary">暫時無法取得首頁內容</p>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={RiRefreshLine}
+                  onClick={() => void loadBrowseContent()}
+                >
+                  重新載入
+                </Button>
+              </div>
+            ) : (
             <div className="flex flex-col gap-5">
               {homeSections.map((sec) => (
                 <section key={sec.title} className="flex flex-col gap-2.5">
@@ -2461,7 +2482,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         variant="secondary"
                         size="xs"
                         onClick={() => {
-                          if (isDuboku || isXiaobao || isNunuyy || isHuarenok || isKkys20 || isGirigiri || isKazumi || isXifanacg) {
+                          if (isKazumi && String(sec.typeId) === "home") {
+                            navigate(
+                              buildPortalCategoryPath("kazumi", "tv", {
+                                sort: "rank",
+                                page: 1,
+                              }),
+                            );
+                          } else if (isDuboku || isXiaobao || isNunuyy || isHuarenok || isKkys20 || isGirigiri || isKazumi || isXifanacg) {
                             handleSelectCategory(String(sec.typeId));
                           } else {
                             const mapCat: Record<string, string> = {
@@ -2493,6 +2521,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 </section>
               ))}
             </div>
+            )
           ) : (
             <>
               {items.length === 0 ? (
