@@ -7,9 +7,11 @@ import '../catalog/show_channel.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
+import '../services/tv_cast_service.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
+import 'send_to_tv_sheet.dart';
 import 'show_channel_icon.dart';
 import 'tv_focus.dart';
 
@@ -1412,6 +1414,15 @@ class YouTubeEpisodeCard extends StatelessWidget {
                 episode: episode,
                 downloadManager: downloadManager,
                 onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
+              ),
+              _buildCardActionButton(
+                icon: Icons.cast_rounded,
+                color: AppColors.textSecondary,
+                tooltip: '傳送到電視',
+                onPressed: () => showSendToTvSheet(
+                  context,
+                  TvCastPayload.fromCatalogEpisode(episode),
+                ),
               ),
             ];
 

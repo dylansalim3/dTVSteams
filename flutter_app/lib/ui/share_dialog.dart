@@ -6,7 +6,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import '../catalog/parser.dart';
 import '../catalog/show_channel.dart';
 import '../services/share_service.dart';
+import '../services/tv_cast_service.dart';
 import 'app_tokens.dart';
+import 'send_to_tv_sheet.dart';
 import 'show_channel_icon.dart';
 
 /// Unified Share Dialog displaying QR Code, Copy URL, System Share, and optional offline video file transfer.
@@ -265,6 +267,34 @@ class _ShareDialogState extends State<ShareDialog> {
                       label: Text(
                         '分享連結',
                         style: AppType.body2Medium.copyWith(color: AppColors.onAccent),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      key: const Key('share_dialog_send_to_tv_btn'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppColors.textPrimary,
+                        side: BorderSide(color: AppColors.borderDefault),
+                        minimumSize: const Size(0, 44),
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.control),
+                        ),
+                      ),
+                      onPressed: () {
+                        final payload = TvCastPayload.fromCatalogEpisode(
+                          widget.episode,
+                          partIndex: widget.partIndex,
+                        );
+                        Navigator.of(context).pop();
+                        showSendToTvSheet(context, payload);
+                      },
+                      icon: Icon(Icons.cast_rounded, size: 16, color: AppColors.accentForeground),
+                      label: Text(
+                        '傳送到電視',
+                        style: AppType.body2Medium.copyWith(color: AppColors.textPrimary),
                       ),
                     ),
                   ),

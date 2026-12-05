@@ -12,10 +12,12 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.dtvsteams.catalog.Cache
 import com.dtvsteams.catalog.CatalogEpisode
@@ -26,6 +28,11 @@ import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
+import com.dtvsteams.services.GlobalSearchResultItem
+import com.dtvsteams.services.GlobalSearchService
+import com.dtvsteams.services.GlobalSearchSourceGroup
+import com.dtvsteams.services.GlobalSearchSourceId
+import com.dtvsteams.services.GlobalSearchStatus
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
 import com.dtvsteams.services.SettingsManager
@@ -35,6 +42,7 @@ import com.dtvsteams.ui.UiHelpers.dp
 import com.dtvsteams.ui.UiHelpers.dpf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -45,7 +53,9 @@ class TvShowsView(
     private val onSwitchChannelPicker: (String) -> Unit,
     private val onOpenLibrary: () -> Unit,
     private val onOpenSettings: () -> Unit,
-    private val onPlayEpisode: (CatalogEpisode, Int, List<CatalogEpisode>) -> Unit
+    private val onPlayEpisode: (CatalogEpisode, Int, List<CatalogEpisode>) -> Unit,
+    private val onOpenGlobalResult: (GlobalSearchResultItem) -> Unit = {},
+    private val onOpenTvCast: (() -> Unit)? = null
 ) {
     val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -61,6 +71,9 @@ class TvShowsView(
     private var isSortAscending = false
     private var isLoadingPage = false
     private var focusedEpisodeId: String? = null
+    private var globalSearchGroups: List<GlobalSearchSourceGroup> = emptyList()
+    private var globalSearchGeneration = 0
+    private var globalSearchJob: Job? = null
 
     private val yearOptions = listOf("全部", "2026", "2025", "2024", "2023", "2022", "經典懷舊")
 
@@ -73,6 +86,9 @@ class TvShowsView(
     private lateinit var sortBtn: TextView
     private lateinit var statusText: TextView
     private lateinit var recycler: RecyclerView
+    private lateinit var searchScroll: ScrollView
+    private lateinit var searchScrollContainer: LinearLayout
+    private lateinit var globalSearchSection: GlobalSearchSectionView
     private lateinit var loadingView: LinearLayout
     private lateinit var emptyView: LinearLayout
     private lateinit var paginationBar: LinearLayout
@@ -93,6 +109,12 @@ class TvShowsView(
 
     fun requestInitialFocus() {
         root.post {
+            if (searchScroll.visibility == View.VISIBLE) {
+                if (!searchScroll.requestFocus()) {
+                    channelSwitchBtn.requestFocus()
+                }
+                return@post
+            }
             val targetIdx = focusedEpisodeId?.let { id -> adapter.indexOfEpisode(id) } ?: -1
             if (targetIdx >= 0) {
                 recycler.scrollToPosition(targetIdx)
@@ -115,6 +137,8 @@ class TvShowsView(
     }
 
     fun destroy() {
+        globalSearchGeneration++
+        globalSearchJob?.cancel()
         FavoritesManager.removeListener(stateListener)
         PlaybackHistoryManager.removeListener(stateListener)
         SearchHistoryManager.removeListener(stateListener)
@@ -122,8 +146,51 @@ class TvShowsView(
         DownloadManager.removeListener(stateListener)
     }
 
+    private fun cancelGlobalSearch() {
+        globalSearchGeneration++
+        globalSearchJob?.cancel()
+        globalSearchJob = null
+        globalSearchGroups = emptyList()
+        if (::globalSearchSection.isInitialized) {
+            globalSearchSection.clear()
+        }
+    }
+
+    private fun runGlobalSearch(query: String) {
+        val clean = query.trim()
+        cancelGlobalSearch()
+        if (clean.isEmpty() || !SettingsManager.globalSearchEnabled) {
+            renderGridAndPagination()
+            return
+        }
+        val token = ++globalSearchGeneration
+        val otherSources = GlobalSearchService.buildOrderedOtherSources(GlobalSearchSourceId.TV)
+        globalSearchGroups = GlobalSearchService.createInitialGroups(otherSources)
+        globalSearchSection.update(clean, globalSearchGroups)
+        renderGridAndPagination(scrollToTop = true)
+        globalSearchJob = scope.launch {
+            GlobalSearchService.runAcrossSources(
+                query = clean,
+                sources = otherSources,
+                loadedTvEpisodes = allEpisodes,
+                isCancelled = { token != globalSearchGeneration || !SettingsManager.globalSearchEnabled },
+                onSourceResolved = { resolved ->
+                    activity.runOnUiThread {
+                        if (token != globalSearchGeneration || !SettingsManager.globalSearchEnabled) return@runOnUiThread
+                        globalSearchGroups = globalSearchGroups.map {
+                            if (it.source == resolved.source) resolved else it
+                        }
+                        globalSearchSection.update(clean, globalSearchGroups)
+                    }
+                }
+            )
+        }
+    }
+
     fun selectChannel(channel: ShowChannel) {
         if (currentChannel.id == channel.id) return
+        cancelGlobalSearch()
+        searchQuery = ""
         currentChannel = channel
         currentPage = 1
         loadInitialChannel(channel)
@@ -208,6 +275,15 @@ class TvShowsView(
         }
         navbar.addView(searchTriggerBtn)
         navbar.addView(refreshBtn)
+        if (onOpenTvCast != null) {
+            navbar.addView(UiHelpers.makeSecondaryButton(activity, "📲 投送") {
+                onOpenTvCast.invoke()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(activity, 6)
+                }
+            })
+        }
         navbar.addView(libraryBtn)
         navbar.addView(settingsBtn)
         root.addView(navbar)
@@ -279,7 +355,26 @@ class TvShowsView(
                 renderGridAndPagination(scrollToTop = true, focusFirstItem = true)
             })
         }
+        searchScrollContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(activity, 12))
+        }
+        globalSearchSection = GlobalSearchSectionView(
+            activity = activity,
+            onSelectItem = onOpenGlobalResult,
+            onDisableGlobalSearch = {
+                SettingsManager.setGlobalSearchEnabled(false)
+                cancelGlobalSearch()
+                renderGridAndPagination(scrollToTop = true, focusFirstItem = true)
+            }
+        )
+        searchScroll = ScrollView(activity).apply {
+            visibility = View.GONE
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            addView(searchScrollContainer)
+        }
         contentFrame.addView(recycler)
+        contentFrame.addView(searchScroll)
         contentFrame.addView(loadingView)
         contentFrame.addView(emptyView)
         root.addView(contentFrame)
@@ -303,12 +398,26 @@ class TvShowsView(
             initialQuery = searchQuery,
             recentQueries = SearchHistoryManager.getHistory(),
             hotTags = SearchHistoryManager.defaultHotTags,
+            showGlobalSearchToggle = true,
+            onGlobalSearchToggled = { enabled ->
+                if (!enabled) {
+                    cancelGlobalSearch()
+                    renderGridAndPagination()
+                } else if (searchQuery.isNotEmpty()) {
+                    runGlobalSearch(searchQuery)
+                }
+            },
             onSubmit = { query ->
                 searchQuery = query
                 if (query.isNotEmpty()) SearchHistoryManager.addQuery(query)
                 currentPage = 1
                 updateTopBadges()
-                renderGridAndPagination()
+                if (query.isNotEmpty() && SettingsManager.globalSearchEnabled) {
+                    runGlobalSearch(query)
+                } else {
+                    cancelGlobalSearch()
+                    renderGridAndPagination()
+                }
             },
             onClearHistory = { SearchHistoryManager.clearHistory() }
         )
@@ -446,6 +555,68 @@ class TvShowsView(
         val searchSuffix = if (searchQuery.isNotEmpty()) " · 搜尋「$searchQuery」" else ""
         statusText.text = "最新劇集與節目 (${list.size} 集) · 第 $currentPage 頁$searchSuffix"
         adapter.submit(list)
+
+        if (searchQuery.isNotEmpty() && SettingsManager.globalSearchEnabled) {
+            val t = SettingsManager.activeTheme
+            recycler.visibility = View.GONE
+            emptyView.visibility = View.GONE
+            paginationBar.visibility = View.GONE
+            searchScroll.visibility = View.VISIBLE
+            searchScrollContainer.removeAllViews()
+
+            if (list.isNotEmpty()) {
+                searchScrollContainer.addView(TextView(activity).apply {
+                    text = "📺 ${currentChannel.name} 搜尋結果 (${list.size} 集)"
+                    textSize = 15f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(t.textPrimary)
+                    setPadding(0, dp(activity, 8), 0, dp(activity, 6))
+                })
+                val tvRowAdapter = EpisodeAdapter(horizontal = true)
+                tvRowAdapter.submit(list)
+                val rowRecycler = RecyclerView(activity).apply {
+                    layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+                    adapter = tvRowAdapter
+                    clipToPadding = false
+                    setPadding(dp(activity, 4), dp(activity, 2), dp(activity, 4), dp(activity, 2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 248))
+                }
+                searchScrollContainer.addView(rowRecycler)
+                if (focusFirstItem) {
+                    rowRecycler.post {
+                        rowRecycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    }
+                }
+            } else {
+                val hasGlobalPendingOrItems = globalSearchGroups.any {
+                    it.status == GlobalSearchStatus.LOADING || it.items.isNotEmpty()
+                }
+                if (!hasGlobalPendingOrItems) {
+                    searchScrollContainer.addView(TextView(activity).apply {
+                        text = "本台無符合「$searchQuery」之集數"
+                        textSize = 14f
+                        setTextColor(t.textSecondary)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(activity, 16), dp(activity, 16), dp(activity, 16), dp(activity, 16))
+                        background = TvDrawables.pill(t.surfaceSecondary, t.borderSeparator, dpf(activity, 12f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(activity, 8)
+                        }
+                    })
+                }
+            }
+
+            (globalSearchSection.root.parent as? ViewGroup)?.removeView(globalSearchSection.root)
+            searchScrollContainer.addView(globalSearchSection.root)
+            globalSearchSection.update(searchQuery, globalSearchGroups, forceRebuildRows = true)
+            if (scrollToTop) {
+                searchScroll.scrollTo(0, 0)
+            }
+            return
+        }
+
+        searchScroll.visibility = View.GONE
+        paginationBar.visibility = View.VISIBLE
         emptyView.visibility = if (list.isEmpty() && !isLoadingPage) View.VISIBLE else View.GONE
         recycler.visibility = if (list.isEmpty()) View.GONE else View.VISIBLE
         if (scrollToTop && list.isNotEmpty()) {
@@ -488,7 +659,9 @@ class TvShowsView(
         })
     }
 
-    private inner class EpisodeAdapter : RecyclerView.Adapter<EpisodeAdapter.VH>() {
+    private inner class EpisodeAdapter(
+        private val horizontal: Boolean = false
+    ) : RecyclerView.Adapter<EpisodeAdapter.VH>() {
         private var items: List<CatalogEpisode> = emptyList()
 
         fun submit(list: List<CatalogEpisode>) {
@@ -508,8 +681,14 @@ class TvShowsView(
                 isFocusable = true
                 isFocusableInTouchMode = false
                 isClickable = true
-                layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    setMargins(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6))
+                layoutParams = if (horizontal) {
+                    RecyclerView.LayoutParams(dp(activity, 260), ViewGroup.LayoutParams.MATCH_PARENT).apply {
+                        marginEnd = dp(activity, 10)
+                    }
+                } else {
+                    RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        setMargins(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6))
+                    }
                 }
             }
             UiHelpers.attachFocusScale(card, 1.025f)

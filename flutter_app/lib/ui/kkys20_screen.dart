@@ -5,6 +5,9 @@ import '../kkys20/kkys20_models.dart';
 import '../kkys20/kkys20_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
+import '../services/global_search_service.dart';
+import '../services/tv_cast_service.dart';
+import 'send_to_tv_sheet.dart';
 import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
@@ -14,6 +17,7 @@ import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
 import 'girigiri_screen.dart';
+import 'global_search_widgets.dart';
 import 'huarenok_screen.dart';
 import 'kazumi_screen.dart';
 import 'xifanacg_screen.dart';
@@ -54,6 +58,8 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
   final UpdateManager _updateManager = UpdateManager();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final GlobalSearchController _globalSearch =
+      GlobalSearchController(activeSource: GlobalSearchSourceId.kkys20);
 
   _Kkys20BrowseMode _mode = _Kkys20BrowseMode.home;
   Kkys20Category _selectedCategory = Kkys20Categories.tv;
@@ -76,6 +82,7 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
   void initState() {
     super.initState();
     _service = widget.service ?? Kkys20Service();
+    _globalSearch.addListener(_onGlobalSearchUpdate);
     _downloadManager.init();
     _updateManager.init();
 
@@ -88,6 +95,7 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
       _activeSearchQuery = initialQuery;
       _recordRecentSearch(initialQuery);
       _loadSearchPage(1);
+      _globalSearch.run(initialQuery);
     } else if (initialSlug.isNotEmpty && initialSlug != 'home') {
       _mode = _Kkys20BrowseMode.category;
       _selectedCategory = Kkys20Categories.all.firstWhere(
@@ -113,8 +121,14 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
     }
   }
 
+  void _onGlobalSearchUpdate() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _globalSearch.removeListener(_onGlobalSearchUpdate);
+    _globalSearch.dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -270,6 +284,7 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
       _selectHome();
       return;
     }
+    _globalSearch.cancelAndClear();
     setState(() {
       _selectedCategory = cat;
       _activeSearchQuery = '';
@@ -286,10 +301,12 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
       _activeSearchQuery = trimmed;
     });
     _loadSearchPage(1);
+    _globalSearch.run(trimmed);
   }
 
   void _clearSearch() {
     _searchController.clear();
+    _globalSearch.cancelAndClear();
     setState(() {
       _activeSearchQuery = '';
     });
@@ -707,6 +724,16 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          GlobalSearchSwitchRow(
+            enabled: _globalSearch.enabled,
+            onToggle: (next) => _globalSearch.toggleEnabled(
+              next,
+              fallbackQuery: _activeSearchQuery.isNotEmpty
+                  ? _activeSearchQuery
+                  : _searchController.text,
+            ),
+          ),
           if (_recentSearches.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             Wrap(
@@ -969,6 +996,17 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_errorMessage != null) {
+      if (_mode == _Kkys20BrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: _errorMessage!,
+          isError: true,
+          onRetry: _refreshCurrent,
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
@@ -1009,6 +1047,15 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
     }
 
     if (_items.isEmpty) {
+      if (_mode == _Kkys20BrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: '找不到符合的影片',
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1061,6 +1108,16 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
             ),
           ),
           SliverToBoxAdapter(child: _buildPaginationBar()),
+          if (_mode == _Kkys20BrowseMode.search &&
+              _globalSearch.enabled &&
+              _globalSearch.activeQuery.isNotEmpty)
+            SliverToBoxAdapter(
+              child: GlobalSearchResultsSection(
+                query: _globalSearch.activeQuery,
+                groups: _globalSearch.groups,
+                onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+              ),
+            ),
         ],
       ),
     );
@@ -1723,6 +1780,21 @@ class _Kkys20DetailScreenState extends State<Kkys20DetailScreen> {
                             color: isFav ? const Color(0xFFE53935) : AppColors.textSecondary,
                           ),
                           onPressed: _toggleFavorite,
+                        ),
+                        IconButton(
+                          key: const Key('kkys20_send_to_tv_btn'),
+                          icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
+                          tooltip: '傳送到電視',
+                          onPressed: () => showSendToTvSheet(
+                            context,
+                            TvCastPayload(
+                              source: GlobalSearchSourceId.kkys20,
+                              id: widget.item.id,
+                              title: detail.title,
+                              detailUrl: widget.item.detailUrl,
+                              posterUrl: widget.item.posterUrl,
+                            ),
+                          ),
                         ),
                       ],
                     ),

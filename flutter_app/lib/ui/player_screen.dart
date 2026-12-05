@@ -19,11 +19,13 @@ import '../services/playback_bridge.dart';
 import '../services/playback_history_manager.dart';
 import '../services/settings_manager.dart';
 import '../services/sleep_timer_manager.dart';
+import '../services/tv_cast_service.dart';
 import '../services/tv_mode_service.dart';
 import 'app_themes.dart';
 import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
+import 'send_to_tv_sheet.dart';
 import 'sleep_timer_sheet.dart';
 import 'tv_focus.dart';
 
@@ -3622,6 +3624,23 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                                 size: 22,
                                               ),
                                         onPressed: _triggerDownloadCurrentPart,
+                                      ),
+
+                                      // Send to TV Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: '傳送到電視',
+                                        size: 40,
+                                        icon: const Icon(Icons.cast_rounded, color: Colors.white, size: 22),
+                                        onPressed: () {
+                                          if (_isExiting || !_isRouteCurrent) return;
+                                          showSendToTvSheet(
+                                            context,
+                                            TvCastPayload.fromCatalogEpisode(
+                                              _currentEpisode,
+                                              partIndex: _currentPartIndex,
+                                            ),
+                                          );
+                                        },
                                       ),
 
                                       // PiP (Picture-in-Picture) Button in OSD

@@ -5,6 +5,9 @@ import '../duboku/duboku_models.dart';
 import '../duboku/duboku_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
+import '../services/global_search_service.dart';
+import '../services/tv_cast_service.dart';
+import 'send_to_tv_sheet.dart';
 import '../services/playback_history_manager.dart';
 import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
@@ -14,6 +17,7 @@ import 'channel_switcher.dart';
 import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'girigiri_screen.dart';
+import 'global_search_widgets.dart';
 import 'huarenok_screen.dart';
 import 'kazumi_screen.dart';
 import 'xifanacg_screen.dart';
@@ -55,6 +59,8 @@ class _DubokuScreenState extends State<DubokuScreen> {
   final UpdateManager _updateManager = UpdateManager();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final GlobalSearchController _globalSearch =
+      GlobalSearchController(activeSource: GlobalSearchSourceId.duboku);
 
   _DubokuBrowseMode _mode = _DubokuBrowseMode.home;
   DubokuCategory _selectedCategory = DubokuCategories.defaultCategory;
@@ -78,6 +84,7 @@ class _DubokuScreenState extends State<DubokuScreen> {
   void initState() {
     super.initState();
     _service = widget.service ?? DubokuService();
+    _globalSearch.addListener(_onGlobalSearchUpdate);
     _downloadManager.init();
     _updateManager.init();
     final initialQuery = widget.initialSearchQuery?.trim() ?? '';
@@ -88,6 +95,7 @@ class _DubokuScreenState extends State<DubokuScreen> {
       _activeSearchQuery = initialQuery;
       _recordRecentSearch(initialQuery);
       _loadSearchPage(1);
+      _globalSearch.run(initialQuery);
     } else if (widget.initialCategoryId != null) {
       _mode = _DubokuBrowseMode.category;
       _selectedCategory = DubokuCategories.all.firstWhere(
@@ -113,8 +121,14 @@ class _DubokuScreenState extends State<DubokuScreen> {
     }
   }
 
+  void _onGlobalSearchUpdate() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _globalSearch.removeListener(_onGlobalSearchUpdate);
+    _globalSearch.dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -311,6 +325,7 @@ class _DubokuScreenState extends State<DubokuScreen> {
 
   void _selectCategory(DubokuCategory category) {
     _searchController.clear();
+    _globalSearch.cancelAndClear();
     setState(() {
       _selectedCategory = category;
       _activeSearchQuery = '';
@@ -340,10 +355,12 @@ class _DubokuScreenState extends State<DubokuScreen> {
       _activeSearchQuery = trimmed;
     });
     _loadSearchPage(1, forceRefresh: true);
+    _globalSearch.run(trimmed);
   }
 
   void _clearSearch() {
     _searchController.clear();
+    _globalSearch.cancelAndClear();
     if (_activeSearchQuery.isNotEmpty) {
       setState(() => _activeSearchQuery = '');
       if (_mode == _DubokuBrowseMode.search) {
@@ -814,6 +831,16 @@ class _DubokuScreenState extends State<DubokuScreen> {
               ],
             ),
           ),
+          const SizedBox(height: AppSpacing.xs + 2),
+          GlobalSearchSwitchRow(
+            enabled: _globalSearch.enabled,
+            onToggle: (next) => _globalSearch.toggleEnabled(
+              next,
+              fallbackQuery: _activeSearchQuery.isNotEmpty
+                  ? _activeSearchQuery
+                  : _searchController.text,
+            ),
+          ),
           if (_recentSearches.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xs),
             SizedBox(
@@ -1048,6 +1075,17 @@ class _DubokuScreenState extends State<DubokuScreen> {
     }
 
     if (_errorMessage != null) {
+      if (_mode == _DubokuBrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: _errorMessage!,
+          isError: true,
+          onRetry: _refreshCurrent,
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Container(
           margin: const EdgeInsets.all(AppSpacing.xl),
@@ -1089,6 +1127,15 @@ class _DubokuScreenState extends State<DubokuScreen> {
     }
 
     if (_items.isEmpty) {
+      if (_mode == _DubokuBrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: '找不到相關影片',
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1145,6 +1192,16 @@ class _DubokuScreenState extends State<DubokuScreen> {
                   ),
                 ),
               ),
+              if (_mode == _DubokuBrowseMode.search &&
+                  _globalSearch.enabled &&
+                  _globalSearch.activeQuery.isNotEmpty)
+                SliverToBoxAdapter(
+                  child: GlobalSearchResultsSection(
+                    query: _globalSearch.activeQuery,
+                    groups: _globalSearch.groups,
+                    onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+                  ),
+                ),
               if (_totalPages > 1 || _currentPage > 1)
                 SliverToBoxAdapter(
                   child: _buildPaginationBar(),
@@ -2220,6 +2277,21 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
               ),
               tooltip: isFav ? '取消收藏' : '加入收藏',
               onPressed: _toggleFavorite,
+            ),
+            IconButton(
+              key: const Key('duboku_send_to_tv_btn'),
+              icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
+              tooltip: '傳送到電視',
+              onPressed: () => showSendToTvSheet(
+                context,
+                TvCastPayload(
+                  source: GlobalSearchSourceId.duboku,
+                  id: widget.item.id,
+                  title: detail.title,
+                  detailUrl: widget.item.detailUrl,
+                  posterUrl: poster,
+                ),
+              ),
             ),
             if (detail.sourceGroups.isNotEmpty)
               IconButton(

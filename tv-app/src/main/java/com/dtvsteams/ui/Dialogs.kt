@@ -172,6 +172,8 @@ object Dialogs {
         initialQuery: String,
         recentQueries: List<String>,
         hotTags: List<String> = emptyList(),
+        showGlobalSearchToggle: Boolean = false,
+        onGlobalSearchToggled: ((Boolean) -> Unit)? = null,
         onSubmit: (String) -> Unit,
         onClearHistory: (() -> Unit)? = null
     ) {
@@ -221,6 +223,58 @@ object Dialogs {
             inputRow.addView(goBtn)
             inputRow.addView(clearBtn)
             container.addView(inputRow)
+
+            if (showGlobalSearchToggle) {
+                val toggleCard = LinearLayout(activity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                    background = TvDrawables.pill(t.surfacePrimary, t.borderSeparator, dpf(activity, 12f))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(activity, 12)
+                    }
+                }
+                val noticeView = TextView(activity).apply {
+                    textSize = 11.5f
+                    setTextColor(t.textSecondary)
+                    setPadding(0, dp(activity, 6), 0, 0)
+                }
+                lateinit var toggleBtn: TextView
+                fun syncToggleUi(enabled: Boolean) {
+                    toggleBtn.text = if (enabled) {
+                        "🌐 全局搜索（搜尋全部片源）：已開啟"
+                    } else {
+                        "🌐 全局搜索（搜尋全部片源）：已關閉"
+                    }
+                    val bg = if (enabled) t.accent else t.surfaceSecondary
+                    val fg = if (enabled) t.onAccent else t.textPrimary
+                    val border = if (enabled) t.accent else t.borderDefault
+                    toggleBtn.setTextColor(TvDrawables.textColorSelector(fg, t.onAccent))
+                    toggleBtn.background = TvDrawables.focusableButton(
+                        bgColor = bg,
+                        borderColor = border,
+                        focusBgColor = t.accent,
+                        focusBorderColor = Color.WHITE,
+                        radiusPx = dpf(activity, 10f)
+                    )
+                    noticeView.text = if (enabled) {
+                        "⏱ 已開啟全局搜索：將同時查詢全部片源，搜尋速度會較單片源慢。"
+                    } else {
+                        "⏱ 已關閉全局搜索：僅搜尋目前片源，速度較快（開啟全局搜索將同時查詢全部片源，速度會較慢）。"
+                    }
+                }
+                toggleBtn = UiHelpers.makeFocusableButton(activity, "", selected = SettingsManager.globalSearchEnabled, compact = true) {
+                    val next = !SettingsManager.globalSearchEnabled
+                    SettingsManager.setGlobalSearchEnabled(next)
+                    syncToggleUi(next)
+                    onGlobalSearchToggled?.invoke(next)
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                }
+                syncToggleUi(SettingsManager.globalSearchEnabled)
+                toggleCard.addView(toggleBtn)
+                toggleCard.addView(noticeView)
+                container.addView(toggleCard)
+            }
 
             if (recentQueries.isNotEmpty()) {
                 val head = LinearLayout(activity).apply {
@@ -840,11 +894,84 @@ object Dialogs {
         }
     }
 
+    fun showTvCastReceiverDialog(
+        activity: Activity,
+        receiverUrl: String?,
+        isRunning: Boolean
+    ) {
+        val t = SettingsManager.activeTheme
+        val displayUrl = receiverUrl ?: "尚未取得區域網路 IP（請確認電視已連上 Wi-Fi 或有線網路）"
+        showThemedDialog(
+            activity,
+            "📲 接收手機推播 (Send to TV)",
+            "同一 Wi-Fi 下可使用手機 App 一鍵探索，或用手機瀏覽器掃碼貼上網頁連結"
+        ) { container, _ ->
+            container.addView(TextView(activity).apply {
+                text = if (isRunning && receiverUrl != null) {
+                    "🟢 接收服務已就緒 · 等待手機傳送連結"
+                } else {
+                    "⚠ 尚未偵測到區域網路位址，請確認手機與電視在同一 Wi-Fi"
+                }
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(if (isRunning && receiverUrl != null) t.accentForeground else t.textSecondary)
+                setPadding(0, 0, 0, dp(activity, 10))
+            })
+
+            if (receiverUrl != null) {
+                val qrBmp = ShareHelper.generateQrBitmap(receiverUrl, dp(activity, 180))
+                if (qrBmp != null) {
+                    container.addView(ImageView(activity).apply {
+                        setImageBitmap(qrBmp)
+                        layoutParams = LinearLayout.LayoutParams(dp(activity, 180), dp(activity, 180)).apply {
+                            gravity = Gravity.CENTER_HORIZONTAL
+                            bottomMargin = dp(activity, 12)
+                        }
+                        setBackgroundColor(Color.WHITE)
+                        setPadding(dp(activity, 6), dp(activity, 6), dp(activity, 6), dp(activity, 6))
+                    })
+                }
+            }
+
+            container.addView(TextView(activity).apply {
+                text = displayUrl
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(t.textPrimary)
+                gravity = Gravity.CENTER
+                setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                background = TvDrawables.pill(t.surfaceSunken, t.borderSeparator, dpf(activity, 10f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(activity, 12)
+                }
+            })
+
+            container.addView(TextView(activity).apply {
+                text = "• 手機 App：開啟任意影片詳情或分享頁 → 點選「傳送到電視」，系統會自動探索本機或輸入上方網址。\n" +
+                    "• 手機網頁版（dtvsteams.pages.dev）：點選「傳送到電視」複製影片連結後，掃描上方 QR Code 或於瀏覽器開啟上方網址貼上送出。"
+                textSize = 12.5f
+                setTextColor(t.textSecondary)
+                setLineSpacing(dpf(activity, 3f), 1f)
+                setPadding(0, 0, 0, dp(activity, 12))
+            })
+
+            if (receiverUrl != null) {
+                container.addView(UiHelpers.makeFocusableButton(activity, "複製電視接收網址", selected = true) {
+                    ShareHelper.copyToClipboard(activity, receiverUrl)
+                    Toast.makeText(activity, "已複製：$receiverUrl", Toast.LENGTH_SHORT).show()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                })
+            }
+        }
+    }
+
     fun showSettingsAndUpdateDialog(
         activity: Activity,
         scope: CoroutineScope,
         onThemeChanged: () -> Unit,
-        onSwitchHomePortal: ((DefaultHomePage) -> Unit)? = null
+        onSwitchHomePortal: ((DefaultHomePage) -> Unit)? = null,
+        onOpenTvCast: (() -> Unit)? = null
     ) {
         val t = SettingsManager.activeTheme
         showThemedDialog(
@@ -937,6 +1064,20 @@ object Dialogs {
                 }
                 setBackgroundColor(t.borderSeparator)
             })
+
+            if (onOpenTvCast != null) {
+                container.addView(UiHelpers.makeFocusableButton(
+                    activity,
+                    "📲 接收手機推播 (查看電視網址與 QR Code)"
+                ) {
+                    dlg.dismiss()
+                    onOpenTvCast()
+                }.apply {
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(activity, 8)
+                    }
+                })
+            }
 
             container.addView(UiHelpers.makeFocusableButton(
                 activity,

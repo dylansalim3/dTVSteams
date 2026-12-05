@@ -34,6 +34,8 @@ object SettingsManager {
         private set
     var precacheEnabled: Boolean = true
         private set
+    var globalSearchEnabled: Boolean = true
+        private set
     var themeId: String = AppThemes.DEFAULT_THEME_ID
         private set
     var isDarkMode: Boolean = true
@@ -75,6 +77,9 @@ object SettingsManager {
                     precacheEnabled = json.optBoolean("precacheEnabled", true)
                 } else if (json.has("precachePercent")) {
                     precacheEnabled = json.optInt("precachePercent", 5) > 0
+                }
+                if (json.has("globalSearchEnabled")) {
+                    globalSearchEnabled = json.optBoolean("globalSearchEnabled", true)
                 }
                 if (json.has("defaultHomePage")) {
                     defaultHomePage = DefaultHomePage.fromKey(json.optString("defaultHomePage"))
@@ -144,6 +149,19 @@ object SettingsManager {
         notifyListeners()
     }
 
+    fun setGlobalSearchEnabled(enabled: Boolean) {
+        if (globalSearchEnabled == enabled) return
+        globalSearchEnabled = enabled
+        persist()
+        notifyListeners()
+    }
+
+    @Synchronized
+    fun resetForTesting(globalSearchEnabled: Boolean = true) {
+        this.globalSearchEnabled = globalSearchEnabled
+        initialized = true
+    }
+
     private fun persist() {
         val file = settingsFile ?: return
         try {
@@ -152,6 +170,7 @@ object SettingsManager {
                 put("keepScreenAwake", keepScreenAwake)
                 put("autoPlayNext", autoPlayNext)
                 put("precacheEnabled", precacheEnabled)
+                put("globalSearchEnabled", globalSearchEnabled)
                 put("themeId", themeId)
                 put("themeBrightness", if (isDarkMode) "dark" else "light")
                 put("defaultHomePage", defaultHomePage.key)

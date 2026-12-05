@@ -2,6 +2,9 @@ import 'package:flutter/material.dart';
 import '../catalog/parser.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
+import '../services/global_search_service.dart';
+import '../services/tv_cast_service.dart';
+import 'send_to_tv_sheet.dart';
 import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import '../xifanacg/xifanacg_models.dart';
@@ -13,6 +16,7 @@ import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
 import 'girigiri_screen.dart';
+import 'global_search_widgets.dart';
 import 'huarenok_screen.dart';
 import 'kazumi_screen.dart';
 import 'kkys20_screen.dart';
@@ -50,6 +54,8 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
   final UpdateManager _updateManager = UpdateManager();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final GlobalSearchController _globalSearch =
+      GlobalSearchController(activeSource: GlobalSearchSourceId.xifanacg);
 
   _XifanBrowseMode _mode = _XifanBrowseMode.home;
   XifanacgCategory _selectedCategory = XifanacgCategories.ongoing;
@@ -72,6 +78,7 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
   void initState() {
     super.initState();
     _service = widget.service ?? XifanacgService();
+    _globalSearch.addListener(_onGlobalSearchUpdate);
     _downloadManager.init();
     _updateManager.init();
 
@@ -84,6 +91,7 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
       _activeSearchQuery = initialQuery;
       _recordRecentSearch(initialQuery);
       _loadSearchPage(1);
+      _globalSearch.run(initialQuery);
     } else if (initialSlug.isNotEmpty && initialSlug != 'home') {
       _mode = _XifanBrowseMode.category;
       _selectedCategory = XifanacgCategories.all.firstWhere(
@@ -98,8 +106,14 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
     }
   }
 
+  void _onGlobalSearchUpdate() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _globalSearch.removeListener(_onGlobalSearchUpdate);
+    _globalSearch.dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -225,6 +239,7 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
   }
 
   void _selectCategory(XifanacgCategory cat) {
+    _globalSearch.cancelAndClear();
     if (cat.id == 'home') {
       setState(() {
         _activeSearchQuery = '';
@@ -251,10 +266,12 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
     FocusScope.of(context).unfocus();
     setState(() => _activeSearchQuery = q);
     _loadSearchPage(1);
+    _globalSearch.run(q);
   }
 
   void _clearSearch() {
     _searchController.clear();
+    _globalSearch.cancelAndClear();
     setState(() => _activeSearchQuery = '');
     if (_selectedCategory.id == 'home') {
       _loadHome();
@@ -595,6 +612,16 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          GlobalSearchSwitchRow(
+            enabled: _globalSearch.enabled,
+            onToggle: (next) => _globalSearch.toggleEnabled(
+              next,
+              fallbackQuery: _activeSearchQuery.isNotEmpty
+                  ? _activeSearchQuery
+                  : _searchController.text,
+            ),
+          ),
           if (_recentSearches.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             SizedBox(
@@ -771,6 +798,15 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
 
   Widget _buildGridBody() {
     if (_items.isEmpty) {
+      if (_mode == _XifanBrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: '沒有找到「$_activeSearchQuery」相關結果',
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Text(
           _mode == _XifanBrowseMode.search ? '沒有找到「$_activeSearchQuery」相關結果' : '此分類目前沒有資料',
@@ -836,6 +872,16 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
                   ),
                 ),
               ),
+            if (_mode == _XifanBrowseMode.search &&
+                _globalSearch.enabled &&
+                _globalSearch.activeQuery.isNotEmpty)
+              SliverToBoxAdapter(
+                child: GlobalSearchResultsSection(
+                  query: _globalSearch.activeQuery,
+                  groups: _globalSearch.groups,
+                  onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+                ),
+              ),
           ],
         );
       },
@@ -858,16 +904,26 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
               child: _isLoading
                   ? const Center(child: CircularProgressIndicator())
                   : _errorMessage != null
-                      ? Center(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(_errorMessage!, textAlign: TextAlign.center, style: AppType.body2Medium),
-                              const SizedBox(height: AppSpacing.md),
-                              ElevatedButton(onPressed: _refreshCurrent, child: const Text('重試')),
-                            ],
-                          ),
-                        )
+                      ? (_mode == _XifanBrowseMode.search &&
+                              _globalSearch.enabled &&
+                              _globalSearch.activeQuery.isNotEmpty
+                          ? GlobalSearchFallbackScrollView(
+                              controller: _globalSearch,
+                              emptyOrErrorMessage: _errorMessage!,
+                              isError: true,
+                              onRetry: _refreshCurrent,
+                              scrollController: _scrollController,
+                            )
+                          : Center(
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(_errorMessage!, textAlign: TextAlign.center, style: AppType.body2Medium),
+                                  const SizedBox(height: AppSpacing.md),
+                                  ElevatedButton(onPressed: _refreshCurrent, child: const Text('重試')),
+                                ],
+                              ),
+                            ))
                       : (_mode == _XifanBrowseMode.home ? _buildHomeBody() : _buildGridBody()),
             ),
           ],
@@ -1241,7 +1297,7 @@ class _XifanacgDetailScreenState extends State<XifanacgDetailScreen> {
         backgroundColor: AppColors.surfaceSecondary,
         title: Text(detail?.title ?? widget.item.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
-          if (detail != null)
+          if (detail != null) ...[
             IconButton(
               icon: Icon(
                 _favoritesManager.isFavorite(_episodeId) ? Icons.favorite : Icons.favorite_border,
@@ -1249,6 +1305,22 @@ class _XifanacgDetailScreenState extends State<XifanacgDetailScreen> {
               ),
               onPressed: _toggleFavorite,
             ),
+            IconButton(
+              key: const Key('xifanacg_send_to_tv_btn'),
+              icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
+              tooltip: '傳送到電視',
+              onPressed: () => showSendToTvSheet(
+                context,
+                TvCastPayload(
+                  source: GlobalSearchSourceId.xifanacg,
+                  id: widget.item.id,
+                  title: detail.title,
+                  detailUrl: widget.item.detailUrl,
+                  posterUrl: widget.item.posterUrl,
+                ),
+              ),
+            ),
+          ],
         ],
       ),
       body: _isLoading

@@ -6,9 +6,11 @@ import 'catalog/parser.dart';
 import 'catalog/show_channel.dart';
 import 'services/download_manager.dart';
 import 'services/favorites_manager.dart';
+import 'services/global_search_service.dart';
 import 'services/pip_manager.dart';
 import 'services/playback_history_manager.dart';
 import 'services/settings_manager.dart';
+import 'services/tv_cast_service.dart';
 import 'services/tv_mode_service.dart';
 import 'services/update_manager.dart';
 import 'ui/about_update_dialog.dart';
@@ -18,6 +20,7 @@ import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
 import 'ui/girigiri_screen.dart';
+import 'ui/global_search_widgets.dart';
 import 'ui/huarenok_screen.dart';
 import 'ui/kazumi_screen.dart';
 import 'ui/kkys20_screen.dart';
@@ -28,6 +31,31 @@ import 'ui/xiaobao_screen.dart';
 import 'ui/xifanacg_screen.dart';
 
 export 'ui/episode_card.dart';
+
+final GlobalKey<NavigatorState> appNavigatorKey = GlobalKey<NavigatorState>();
+
+void _handleIncomingFlutterTvCast(TvCastPayload payload) {
+  final ctx = appNavigatorKey.currentContext;
+  if (ctx == null) return;
+  final label = payload.title.isNotEmpty ? payload.title : payload.id;
+  ScaffoldMessenger.maybeOf(ctx)?.showSnackBar(
+    SnackBar(content: Text('📲 收到手機推播：$label')),
+  );
+  if (payload.source == GlobalSearchSourceId.tv) {
+    final ep = payload.toCatalogEpisode();
+    Navigator.of(ctx).push(
+      MaterialPageRoute(
+        builder: (_) => NativePlayerScreen(
+          episode: ep,
+          initialPartIndex: payload.partIndex,
+          playlist: [ep],
+        ),
+      ),
+    );
+    return;
+  }
+  openGlobalSearchResult(ctx, payload.toGlobalSearchItem());
+}
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -52,6 +80,7 @@ class DTVSteamsApp extends StatelessWidget {
         return AppThemeScope(
           notifier: settings,
           child: MaterialApp(
+            navigatorKey: appNavigatorKey,
             title: 'dTVSteams',
             debugShowCheckedModeBanner: false,
             navigatorObservers: [appRouteObserver],
@@ -103,11 +132,13 @@ class HomeScreen extends StatefulWidget {
   final bool autoRefresh;
   final List<CatalogEpisode>? initialEpisodes;
   final String? initialChannelId;
+  final GlobalSearchService? globalSearchService;
   const HomeScreen({
     super.key,
     this.autoRefresh = true,
     this.initialEpisodes,
     this.initialChannelId,
+    this.globalSearchService,
   });
 
   @override
@@ -132,8 +163,11 @@ class _HomeScreenState extends State<HomeScreen> {
   String searchQuery = '';
   String selectedYear = '全部';
   bool isSortAscending = false;
+  bool _isSearchPanelOpen = false;
   static const List<String> yearOptions = ['全部', '2026', '2025', '2024', '2023', '2022', '經典懷舊'];
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
+  late final GlobalSearchController _globalSearch;
   final ScrollController _scrollController = ScrollController();
   final DownloadManager _downloadManager = DownloadManager();
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
@@ -144,6 +178,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _globalSearch = GlobalSearchController(
+      activeSource: GlobalSearchSourceId.tv,
+      service: widget.globalSearchService,
+    );
+    _globalSearch.addListener(_onDownloadUpdate);
+    _searchFocusNode.addListener(_onSearchFocusChanged);
     if (widget.initialChannelId != null) {
       currentChannel = ShowChannels.all.firstWhere(
         (c) => c.id == widget.initialChannelId,
@@ -151,7 +191,14 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     }
     _deviceProfile.addListener(_onDownloadUpdate);
-    _deviceProfile.init();
+    _deviceProfile.init().then((_) {
+      if (_deviceProfile.isTvDevice) {
+        final receiver = TvCastReceiverService();
+        receiver.setOnCastReceived(_handleIncomingFlutterTvCast);
+        receiver.start();
+      }
+    });
+    TvCastReceiverService().setOnCastReceived(_handleIncomingFlutterTvCast);
     _downloadManager.addListener(_onDownloadUpdate);
     _downloadManager.init();
     _historyManager.addListener(_onDownloadUpdate);
@@ -220,8 +267,33 @@ class _HomeScreenState extends State<HomeScreen> {
     if (mounted) setState(() {});
   }
 
+  void _onSearchFocusChanged() {
+    if (_searchFocusNode.hasFocus && !_isSearchPanelOpen && mounted) {
+      setState(() => _isSearchPanelOpen = true);
+    }
+  }
+
+  void _submitGlobalSearch(String raw) {
+    final trimmed = raw.trim();
+    FocusScope.of(context).unfocus();
+    setState(() {
+      searchQuery = trimmed;
+      currentPage = 1;
+      _isSearchPanelOpen = false;
+    });
+    if (trimmed.isEmpty) {
+      _globalSearch.cancelAndClear();
+      return;
+    }
+    _globalSearch.run(trimmed);
+  }
+
   @override
   void dispose() {
+    _searchFocusNode.removeListener(_onSearchFocusChanged);
+    _searchFocusNode.dispose();
+    _globalSearch.removeListener(_onDownloadUpdate);
+    _globalSearch.dispose();
     _deviceProfile.removeListener(_onDownloadUpdate);
     _downloadManager.removeListener(_onDownloadUpdate);
     _historyManager.removeListener(_onDownloadUpdate);
@@ -336,10 +408,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   void _switchChannel(ShowChannel newChannel) {
     if (newChannel.id == currentChannel.id) return;
+    _globalSearch.cancelAndClear();
     setState(() {
       currentChannel = newChannel;
       currentPage = 1;
       searchQuery = '';
+      _isSearchPanelOpen = false;
       _searchController.clear();
 
       final cached = _channelPageCache[newChannel.id]?[1];
@@ -775,59 +849,131 @@ class _HomeScreenState extends State<HomeScreen> {
             SliverToBoxAdapter(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.xs),
-                child: Container(
-                  height: 44,
-                  decoration: BoxDecoration(
-                    color: AppColors.surfaceSecondary,
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    border: Border.all(color: AppColors.borderDefault.withValues(alpha: 0.7)),
-                    boxShadow: AppShadows.card,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-                  child: Row(
-                    children: [
-                      Icon(Icons.search_rounded, size: 19, color: AppColors.textSecondary),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: TvFocusableSearchField(
-                          controller: _searchController,
-                          style: AppType.bodyRegular.copyWith(color: AppColors.textPrimary),
-                          decoration: InputDecoration(
-                            hintText: '搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)...',
-                            hintStyle: AppType.body2Medium.copyWith(
-                              color: AppColors.textTertiary,
-                              fontWeight: FontWeight.w400,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      height: 44,
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(color: AppColors.borderDefault.withValues(alpha: 0.7)),
+                        boxShadow: AppShadows.card,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+                      child: Row(
+                        children: [
+                          Icon(Icons.search_rounded, size: 19, color: AppColors.textSecondary),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: TvFocusableSearchField(
+                              controller: _searchController,
+                              focusNode: _searchFocusNode,
+                              textInputAction: TextInputAction.search,
+                              style: AppType.bodyRegular.copyWith(color: AppColors.textPrimary),
+                              decoration: InputDecoration(
+                                hintText: '搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)...',
+                                hintStyle: AppType.body2Medium.copyWith(
+                                  color: AppColors.textTertiary,
+                                  fontWeight: FontWeight.w400,
+                                ),
+                                border: InputBorder.none,
+                                isDense: true,
+                              ),
+                              onChanged: (val) {
+                                final trimmed = val.trim();
+                                setState(() {
+                                  searchQuery = trimmed;
+                                  currentPage = 1;
+                                });
+                                if (trimmed.isEmpty) {
+                                  _globalSearch.cancelAndClear();
+                                }
+                              },
+                              onSubmitted: _submitGlobalSearch,
                             ),
-                            border: InputBorder.none,
-                            isDense: true,
                           ),
-                          onChanged: (val) => setState(() {
-                            searchQuery = val.trim();
-                            currentPage = 1;
-                          }),
+                          if (searchQuery.isNotEmpty)
+                            TvFocusableButton(
+                              borderRadius: BorderRadius.circular(AppRadius.pill),
+                              onPressed: () {
+                                _searchController.clear();
+                                _globalSearch.cancelAndClear();
+                                setState(() {
+                                  searchQuery = '';
+                                  currentPage = 1;
+                                });
+                              },
+                              child: Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: AppColors.surfacePrimary,
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(Icons.close, size: 14, color: AppColors.textSecondary),
+                              ),
+                            ),
+                          TvFocusableButton(
+                            key: const Key('home_search_submit_btn'),
+                            focusScale: 1.04,
+                            borderRadius: BorderRadius.circular(AppRadius.sm),
+                            onPressed: () => _submitGlobalSearch(_searchController.text),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: 6),
+                              child: Text(
+                                '搜尋',
+                                style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (_isSearchPanelOpen) ...[
+                      const SizedBox(height: AppSpacing.xs + 2),
+                      Container(
+                        padding: const EdgeInsets.all(AppSpacing.sm + 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.surfaceSecondary,
+                          borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                          border: Border.all(color: AppColors.borderDefault),
+                          boxShadow: AppShadows.card,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            GlobalSearchSwitchRow(
+                              enabled: _globalSearch.enabled,
+                              onToggle: (next) {
+                                _globalSearch.toggleEnabled(
+                                  next,
+                                  fallbackQuery: _searchController.text,
+                                );
+                              },
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: TvFocusableButton(
+                                borderRadius: BorderRadius.circular(AppRadius.sm),
+                                onPressed: () {
+                                  FocusScope.of(context).unfocus();
+                                  setState(() => _isSearchPanelOpen = false);
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  child: Text(
+                                    '收合搜尋設定',
+                                    style: AppType.caption1Medium.copyWith(color: AppColors.textSecondary),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      if (searchQuery.isNotEmpty)
-                        TvFocusableButton(
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                          onPressed: () {
-                            _searchController.clear();
-                            setState(() {
-                              searchQuery = '';
-                              currentPage = 1;
-                            });
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(4),
-                            decoration: BoxDecoration(
-                              color: AppColors.surfacePrimary,
-                              shape: BoxShape.circle,
-                            ),
-                            child: Icon(Icons.close, size: 14, color: AppColors.textSecondary),
-                          ),
-                        ),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),
@@ -984,7 +1130,51 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               )
-            else if (currentDisplayEpisodes.isEmpty)
+            else if (currentDisplayEpisodes.isEmpty) ...[
+              if (_globalSearch.activeQuery.isNotEmpty && _globalSearch.enabled) ...[
+                if (!_globalSearch.hasPendingOrItems)
+                  SliverToBoxAdapter(
+                    child: Container(
+                      margin: const EdgeInsets.fromLTRB(AppSpacing.lg, AppSpacing.md, AppSpacing.lg, 0),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xl,
+                        vertical: AppSpacing.xl,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.surfaceSecondary,
+                        borderRadius: BorderRadius.circular(AppRadius.modal),
+                        border: Border.all(color: AppColors.borderSeparator),
+                      ),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.movie_filter_outlined,
+                            color: AppColors.textSecondary,
+                            size: 24,
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          Text('無符合篩選條件之集數', style: AppType.bodyMedium),
+                        ],
+                      ),
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: GlobalSearchResultsSection(
+                    query: _globalSearch.activeQuery,
+                    groups: _globalSearch.groups,
+                    onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+                  ),
+                ),
+                SliverToBoxAdapter(
+                  child: GooglePaginationBar(
+                    currentPage: currentPage,
+                    totalPages: totalPages,
+                    isLoading: isLoadingPage,
+                    onPageSelected: goToPage,
+                  ),
+                ),
+              ] else
               SliverFillRemaining(
                 hasScrollBody: false,
                 child: Center(
@@ -1027,6 +1217,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                 borderRadius: BorderRadius.circular(AppRadius.control),
                                 onPressed: () {
                                   _searchController.clear();
+                                  _globalSearch.cancelAndClear();
                                   setState(() {
                                     searchQuery = '';
                                     selectedYear = '全部';
@@ -1037,6 +1228,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   child: OutlinedButton(
                                     onPressed: () {
                                       _searchController.clear();
+                                      _globalSearch.cancelAndClear();
                                       setState(() {
                                         searchQuery = '';
                                         selectedYear = '全部';
@@ -1069,7 +1261,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               )
-            else if (DeviceProfile.isWideOrTv(context)) ...[
+            ] else if (DeviceProfile.isWideOrTv(context)) ...[
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpacing.lg,
@@ -1100,6 +1292,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ),
               ),
+              if (_globalSearch.activeQuery.isNotEmpty && _globalSearch.enabled)
+                SliverToBoxAdapter(
+                  child: GlobalSearchResultsSection(
+                    query: _globalSearch.activeQuery,
+                    groups: _globalSearch.groups,
+                    onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+                  ),
+                ),
               SliverToBoxAdapter(
                 child: GooglePaginationBar(
                   currentPage: currentPage,
@@ -1108,20 +1308,10 @@ class _HomeScreenState extends State<HomeScreen> {
                   onPageSelected: goToPage,
                 ),
               ),
-            ] else
+            ] else ...[
               SliverList(
                 delegate: SliverChildBuilderDelegate(
                   (context, idx) {
-                    // Google Search Style Numbered Pagination Bar at the end of the vertical feed
-                    if (idx == currentDisplayEpisodes.length) {
-                      return GooglePaginationBar(
-                        currentPage: currentPage,
-                        totalPages: totalPages,
-                        isLoading: isLoadingPage,
-                        onPageSelected: goToPage,
-                      );
-                    }
-
                     final ep = currentDisplayEpisodes[idx];
                     return YouTubeEpisodeCard(
                       episode: ep,
@@ -1129,9 +1319,26 @@ class _HomeScreenState extends State<HomeScreen> {
                       onPartTapped: (partIdx) => _openPlayer(ep, partIdx),
                     );
                   },
-                  childCount: currentDisplayEpisodes.length + 1,
+                  childCount: currentDisplayEpisodes.length,
                 ),
               ),
+              if (_globalSearch.activeQuery.isNotEmpty && _globalSearch.enabled)
+                SliverToBoxAdapter(
+                  child: GlobalSearchResultsSection(
+                    query: _globalSearch.activeQuery,
+                    groups: _globalSearch.groups,
+                    onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: GooglePaginationBar(
+                  currentPage: currentPage,
+                  totalPages: totalPages,
+                  isLoading: isLoadingPage,
+                  onPageSelected: goToPage,
+                ),
+              ),
+            ],
           ],
         ),
       ),

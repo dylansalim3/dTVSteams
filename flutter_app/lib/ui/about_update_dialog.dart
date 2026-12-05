@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import '../services/download_manager.dart';
 import '../services/settings_manager.dart';
 import '../services/sleep_timer_manager.dart';
+import '../services/tv_cast_service.dart';
 import '../services/update_manager.dart';
 import 'app_themes.dart';
 import 'app_tokens.dart';
+import 'send_to_tv_sheet.dart';
 import 'sleep_timer_sheet.dart';
 import 'storage_location_sheet.dart';
 import 'theme_picker_sheet.dart';
@@ -453,6 +455,37 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                                 onTap: () {
                                   Navigator.of(context).pop();
                                   showSleepTimerSheet(context);
+                                },
+                              ),
+                              Divider(color: AppColors.borderSubtle, height: 1),
+                              ListTile(
+                                key: const Key('settings_tv_cast_receiver_tile'),
+                                dense: true,
+                                visualDensity: VisualDensity.compact,
+                                contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: 2),
+                                leading: Icon(
+                                  TvCastReceiverService().isRunning
+                                      ? Icons.cast_connected_rounded
+                                      : Icons.cast_rounded,
+                                  size: 20,
+                                  color: TvCastReceiverService().isRunning
+                                      ? AppColors.accentForeground
+                                      : AppColors.textSecondary,
+                                ),
+                                title: Text(
+                                  '接收手機推播 (Send to TV)',
+                                  style: TextStyle(color: AppColors.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                                ),
+                                subtitle: Text(
+                                  '查看此裝置的 Wi-Fi 接收網址與 QR Code',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: AppColors.textMuted, fontSize: 11),
+                                ),
+                                trailing: Icon(Icons.chevron_right, color: AppColors.textTertiary, size: 18),
+                                onTap: () {
+                                  Navigator.of(context).pop();
+                                  showTvCastReceiverDialog(context);
                                 },
                               ),
                             ],

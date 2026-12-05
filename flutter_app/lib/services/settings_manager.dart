@@ -43,6 +43,7 @@ class SettingsManager extends ChangeNotifier {
   bool _keepScreenAwake = true; // Default ON: Prevent sleep during playback
   bool _autoPlayNext = true; // Default ON: Auto-play next part/episode countdown
   bool _precacheEnabled = true; // Default ON: Pre-cache in background while playing
+  bool _globalSearchEnabled = true; // Default ON: Search across all sources
   String? _customDownloadPath; // Null means default app storage
   String _themeId = AppThemes.defaultThemeId;
   Brightness _themeBrightness = Brightness.dark;
@@ -53,6 +54,7 @@ class SettingsManager extends ChangeNotifier {
   bool get keepScreenAwake => _keepScreenAwake;
   bool get autoPlayNext => _autoPlayNext;
   bool get precacheEnabled => _precacheEnabled;
+  bool get globalSearchEnabled => _globalSearchEnabled;
   String? get customDownloadPath => _customDownloadPath;
   String get themeId => _themeId;
   Brightness get themeBrightness => _themeBrightness;
@@ -89,6 +91,9 @@ class SettingsManager extends ChangeNotifier {
           _precacheEnabled = json['precacheEnabled'] as bool? ?? true;
         } else if (json.containsKey('precachePercent')) {
           _precacheEnabled = ((json['precachePercent'] as num?)?.toInt() ?? 5) > 0;
+        }
+        if (json.containsKey('globalSearchEnabled')) {
+          _globalSearchEnabled = json['globalSearchEnabled'] as bool? ?? true;
         }
         if (json.containsKey('customDownloadPath')) {
           _customDownloadPath = json['customDownloadPath'] as String?;
@@ -202,6 +207,13 @@ class SettingsManager extends ChangeNotifier {
     await _persist();
   }
 
+  Future<void> setGlobalSearchEnabled(bool value) async {
+    if (_globalSearchEnabled == value) return;
+    _globalSearchEnabled = value;
+    notifyListeners();
+    await _persist();
+  }
+
   Future<void> _persist() async {
     try {
       if (_settingsFile == null) {
@@ -214,6 +226,7 @@ class SettingsManager extends ChangeNotifier {
         'keepScreenAwake': _keepScreenAwake,
         'autoPlayNext': _autoPlayNext,
         'precacheEnabled': _precacheEnabled,
+        'globalSearchEnabled': _globalSearchEnabled,
         'customDownloadPath': _customDownloadPath,
         'themeId': _themeId,
         'themeBrightness': _themeBrightness == Brightness.light ? 'light' : 'dark',
@@ -232,6 +245,7 @@ class SettingsManager extends ChangeNotifier {
     bool keepScreenAwake = true,
     bool autoPlayNext = true,
     bool precacheEnabled = true,
+    bool globalSearchEnabled = true,
     String? customDownloadPath,
     String themeId = AppThemes.defaultThemeId,
     Brightness themeBrightness = Brightness.dark,
@@ -242,6 +256,7 @@ class SettingsManager extends ChangeNotifier {
     _keepScreenAwake = keepScreenAwake;
     _autoPlayNext = autoPlayNext;
     _precacheEnabled = precacheEnabled;
+    _globalSearchEnabled = globalSearchEnabled;
     _customDownloadPath = customDownloadPath;
     _defaultHomePage = defaultHomePage;
     _themeBrightness = themeBrightness;

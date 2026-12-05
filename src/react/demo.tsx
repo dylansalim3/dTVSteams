@@ -13,6 +13,7 @@ import {
   RiArrowLeftSLine,
   RiArrowRightSLine,
   RiArrowUpLine,
+  RiCastLine,
   RiCheckLine,
   RiCloseLine,
   RiDeleteBin6Line,
@@ -162,6 +163,7 @@ import {
   formatSpeedCompact,
   isTauri,
 } from "./platform.js";
+import { SendToTvModal, SendToTvPayload } from "./SendToTvModal.js";
 import {
   EpisodeItem,
   EpisodePart,
@@ -490,6 +492,7 @@ function AppRouterInner() {
   );
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
   const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
+  const [sendToTvTarget, setSendToTvTarget] = useState<SendToTvPayload | null>(null);
 
   useEffect(() => {
     const onChange = (evt: Event) => {
@@ -1607,6 +1610,27 @@ function AppRouterInner() {
             setDownloadTargetEp(ep);
           }}
         />
+        <button
+          type="button"
+          aria-label="傳送到電視"
+          title="傳送到電視"
+          className="flex size-9 cursor-pointer items-center justify-center rounded-full"
+          onClick={(e) => {
+            e.stopPropagation();
+            setSendToTvTarget({
+              source: "tv",
+              id: ep.id,
+              title: ep.title,
+              posterUrl: ep.poster,
+              showId: showMeta.id,
+              partIndex: isSelected ? safePartIndex : 0,
+            });
+          }}
+        >
+          <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
+            <RiCastLine className="size-4" aria-hidden="true" />
+          </span>
+        </button>
       </div>
     );
 
@@ -2189,28 +2213,47 @@ function AppRouterInner() {
                       />
                     </div>
 
-                    <SegmentedControl
-                      aria-label="播放分段切換"
-                      selectedKeys={[String(safePartIndex)]}
-                      onSelectionChange={(keys) => {
-                        const next = Number(Array.from(keys)[0] ?? 0);
-                        if (!Number.isNaN(next)) {
-                          setUserTriggeredPlay(true);
-                          openTvWatchPage(activeEp.id, next, { replace: true });
+                    <div className="flex flex-wrap items-center gap-2">
+                      <SegmentedControl
+                        aria-label="播放分段切換"
+                        selectedKeys={[String(safePartIndex)]}
+                        onSelectionChange={(keys) => {
+                          const next = Number(Array.from(keys)[0] ?? 0);
+                          if (!Number.isNaN(next)) {
+                            setUserTriggeredPlay(true);
+                            openTvWatchPage(activeEp.id, next, { replace: true });
+                          }
+                        }}
+                        className="min-w-0 flex-1"
+                      >
+                        {parts.map((part, idx) => (
+                          <SegmentedControlItem
+                            key={part.label + idx}
+                            id={String(idx)}
+                            className="flex-1"
+                          >
+                            {part.label}
+                          </SegmentedControlItem>
+                        ))}
+                      </SegmentedControl>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        leadingIcon={RiCastLine}
+                        onClick={() =>
+                          setSendToTvTarget({
+                            source: "tv",
+                            id: activeEp.id,
+                            title: activeEp.title,
+                            posterUrl: activeEp.poster,
+                            showId: detectShowChannel(activeEp).id,
+                            partIndex: safePartIndex,
+                          })
                         }
-                      }}
-                      className="w-full"
-                    >
-                      {parts.map((part, idx) => (
-                        <SegmentedControlItem
-                          key={part.label + idx}
-                          id={String(idx)}
-                          className="flex-1"
-                        >
-                          {part.label}
-                        </SegmentedControlItem>
-                      ))}
-                    </SegmentedControl>
+                      >
+                        傳送到電視
+                      </Button>
+                    </div>
                   </div>
                 );
               })()}
@@ -3435,6 +3478,13 @@ function AppRouterInner() {
           sleepRemainingSeconds={sleepRemainingSeconds}
           onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
           onOpenDownloadCenter={openDownloadCenterPage}
+        />
+
+        <SendToTvModal
+          open={Boolean(sendToTvTarget)}
+          onClose={() => setSendToTvTarget(null)}
+          payload={sendToTvTarget}
+          onNotice={setStatusMessage}
         />
       </div>
     </DirectionProvider>

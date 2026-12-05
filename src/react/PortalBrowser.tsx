@@ -6,6 +6,7 @@ import {
   RiArrowLeftSLine,
   RiArrowRightSLine,
   RiArrowUpLine,
+  RiCastLine,
   RiCheckLine,
   RiCloseLine,
   RiDeleteBin6Line,
@@ -30,6 +31,7 @@ import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { cx } from "@/utils/cx";
 import { EpisodeItem, SHOW_CHANNELS } from "./channels.js";
 import { DeleteDownloadsModal } from "./DeleteDownloadsModal.js";
+import { SendToTvModal } from "./SendToTvModal.js";
 import {
   GLOBAL_SEARCH_CHANGE_EVENT,
   GlobalSearchResultItem,
@@ -487,6 +489,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   }, [effectiveRouteUrl]);
 
   const isDesktop = useIsDesktopViewport();
+  const [isSendToTvOpen, setIsSendToTvOpen] = useState(false);
   const isDuboku = mode === "duboku";
   const isKubb = mode === "kubb";
   const isXiaobao = mode === "xiaobao";
@@ -1869,6 +1872,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     })
                   }
                 />
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={RiCastLine}
+                  onClick={() => setIsSendToTvOpen(true)}
+                >
+                  傳送到電視
+                </Button>
                 {desktopRuntime ? (
                   <>
                     <Button
@@ -3103,6 +3114,22 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           showEpisodeTitle={false}
           onDownloadsChanged={onDesktopDownloadsChange}
           onDeletedNotice={showToast}
+        />
+      ) : null}
+
+      {selectedDetail ? (
+        <SendToTvModal
+          open={isSendToTvOpen}
+          onClose={() => setIsSendToTvOpen(false)}
+          payload={{
+            source: mode,
+            id: selectedDetail.id,
+            title: selectedDetail.title,
+            posterUrl: selectedDetail.posterUrl,
+            groupIdx: selectedGroupIdx,
+            epIdx: selectedEpisodeIdx,
+          }}
+          onNotice={showToast}
         />
       ) : null}
 

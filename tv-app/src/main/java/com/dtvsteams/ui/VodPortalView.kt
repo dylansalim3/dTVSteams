@@ -33,6 +33,11 @@ import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.kubb.KubbVodDetail
 import com.dtvsteams.services.DownloadManager
 import com.dtvsteams.services.FavoritesManager
+import com.dtvsteams.services.GlobalSearchResultItem
+import com.dtvsteams.services.GlobalSearchService
+import com.dtvsteams.services.GlobalSearchSourceGroup
+import com.dtvsteams.services.GlobalSearchSourceId
+import com.dtvsteams.services.GlobalSearchStatus
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.SearchHistoryManager
 import com.dtvsteams.services.SettingsManager
@@ -74,6 +79,7 @@ import com.dtvsteams.ui.UiHelpers.dp
 import com.dtvsteams.ui.UiHelpers.dpf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -144,7 +150,9 @@ class VodPortalView(
     private val onSwitchChannelPicker: (String) -> Unit,
     private val onOpenLibrary: () -> Unit,
     private val onOpenSettings: () -> Unit,
-    private val onOpenDetail: (UnifiedVodCard) -> Unit
+    private val onOpenDetail: (UnifiedVodCard) -> Unit,
+    private val onOpenGlobalResult: (GlobalSearchResultItem) -> Unit = {},
+    private val onOpenTvCast: (() -> Unit)? = null
 ) {
     val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -190,6 +198,9 @@ class VodPortalView(
 
     private var homeSections: List<UnifiedHomeSection> = emptyList()
     private var gridItems: List<UnifiedVodCard> = emptyList()
+    private var globalSearchGroups: List<GlobalSearchSourceGroup> = emptyList()
+    private var globalSearchGeneration = 0
+    private var globalSearchJob: Job? = null
 
     private lateinit var switchBtn: TextView
     private lateinit var searchToggleBtn: TextView
@@ -201,6 +212,9 @@ class VodPortalView(
     private lateinit var contentFrame: FrameLayout
     private lateinit var homeScroll: ScrollView
     private lateinit var homeContainer: LinearLayout
+    private lateinit var searchScroll: ScrollView
+    private lateinit var searchScrollContainer: LinearLayout
+    private lateinit var globalSearchSection: GlobalSearchSectionView
     private lateinit var gridRecycler: RecyclerView
     private lateinit var loadingView: LinearLayout
     private lateinit var emptyOrErrorView: LinearLayout
@@ -235,6 +249,12 @@ class VodPortalView(
         root.post {
             if (emptyOrErrorView.visibility == View.VISIBLE) {
                 emptyRetryBtn.requestFocus()
+                return@post
+            }
+            if (searchScroll.visibility == View.VISIBLE) {
+                if (!searchScroll.requestFocus()) {
+                    switchBtn.requestFocus()
+                }
                 return@post
             }
             if (mode == BrowseMode.HOME || mode == BrowseMode.RECENT) {
@@ -276,9 +296,52 @@ class VodPortalView(
     }
 
     fun destroy() {
+        globalSearchGeneration++
+        globalSearchJob?.cancel()
         FavoritesManager.removeListener(stateListener)
         SearchHistoryManager.removeListener(stateListener)
         UpdateManager.removeListener(stateListener)
+    }
+
+    private fun cancelGlobalSearch() {
+        globalSearchGeneration++
+        globalSearchJob?.cancel()
+        globalSearchJob = null
+        globalSearchGroups = emptyList()
+        if (::globalSearchSection.isInitialized) {
+            globalSearchSection.clear()
+        }
+    }
+
+    private fun runGlobalSearch(query: String) {
+        val clean = query.trim()
+        cancelGlobalSearch()
+        if (clean.isEmpty() || !SettingsManager.globalSearchEnabled) {
+            renderBody()
+            return
+        }
+        val token = ++globalSearchGeneration
+        val active = GlobalSearchSourceId.fromPortalType(portalType)
+        val otherSources = GlobalSearchService.buildOrderedOtherSources(active)
+        globalSearchGroups = GlobalSearchService.createInitialGroups(otherSources)
+        globalSearchSection.update(clean, globalSearchGroups)
+        renderBody()
+        globalSearchJob = scope.launch {
+            GlobalSearchService.runAcrossSources(
+                query = clean,
+                sources = otherSources,
+                isCancelled = { token != globalSearchGeneration || !SettingsManager.globalSearchEnabled },
+                onSourceResolved = { resolved ->
+                    activity.runOnUiThread {
+                        if (token != globalSearchGeneration || !SettingsManager.globalSearchEnabled) return@runOnUiThread
+                        globalSearchGroups = globalSearchGroups.map {
+                            if (it.source == resolved.source) resolved else it
+                        }
+                        globalSearchSection.update(clean, globalSearchGroups)
+                    }
+                }
+            )
+        }
     }
 
     fun rebuildTheme() {
@@ -344,6 +407,15 @@ class VodPortalView(
         }
         navbar.addView(searchToggleBtn)
         navbar.addView(refreshBtn)
+        if (onOpenTvCast != null) {
+            navbar.addView(UiHelpers.makeSecondaryButton(activity, "📲 投送") {
+                onOpenTvCast.invoke()
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(activity, 6)
+                }
+            })
+        }
         navbar.addView(libraryBtn)
         navbar.addView(settingsBtn)
         root.addView(navbar)
@@ -387,6 +459,23 @@ class VodPortalView(
             visibility = View.GONE
             addView(homeContainer)
         }
+        searchScrollContainer = LinearLayout(activity).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, dp(activity, 12))
+        }
+        globalSearchSection = GlobalSearchSectionView(
+            activity = activity,
+            onSelectItem = onOpenGlobalResult,
+            onDisableGlobalSearch = {
+                SettingsManager.setGlobalSearchEnabled(false)
+                cancelGlobalSearch()
+                renderBody(scrollToTop = true, focusFirstGridItem = true)
+            }
+        )
+        searchScroll = ScrollView(activity).apply {
+            visibility = View.GONE
+            addView(searchScrollContainer)
+        }
         val cols = if (activity.resources.displayMetrics.widthPixels >= dp(activity, 1080)) 5 else 4
         gridRecycler = RecyclerView(activity).apply {
             layoutManager = GridLayoutManager(activity, cols)
@@ -425,6 +514,7 @@ class VodPortalView(
             addView(row)
         }
         contentFrame.addView(homeScroll)
+        contentFrame.addView(searchScroll)
         contentFrame.addView(gridRecycler)
         contentFrame.addView(emptyOrErrorView)
         contentFrame.addView(loadingView)
@@ -450,9 +540,19 @@ class VodPortalView(
             initialQuery = searchQuery,
             recentQueries = SearchHistoryManager.getHistory(),
             hotTags = listOf("港劇", "TVB", "綜藝", "喜劇", "懸疑", "動漫", "電影"),
+            showGlobalSearchToggle = true,
+            onGlobalSearchToggled = { enabled ->
+                if (!enabled) {
+                    cancelGlobalSearch()
+                    if (mode == BrowseMode.SEARCH) renderBody()
+                } else if (mode == BrowseMode.SEARCH && searchQuery.isNotEmpty()) {
+                    runGlobalSearch(searchQuery)
+                }
+            },
             onSubmit = { query ->
                 if (query.isEmpty()) {
                     searchQuery = ""
+                    cancelGlobalSearch()
                     updateBadges()
                     if (mode == BrowseMode.SEARCH) loadHome(focusTabKey = "home")
                 } else {
@@ -851,6 +951,7 @@ class VodPortalView(
 
     private fun loadHome(forceRefresh: Boolean = false, focusTabKey: String? = null) {
         mode = BrowseMode.HOME
+        cancelGlobalSearch()
         lastErrorMessage = null
         renderNavStrip(focusTabKey)
         renderFilterStrip()
@@ -922,6 +1023,7 @@ class VodPortalView(
 
     private fun loadRecentUpdates(forceRefresh: Boolean = false, focusTabKey: String? = null) {
         mode = BrowseMode.RECENT
+        cancelGlobalSearch()
         lastErrorMessage = null
         renderNavStrip(focusTabKey)
         renderFilterStrip()
@@ -985,6 +1087,7 @@ class VodPortalView(
         focusFirstItem: Boolean = false
     ) {
         mode = BrowseMode.CATEGORY
+        cancelGlobalSearch()
         currentPage = page
         lastErrorMessage = null
         renderNavStrip(focusTabKey)
@@ -1144,6 +1247,13 @@ class VodPortalView(
         lastErrorMessage = null
         renderNavStrip()
         renderFilterStrip()
+        if (SettingsManager.globalSearchEnabled) {
+            if (page == 1 || globalSearchGroups.isEmpty() || forceRefresh) {
+                runGlobalSearch(trimmed)
+            }
+        } else {
+            cancelGlobalSearch()
+        }
         val key = "search:${portalType.id}:$trimmed:$page"
         val cached = pageCache[key]
         if (!forceRefresh && cached != null) {
@@ -1155,7 +1265,13 @@ class VodPortalView(
         }
 
         emptyOrErrorView.visibility = View.GONE
-        loadingView.visibility = View.VISIBLE
+        if (!SettingsManager.globalSearchEnabled) {
+            loadingView.visibility = View.VISIBLE
+        } else {
+            loadingView.visibility = View.GONE
+            gridItems = emptyList()
+            renderBody(scrollToTop = true)
+        }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
                 runCatching {
@@ -1219,6 +1335,7 @@ class VodPortalView(
     private fun renderBody(scrollToTop: Boolean = false, focusFirstGridItem: Boolean = false) {
         val t = SettingsManager.activeTheme
         if (mode == BrowseMode.HOME || mode == BrowseMode.RECENT) {
+            searchScroll.visibility = View.GONE
             gridRecycler.visibility = View.GONE
             paginationBar.visibility = View.GONE
             if (homeSections.isEmpty()) {
@@ -1261,8 +1378,65 @@ class VodPortalView(
                 }
                 homeContainer.addView(rowRecycler)
             }
+        } else if (mode == BrowseMode.SEARCH && SettingsManager.globalSearchEnabled && searchQuery.isNotEmpty()) {
+            homeScroll.visibility = View.GONE
+            gridRecycler.visibility = View.GONE
+            emptyOrErrorView.visibility = View.GONE
+            searchScroll.visibility = View.VISIBLE
+            searchScrollContainer.removeAllViews()
+
+            if (gridItems.isNotEmpty()) {
+                searchScrollContainer.addView(TextView(activity).apply {
+                    text = "${portalType.emoji} ${portalType.title} 搜尋結果 (${gridItems.size})"
+                    textSize = 16f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(t.textPrimary)
+                    setPadding(0, dp(activity, 10), 0, dp(activity, 6))
+                })
+                val currentRowRecycler = RecyclerView(activity).apply {
+                    layoutManager = LinearLayoutManager(activity, LinearLayoutManager.HORIZONTAL, false)
+                    adapter = VodRowAdapter(gridItems)
+                    clipToPadding = false
+                    setPadding(dp(activity, 4), dp(activity, 2), dp(activity, 4), dp(activity, 2))
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(activity, 218))
+                }
+                searchScrollContainer.addView(currentRowRecycler)
+                if (focusFirstGridItem) {
+                    currentRowRecycler.post {
+                        currentRowRecycler.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus()
+                    }
+                }
+                paginationBar.visibility = if (totalPages > 1) View.VISIBLE else View.GONE
+                if (totalPages > 1) renderPagination()
+            } else {
+                paginationBar.visibility = View.GONE
+                val hasGlobalPendingOrItems = globalSearchGroups.any {
+                    it.status == GlobalSearchStatus.LOADING || it.items.isNotEmpty()
+                }
+                if (lastErrorMessage != null || !hasGlobalPendingOrItems) {
+                    searchScrollContainer.addView(TextView(activity).apply {
+                        text = lastErrorMessage ?: "找不到與「$searchQuery」相關的影片"
+                        textSize = 14f
+                        setTextColor(t.textSecondary)
+                        gravity = Gravity.CENTER
+                        setPadding(dp(activity, 16), dp(activity, 16), dp(activity, 16), dp(activity, 16))
+                        background = TvDrawables.pill(t.surfaceSecondary, t.borderSeparator, dpf(activity, 12f))
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            topMargin = dp(activity, 8)
+                        }
+                    })
+                }
+            }
+
+            (globalSearchSection.root.parent as? ViewGroup)?.removeView(globalSearchSection.root)
+            searchScrollContainer.addView(globalSearchSection.root)
+            globalSearchSection.update(searchQuery, globalSearchGroups, forceRebuildRows = true)
+            if (scrollToTop) {
+                searchScroll.scrollTo(0, 0)
+            }
         } else {
             homeScroll.visibility = View.GONE
+            searchScroll.visibility = View.GONE
             if (gridItems.isEmpty()) {
                 gridRecycler.visibility = View.GONE
                 paginationBar.visibility = View.GONE

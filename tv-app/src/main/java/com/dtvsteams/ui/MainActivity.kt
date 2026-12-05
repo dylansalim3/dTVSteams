@@ -12,7 +12,11 @@ import androidx.lifecycle.lifecycleScope
 import com.dtvsteams.catalog.CatalogEpisode
 import com.dtvsteams.catalog.ShowChannels
 import com.dtvsteams.services.DefaultHomePage
+import com.dtvsteams.services.GlobalSearchResultItem
+import com.dtvsteams.services.GlobalSearchSourceId
 import com.dtvsteams.services.SettingsManager
+import com.dtvsteams.services.TvCastPayload
+import com.dtvsteams.services.TvCastReceiver
 import com.dtvsteams.services.UpdateManager
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -28,6 +32,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private val backStack = mutableListOf<ScreenEntry>()
     private var lastRootBackPressMs = 0L
+    private var tvCastReceiver: TvCastReceiver? = null
 
     private val playerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -51,6 +56,12 @@ class MainActivity : AppCompatActivity() {
         setContentView(rootContainer)
 
         openDefaultHome(SettingsManager.defaultHomePage)
+
+        tvCastReceiver = TvCastReceiver(
+            onCastReceived = { payload ->
+                runOnUiThread { handleIncomingTvCast(payload) }
+            }
+        ).also { it.start() }
 
         // Silent startup update check (enforces 12h cooldown)
         lifecycleScope.launch {
@@ -170,12 +181,35 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private fun openTvCastDialog() {
+        val receiver = tvCastReceiver
+        Dialogs.showTvCastReceiverDialog(
+            activity = this,
+            receiverUrl = receiver?.receiverUrl(),
+            isRunning = receiver?.isRunning == true
+        )
+    }
+
+    private fun handleIncomingTvCast(payload: TvCastPayload) {
+        if (isFinishing || isDestroyed) return
+        val label = payload.title.ifEmpty { payload.id }
+        Toast.makeText(this, "📲 收到手機推播：$label", Toast.LENGTH_SHORT).show()
+        if (payload.source == GlobalSearchSourceId.TV) {
+            val ep = payload.toCatalogEpisode()
+            startActivity(PlayerActivity.createIntent(this, ep, payload.partIndex, playlist = listOf(ep)))
+            return
+        }
+        val portal = payload.source.portalType ?: return
+        pushScreen(createVodDetailEntry(portal, payload.toVodCard()))
+    }
+
     private fun openSettingsDialog() {
         Dialogs.showSettingsAndUpdateDialog(
             activity = this,
             scope = lifecycleScope,
             onThemeChanged = { rebuildAllThemes() },
-            onSwitchHomePortal = { page -> openDefaultHome(page) }
+            onSwitchHomePortal = { page -> openDefaultHome(page) },
+            onOpenTvCast = { openTvCastDialog() }
         )
     }
 
@@ -189,7 +223,9 @@ class MainActivity : AppCompatActivity() {
             onOpenSettings = { openSettingsDialog() },
             onPlayEpisode = { ep, partIdx, playlist ->
                 startActivity(PlayerActivity.createIntent(this, ep, partIdx, playlist = playlist))
-            }
+            },
+            onOpenGlobalResult = { item -> openGlobalSearchResult(item) },
+            onOpenTvCast = { openTvCastDialog() }
         )
         return ScreenEntry.TvShows(view)
     }
@@ -204,9 +240,21 @@ class MainActivity : AppCompatActivity() {
             onOpenSettings = { openSettingsDialog() },
             onOpenDetail = { card ->
                 pushScreen(createVodDetailEntry(portalType, card))
-            }
+            },
+            onOpenGlobalResult = { item -> openGlobalSearchResult(item) },
+            onOpenTvCast = { openTvCastDialog() }
         )
         return ScreenEntry.VodPortal(view)
+    }
+
+    private fun openGlobalSearchResult(item: GlobalSearchResultItem) {
+        if (item.source == GlobalSearchSourceId.TV) {
+            val ep = item.tvEpisode ?: return
+            startActivity(PlayerActivity.createIntent(this, ep, 0, playlist = listOf(ep)))
+            return
+        }
+        val portal = item.source.portalType ?: return
+        pushScreen(createVodDetailEntry(portal, item.card))
     }
 
     private fun createVodDetailEntry(portalType: VodPortalType, card: UnifiedVodCard): ScreenEntry.VodDetail {
@@ -292,6 +340,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        tvCastReceiver?.stop()
+        tvCastReceiver = null
         clearStack()
         super.onDestroy()
     }

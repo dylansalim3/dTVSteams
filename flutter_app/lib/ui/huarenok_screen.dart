@@ -5,6 +5,9 @@ import '../huarenok/huarenok_models.dart';
 import '../huarenok/huarenok_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
+import '../services/global_search_service.dart';
+import '../services/tv_cast_service.dart';
+import 'send_to_tv_sheet.dart';
 import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
@@ -14,6 +17,7 @@ import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
 import 'girigiri_screen.dart';
+import 'global_search_widgets.dart';
 import 'kazumi_screen.dart';
 import 'kkys20_screen.dart';
 import 'xifanacg_screen.dart';
@@ -55,6 +59,8 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
   final UpdateManager _updateManager = UpdateManager();
   final TextEditingController _searchController = TextEditingController();
   final ScrollController _scrollController = ScrollController();
+  late final GlobalSearchController _globalSearch =
+      GlobalSearchController(activeSource: GlobalSearchSourceId.huarenok);
 
   _HuarenokBrowseMode _mode = _HuarenokBrowseMode.home;
   HuarenokCategory _selectedCategory = HuarenokCategories.movie;
@@ -77,6 +83,7 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
   void initState() {
     super.initState();
     _service = widget.service ?? HuarenokService();
+    _globalSearch.addListener(_onGlobalSearchUpdate);
     _downloadManager.init();
     _updateManager.init();
 
@@ -89,6 +96,7 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
       _activeSearchQuery = initialQuery;
       _recordRecentSearch(initialQuery);
       _loadSearchPage(1);
+      _globalSearch.run(initialQuery);
     } else if (initialCat.isNotEmpty && initialCat != 'home') {
       _mode = _HuarenokBrowseMode.category;
       _selectedCategory = HuarenokCategories.all.firstWhere(
@@ -114,8 +122,14 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
     }
   }
 
+  void _onGlobalSearchUpdate() {
+    if (mounted) setState(() {});
+  }
+
   @override
   void dispose() {
+    _globalSearch.removeListener(_onGlobalSearchUpdate);
+    _globalSearch.dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -275,6 +289,7 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
       _selectHome();
       return;
     }
+    _globalSearch.cancelAndClear();
     setState(() {
       _selectedCategory = cat;
       _activeSearchQuery = '';
@@ -291,10 +306,12 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
       _activeSearchQuery = trimmed;
     });
     _loadSearchPage(1);
+    _globalSearch.run(trimmed);
   }
 
   void _clearSearch() {
     _searchController.clear();
+    _globalSearch.cancelAndClear();
     setState(() {
       _activeSearchQuery = '';
     });
@@ -730,6 +747,16 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
               ),
             ],
           ),
+          const SizedBox(height: AppSpacing.sm),
+          GlobalSearchSwitchRow(
+            enabled: _globalSearch.enabled,
+            onToggle: (next) => _globalSearch.toggleEnabled(
+              next,
+              fallbackQuery: _activeSearchQuery.isNotEmpty
+                  ? _activeSearchQuery
+                  : _searchController.text,
+            ),
+          ),
           if (_recentSearches.isNotEmpty) ...[
             const SizedBox(height: AppSpacing.sm),
             SingleChildScrollView(
@@ -981,6 +1008,17 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_errorMessage != null) {
+      if (_mode == _HuarenokBrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: _errorMessage!,
+          isError: true,
+          onRetry: _refreshCurrent,
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
@@ -1021,6 +1059,15 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
     }
 
     if (_items.isEmpty) {
+      if (_mode == _HuarenokBrowseMode.search &&
+          _globalSearch.enabled &&
+          _globalSearch.activeQuery.isNotEmpty) {
+        return GlobalSearchFallbackScrollView(
+          controller: _globalSearch,
+          emptyOrErrorMessage: '找不到符合的影片',
+          scrollController: _scrollController,
+        );
+      }
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -1073,6 +1120,16 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
             ),
           ),
           SliverToBoxAdapter(child: _buildPaginationBar()),
+          if (_mode == _HuarenokBrowseMode.search &&
+              _globalSearch.enabled &&
+              _globalSearch.activeQuery.isNotEmpty)
+            SliverToBoxAdapter(
+              child: GlobalSearchResultsSection(
+                query: _globalSearch.activeQuery,
+                groups: _globalSearch.groups,
+                onDisableGlobalSearch: () => _globalSearch.toggleEnabled(false),
+              ),
+            ),
         ],
       ),
     );
@@ -1714,6 +1771,21 @@ class _HuarenokDetailScreenState extends State<HuarenokDetailScreen> {
                             color: isFav ? const Color(0xFFE53935) : AppColors.textSecondary,
                           ),
                           onPressed: _toggleFavorite,
+                        ),
+                        IconButton(
+                          key: const Key('huarenok_send_to_tv_btn'),
+                          icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
+                          tooltip: '傳送到電視',
+                          onPressed: () => showSendToTvSheet(
+                            context,
+                            TvCastPayload(
+                              source: GlobalSearchSourceId.huarenok,
+                              id: widget.item.id,
+                              title: detail.title,
+                              detailUrl: widget.item.detailUrl,
+                              posterUrl: widget.item.posterUrl,
+                            ),
+                          ),
                         ),
                       ],
                     ),
