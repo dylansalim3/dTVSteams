@@ -134,6 +134,19 @@ void main() {
       expect(res.items.first.title, '不夜港');
       expect(res.items.first.remarks, '2026 · 大陆');
       expect(res.filterGroups.map((g) => g.key), ['genre', 'country', 'year']);
+
+      const mixedYearHtml = '''
+        <div class="lists-content">
+          <ul>
+            <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝</a></h2></li>
+            <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2></li>
+            <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2></li>
+            <li><a href="/vod/201957352.html"><div class="countrie"><span>2019</span></div></a><h2><a>摩登家庭</a></h2></li>
+          </ul>
+        </div>
+      ''';
+      final sorted = NunuyyService.parseCategoryHtml(mixedYearHtml, currentPage: 1);
+      expect(sorted.items.map((e) => e.id).toList(), ['202620546', '202627840', '201957352', '200713126']);
     });
 
     test('parses detail excluding ep_slug=other and decodes play JSON', () {

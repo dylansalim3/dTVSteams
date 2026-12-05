@@ -152,6 +152,22 @@ class ParityFeaturesTest {
 
         val playJson = """{"video_plays":[{"play_data":"https://pptv.qqqrst.com/bad/index.m3u8","src_site":"sdzy2"},{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}"""
         assertEquals("https://v.fengbao14.com/video/index.m3u8", NunuyyService.parsePlayJson(playJson))
+
+        val mixedYearHtml = """
+            <div class="lists-content">
+              <ul>
+                <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝</a></h2></li>
+                <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2></li>
+                <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2></li>
+                <li><a href="/vod/201957352.html"><div class="countrie"><span>2019</span></div></a><h2><a>摩登家庭</a></h2></li>
+              </ul>
+            </div>
+        """.trimIndent()
+        val sortedCat = NunuyyService.parseCategoryHtml(mixedYearHtml, 1)
+        assertEquals(
+            listOf("202620546", "202627840", "201957352", "200713126"),
+            sortedCat.items.map { it.id }
+        )
     }
 
     @Test

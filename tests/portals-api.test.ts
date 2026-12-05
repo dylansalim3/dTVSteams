@@ -294,5 +294,25 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     const nnRes = await nunuyyGet({ request: nnReq });
     expect(nnRes.status).toBe(200);
     expect(await nnRes.text()).toContain("/api/nunuyy?action=hls&url=https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Fseg-001.ts");
+
+    const sortedRatingCat = parseNunuyyCategoryHtml(
+      `
+      <div class="lists-content">
+        <ul>
+          <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝1566</a></h2><footer><span class="rate">9.8</span></footer></li>
+          <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2><footer><span class="rate">8.8</span></footer></li>
+          <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2><footer><span class="rate">8.4</span></footer></li>
+          <li><a href="/vod/201957352.html"><div class="countrie"><span>2019</span></div></a><h2><a>摩登家庭</a></h2><footer><span class="rate">9.7</span></footer></li>
+        </ul>
+      </div>
+      `,
+      1,
+    );
+    expect(sortedRatingCat.items.map((x: { id: string }) => x.id)).toEqual([
+      "202620546",
+      "202627840",
+      "201957352",
+      "200713126",
+    ]);
   });
 });

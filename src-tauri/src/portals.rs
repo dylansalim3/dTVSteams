@@ -3170,7 +3170,31 @@ fn parse_nunuyy_cards<'a>(li_iter: impl Iterator<Item = ElementRef<'a>>) -> Vec<
         });
     }
 
+    items.sort_by_key(|item| {
+        let yr = extract_nunuyy_item_year(&item.year, &item.id);
+        std::cmp::Reverse(yr)
+    });
+
     items
+}
+
+fn extract_nunuyy_item_year(year: &str, id: &str) -> u32 {
+    let trimmed = year.trim();
+    if trimmed.len() == 4 {
+        if let Ok(n) = trimmed.parse::<u32>() {
+            if (1900..=2100).contains(&n) {
+                return n;
+            }
+        }
+    }
+    if id.len() >= 4 {
+        if let Ok(n) = id[..4].parse::<u32>() {
+            if (1900..=2100).contains(&n) {
+                return n;
+            }
+        }
+    }
+    0
 }
 
 fn nunuyy_tab_mapping(dt_label: &str) -> Option<(&'static str, &'static str)> {
@@ -3958,5 +3982,18 @@ mod tests {
             parse_nunuyy_play_json(&play_json).as_deref(),
             Some("https://v.fengbao14.com/video/index.m3u8")
         );
+
+        let mixed_year_html = r#"
+        <div class="lists-content">
+          <ul>
+            <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝</a></h2><footer><span class="rate">9.8</span></footer></li>
+            <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2><footer><span class="rate">8.8</span></footer></li>
+            <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2><footer><span class="rate">8.4</span></footer></li>
+            <li><a href="/vod/201957352.html"><div class="countrie"><span>2019</span></div></a><h2><a>摩登家庭</a></h2><footer><span class="rate">9.7</span></footer></li>
+          </ul>
+        </div>"#;
+        let sorted_cat = parse_nunuyy_category_html(mixed_year_html, 1);
+        let ids: Vec<&str> = sorted_cat.items.iter().map(|i| i.id.as_str()).collect();
+        assert_eq!(ids, vec!["202620546", "202627840", "201957352", "200713126"]);
     }
 }

@@ -230,7 +230,31 @@ class NunuyyService {
       );
     }
 
-    return items;
+    return sortItemsNewestFirst(items);
+  }
+
+  static int _extractItemYear(String year, String id) {
+    final trimmed = year.trim();
+    if (RegExp(r'^(19|20)\d{2}$').hasMatch(trimmed)) {
+      return int.parse(trimmed);
+    }
+    final m = RegExp(r'^(19|20)\d{2}').firstMatch(id.trim());
+    if (m != null) {
+      return int.parse(m.group(0)!);
+    }
+    return 0;
+  }
+
+  static List<NunuyyVodItem> sortItemsNewestFirst(List<NunuyyVodItem> items) {
+    if (items.length <= 1) return items;
+    final indexed = items.asMap().entries.toList();
+    indexed.sort((a, b) {
+      final yB = _extractItemYear(b.value.year, b.value.id);
+      final yA = _extractItemYear(a.value.year, a.value.id);
+      if (yB != yA) return yB.compareTo(yA);
+      return a.key.compareTo(b.key);
+    });
+    return indexed.map((e) => e.value).toList();
   }
 
   static List<NunuyyHomeSection> parseHomeHtml(String html) {

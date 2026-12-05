@@ -131,6 +131,23 @@ function parseCardsInHtml(html) {
   return items;
 }
 
+function extractItemYearNum(item) {
+  const rawYear = String(item?.year || "").trim();
+  if (/^(19|20)\d{2}$/.test(rawYear)) {
+    return Number(rawYear);
+  }
+  const idMatch = String(item?.id || "").match(/^(19|20)\d{2}/);
+  return idMatch ? Number(idMatch[0]) : 0;
+}
+
+export function sortNunuyyItemsNewestFirst(items) {
+  if (!Array.isArray(items) || items.length <= 1) return items || [];
+  return items
+    .map((item, index) => ({ item, index, yr: extractItemYearNum(item) }))
+    .sort((a, b) => (b.yr !== a.yr ? b.yr - a.yr : a.index - b.index))
+    .map((entry) => entry.item);
+}
+
 const HOME_TAB_TO_CATEGORY = {
   电影: { suffix: "電影", typeId: "movie" },
   電影: { suffix: "電影", typeId: "movie" },
@@ -180,7 +197,7 @@ export function parseNunuyyHomeHtml(html) {
       for (let i = 0; i < dtMatches.length && i < ulMatches.length; i += 1) {
         const mapped = HOME_TAB_TO_CATEGORY[dtMatches[i]];
         if (!mapped) continue;
-        const items = parseCardsInHtml(ulMatches[i][1]);
+        const items = sortNunuyyItemsNewestFirst(parseCardsInHtml(ulMatches[i][1]));
         if (items.length > 0) {
           sections.push({
             title: `${heading || "正在熱映"} · ${mapped.suffix}`,
@@ -195,7 +212,7 @@ export function parseNunuyyHomeHtml(html) {
     if (ulMatches.length === 0 || !heading) continue;
     const typeLinkMatch = block.match(/href="\/type-([a-z0-9]+)\//i);
     const typeId = typeLinkMatch ? typeLinkMatch[1] : null;
-    const items = parseCardsInHtml(ulMatches[0][1]);
+    const items = sortNunuyyItemsNewestFirst(parseCardsInHtml(ulMatches[0][1]));
     if (items.length > 0) {
       sections.push({
         title: heading,
@@ -292,7 +309,9 @@ function computeTotalPages(html, itemCount, page) {
 export function parseNunuyyCategoryHtml(html, page = 1) {
   const listSlice = extractMainListSlice(html);
   const ulMatch = listSlice.match(/<ul[^>]*>([\s\S]*?)<\/ul>/i);
-  const items = parseCardsInHtml(ulMatch ? ulMatch[1] : listSlice);
+  const items = sortNunuyyItemsNewestFirst(
+    parseCardsInHtml(ulMatch ? ulMatch[1] : listSlice),
+  );
   const filterGroups = parseFilterGroups(html);
   const totalPages = computeTotalPages(html, items.length, page);
 
@@ -307,7 +326,9 @@ export function parseNunuyyCategoryHtml(html, page = 1) {
 export function parseNunuyySearchHtml(html, page = 1) {
   const listSlice = extractMainListSlice(html);
   const ulMatch = listSlice.match(/<ul[^>]*>([\s\S]*?)<\/ul>/i);
-  const items = parseCardsInHtml(ulMatch ? ulMatch[1] : listSlice);
+  const items = sortNunuyyItemsNewestFirst(
+    parseCardsInHtml(ulMatch ? ulMatch[1] : listSlice),
+  );
   const totalPages = computeTotalPages(html, items.length, page);
 
   return {
@@ -420,7 +441,8 @@ export function parseNunuyyDetailHtml(html, vodId) {
   const sourceGroups = episodes.length > 0 ? [{ name: "努努雲播", episodes }] : [];
 
   const likeIdx = html.search(/<div[^>]*class="[^"]*\blist-like\b[^"]*"/i);
-  const relatedItems = likeIdx >= 0 ? parseCardsInHtml(html.slice(likeIdx)) : [];
+  const relatedItems =
+    likeIdx >= 0 ? sortNunuyyItemsNewestFirst(parseCardsInHtml(html.slice(likeIdx))) : [];
 
   return {
     id: cleanId,

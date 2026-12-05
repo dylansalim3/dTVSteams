@@ -166,7 +166,28 @@ class NunuyyService {
                     )
                 )
             }
-            return items
+            return sortItemsNewestFirst(items)
+        }
+
+        private fun extractLeadingYear(raw: String): Int? {
+            val trimmed = raw.trim()
+            if (trimmed.length >= 4 && (trimmed.startsWith("19") || trimmed.startsWith("20"))) {
+                return trimmed.substring(0, 4).toIntOrNull()
+            }
+            return null
+        }
+
+        private fun extractItemYear(item: NunuyyVodItem): Int {
+            return extractLeadingYear(item.actors) ?: extractLeadingYear(item.id) ?: 0
+        }
+
+        fun sortItemsNewestFirst(items: List<NunuyyVodItem>): List<NunuyyVodItem> {
+            if (items.size <= 1) return items
+            return items.withIndex()
+                .sortedWith(compareByDescending<IndexedValue<NunuyyVodItem>> {
+                    extractItemYear(it.value)
+                }.thenBy { it.index })
+                .map { it.value }
         }
 
         fun parseHomeHtml(html: String): List<NunuyyHomeSection> {
