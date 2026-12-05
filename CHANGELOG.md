@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.28.0](https://github.com/dylansalim3/dTVSteams/compare/v1.27.0...v1.28.0) (2026-12-05)
+
+
+### Features
+
+* ensure category filters across all sources and recommendations on player screens ([ea2944d](https://github.com/dylansalim3/dTVSteams/commit/ea2944d5647e4a3f7cf82340268ffcecd0b1ed84))
+
+
+### Bug Fixes
+
+* **player,kubb:** align rounded corners across skins and add MPD-to-HLSv7 fallback plus fixed Kubb categories ([cb5bb87](https://github.com/dylansalim3/dTVSteams/commit/cb5bb87b33a1bb3782924b508744e72e2a411baa))
+
 ## [1.27.0](https://github.com/dylansalim3/dTVSteams/compare/v1.26.1...v1.27.0) (2026-12-05)
 
 
