@@ -221,10 +221,11 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(video?.getAttribute("src")).toContain(encodeURIComponent(`${STALE_EPISODE.id}2/`));
     });
 
-    // Open Library modal -> History tab -> verify 4-source collapsible section, relative timestamp & clear
+    // Open Library modal -> History tab -> one flat merged list (no section
+    // headers), relative timestamp & clear.
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));
-    expect(screen.getByText("電視節目")).toBeTruthy();
+    expect(screen.queryByText("電視節目")).toBeNull();
     expect(screen.getByText(/今天 \d\d:\d\d/)).toBeTruthy();
     expect(screen.getAllByText(STALE_EPISODE.title).length).toBeGreaterThanOrEqual(1);
 

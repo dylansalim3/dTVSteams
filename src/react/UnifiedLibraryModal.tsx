@@ -222,18 +222,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     showName?: string;
     title?: string;
   }) => {
-    if (opts.source !== "tv") {
-      // Non-TV (portal) sources: show the source badge so merged history rows
-      // still indicate where the item came from.
-      const meta = MEDIA_SOURCE_META[opts.source];
-      if (!meta) return null;
-      return (
-        <div className="mb-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
-          <span className="shrink-0">{meta.emoji}</span>
-          <span className="truncate">{meta.label}</span>
-        </div>
-      );
-    }
+    if (opts.source !== "tv") return null;
     const ch = detectShowChannel({
       id: opts.id,
       showId: opts.showId,
@@ -841,6 +830,17 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     const cleanTitle = stripSourcePrefixFromTitle(rec.title, rec.showName, rec.source);
     const relTime = rec.updatedAt ? formatRelativeHistoryDate(rec.updatedAt) : "";
     const subtitle = `${rec.partLabel} | ${formatMediaClock(rec.currentTime)} / ${formatMediaClock(rec.duration)} (${rec.percentage}%)`;
+    // History is one flat merged list, so each row carries a badge showing the
+    // source it came from (TV shows already render their channel label).
+    const sourceBadge =
+      rec.source !== "tv" && MEDIA_SOURCE_META[rec.source]
+        ? (
+          <div className="mb-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+            <span className="shrink-0">{MEDIA_SOURCE_META[rec.source].emoji}</span>
+            <span className="truncate">{MEDIA_SOURCE_META[rec.source].label}</span>
+          </div>
+        )
+        : null;
 
     const handleOpen = () => {
       onClose();
@@ -877,6 +877,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
               progress: rec.percentage / 100,
             })}
             <div className="min-w-0 flex-1">
+              {sourceBadge}
               {renderTvShowLabel({
                 source: rec.source,
                 id: rec.episodeId,
@@ -937,6 +938,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
             topRightBadge: relTime || undefined,
             progress: rec.percentage / 100,
           })}
+          {sourceBadge}
           {renderTvShowLabel({
             source: rec.source,
             id: rec.episodeId,
