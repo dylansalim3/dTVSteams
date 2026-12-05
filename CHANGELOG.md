@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.25.0](https://github.com/dylansalim3/dTVSteams/compare/v1.24.0...v1.25.0) (2026-12-05)
+
+
+### Features
+
+* **nunuyy:** prioritize newest release year first across every sorting mode ([28feb04](https://github.com/dylansalim3/dTVSteams/commit/28feb04afc92e140ccd44254fa24059fc87ff5f6))
+* **web:** add BrowserRouter routes for every page and refresh persistence ([0ad62d2](https://github.com/dylansalim3/dTVSteams/commit/0ad62d217fb6f1a4cd163caaf7b8c0b58226e263))
+
+
+### Bug Fixes
+
+* **nunuyy:** align web detail & filter payload shape with xiaobao ([6b622dd](https://github.com/dylansalim3/dTVSteams/commit/6b622ddb42cf59f99600c8a4e080761b974139e5))
+* **nunuyy:** start 最新 sorting with current released year ahead of future placeholders ([2d4a89e](https://github.com/dylansalim3/dTVSteams/commit/2d4a89e7f68d1057f38d60142fefc00431b0816e))
+
+
+### Performance Improvements
+
+* **nunuyy:** prioritize fast CDNs, prefetch HLS fragments, and add line switcher ([ce3dee2](https://github.com/dylansalim3/dTVSteams/commit/ce3dee2b43f971cad076dee7baab0b1f11e96e57))
+
 ## [1.24.0](https://github.com/dylansalim3/dTVSteams/compare/v1.23.0...v1.24.0) (2026-12-05)
 
 
