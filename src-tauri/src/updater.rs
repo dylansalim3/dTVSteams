@@ -8,7 +8,8 @@ use tokio::io::AsyncWriteExt;
 
 use crate::catalog::http_client;
 
-const LATEST_RELEASE_API: &str = "https://api.github.com/repos/dylansalim3/dTVSteams/releases/latest";
+const LATEST_RELEASE_API: &str =
+    "https://api.github.com/repos/dylansalim3/dTVSteams/releases/latest";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

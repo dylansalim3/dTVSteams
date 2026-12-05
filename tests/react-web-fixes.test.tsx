@@ -740,7 +740,11 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     });
 
     // Click Web header button to navigate to separate Download & Setup page
-    fireEvent.click(screen.getByRole("button", { name: "下載各平台 App 與安裝教學" }));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /安裝或下載 dTVSteams App|下載各平台 App 與安裝教學/,
+      }),
+    );
 
     await waitFor(() => {
       expect(screen.getByText("下載 dTVSteams 到您的裝置")).toBeTruthy();
@@ -1433,6 +1437,312 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     render(<App />);
     await waitFor(() => {
       expect(screen.getByText("預設啟動首頁")).toBeTruthy();
+    });
+    cleanup();
+
+    // 5. Simulate hard refresh directly on /huarenok/v/205646?line=sid_3
+    window.history.replaceState({}, "", "/huarenok/v/205646?line=sid_3");
+    const fetchMock2 = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/huarenok?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "205646",
+              title: "此刻的生活刷新測試",
+              posterUrl: "https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg",
+              score: "6.3",
+              categoryName: "都市",
+              region: "大陸",
+              year: "2026",
+              updatedAt: "06",
+              actors: "唐嫣",
+              director: "胡坤",
+              overview: "測試簡介",
+              sourceGroups: [
+                {
+                  name: "官方📱",
+                  episodes: [{ label: "01", playPath: "205646-1-1", sid: "1", nid: "1" }],
+                },
+              ],
+              relatedTitle: "相關影片",
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/huarenok?action=play")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: "https://huavod.com/link/test-4k.m3u8",
+            fallbackStreamUrl: "/api/huarenok?action=hls",
+            isHls: true,
+            lines: [
+              { site: "sid_1", label: "高性能", playPath: "205646-1-1" },
+              { site: "sid_3", label: "超清4K[限免]", playPath: "205646-3-1" },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock2);
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("此刻的生活刷新測試")).toBeTruthy();
+      expect(
+        fetchMock2.mock.calls.some(([u]) => String(u).includes("/api/huarenok?action=play&path=205646-3-1")),
+      ).toBe(true);
+    });
+  });
+
+  it("resolves a KKYS20 deep link and auto-advances past the APP-only line to a playable line", async () => {
+    cleanup();
+    window.history.replaceState({}, "", "/kkys20/v/337538");
+
+    const kkys20Fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/kkys20?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "337538",
+              title: "泥面人刷新測試",
+              posterUrl: "https://www.kkys20.com/vod1/vod/cover/test.webp",
+              categoryName: "電影",
+              region: "美国",
+              year: "2026",
+              overview: "測試簡介",
+              sourceGroups: [
+                {
+                  name: "4K",
+                  episodes: [{ label: "TC", playPath: "337538-35-3699991" }],
+                },
+                {
+                  name: "FF线路",
+                  episodes: [{ label: "HD中字", playPath: "337538-4-2118510" }],
+                },
+              ],
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/kkys20?action=play")) {
+        if (url.includes("337538-35-3699991")) {
+          // APP-only default line → no stream.
+          return new Response(JSON.stringify({ ok: false, appOnly: true }), { status: 200 });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: "https://super.ffzy-online6.com/20261203/47145_f63b7375/index.m3u8",
+            isHls: true,
+            referer: "https://www.kkys20.com/detail/337538.html",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", kkys20Fetch);
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("泥面人刷新測試")).toBeTruthy();
+      // Tried the APP-only line first, then auto-advanced to the FF线路 episode.
+      expect(
+        kkys20Fetch.mock.calls.some(([u]) =>
+          String(u).includes("/api/kkys20?action=play&path=337538-35-3699991"),
+        ),
+      ).toBe(true);
+      expect(
+        kkys20Fetch.mock.calls.some(([u]) =>
+          String(u).includes("/api/kkys20?action=play&path=337538-4-2118510"),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("resolves a GiriGiri愛 deep link and switches between source lines", async () => {
+    cleanup();
+    window.history.replaceState({}, "", "/girigiri/v/27117");
+
+    const girigiriFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/girigiri?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "27117",
+              title: "我家的弟弟们刷新測試",
+              posterUrl: "https://jpg.girigirilove.com/upload/vod/20260702-1/cover.webp",
+              categoryName: "日番",
+              region: "七月",
+              year: "2026",
+              overview: "溫馨家庭喜劇",
+              sourceGroups: [
+                {
+                  name: "cht",
+                  episodes: [
+                    {
+                      label: "01",
+                      playPath: "https://akua.girigirilove.com/demo/01/playlist.m3u8",
+                    },
+                  ],
+                },
+                {
+                  name: "chs",
+                  episodes: [
+                    {
+                      label: "01",
+                      playPath: "https://akua.girigirilove.com/demo/chs/01/playlist.m3u8",
+                    },
+                  ],
+                },
+              ],
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/girigiri?action=play")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: "https://akua.girigirilove.com/demo/01/playlist.m3u8",
+            isHls: true,
+            referer: "https://ani.girigirilove.com/",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", girigiriFetch);
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("我家的弟弟们刷新測試")).toBeTruthy();
+      expect(
+        girigiriFetch.mock.calls.some(([u]) =>
+          String(u).includes("/api/girigiri?action=detail&id=27117"),
+        ),
+      ).toBe(true);
+      expect(
+        girigiriFetch.mock.calls.some(([u]) =>
+          String(u).includes("/api/girigiri?action=play"),
+        ),
+      ).toBe(true);
+    });
+  });
+
+  it("resolves Kazumi and XifanACG deep links and routes MP4 playback through CORS stream proxy", async () => {
+    cleanup();
+    window.history.replaceState({}, "", "/kazumi/v/400602");
+
+    const animeFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/kazumi?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "400602",
+              title: "葬送的芙莉莲 Kazumi 測試",
+              posterUrl: "https://lain.bgm.tv/pic/cover/l/400602.jpg",
+              categoryName: "奇幻",
+              region: "日本",
+              year: "2023",
+              overview: "Kazumi 番劇簡介",
+              sourceGroups: [
+                {
+                  name: "[稀飯動漫] 主線-1",
+                  episodes: [{ label: "第1話", playPath: "xifan:501:4" }],
+                },
+              ],
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/kazumi?action=play")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: "https://apn.moedot.net/frieren.mp4",
+            proxyUrl: "/api/kazumi?action=stream&url=https%3A%2F%2Fapn.moedot.net%2Ffrieren.mp4",
+            isHls: false,
+            referer: "https://next.xifanacg.com/",
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/xifanacg?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "3252",
+              title: "稀飯動漫詳情測試",
+              posterUrl: "https://cdn.example.com/3252.jpg",
+              categoryName: "連載新番",
+              region: "日本",
+              year: "2026",
+              overview: "稀飯動漫測試簡介",
+              sourceGroups: [
+                {
+                  name: "稀饭新番主线-1",
+                  episodes: [{ label: "第1集", playPath: "47463:4" }],
+                },
+              ],
+              relatedItems: [],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/xifanacg?action=play")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: "https://apn.moedot.net/47463.mp4",
+            proxyUrl: "/api/xifanacg?action=stream&url=https%3A%2F%2Fapn.moedot.net%2F47463.mp4",
+            isHls: false,
+            referer: "https://next.xifanacg.com/",
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", animeFetch);
+
+    const { container } = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("葬送的芙莉莲 Kazumi 測試")).toBeTruthy();
+      expect(
+        container.querySelector("video")?.getAttribute("src"),
+      ).toContain("/api/kazumi?action=stream");
+    });
+
+    cleanup();
+    window.history.replaceState({}, "", "/xifanacg/v/3252");
+    const renderedXifan = render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("稀飯動漫詳情測試")).toBeTruthy();
+      expect(
+        renderedXifan.container.querySelector("video")?.getAttribute("src"),
+      ).toContain("/api/xifanacg?action=stream");
     });
   });
 });

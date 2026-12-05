@@ -130,6 +130,11 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     kubb: true,
     xiaobao: true,
     nunuyy: true,
+    huarenok: true,
+    kkys20: true,
+    girigiri: true,
+    kazumi: true,
+    xifanacg: true,
   });
 
   const [selectedShowId, setSelectedShowId] = useState<string | null>(null);

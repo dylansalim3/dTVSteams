@@ -30,6 +30,46 @@ import {
   parseNunuyyPlayJson,
 // @ts-expect-error Untyped Cloudflare Pages JS module
 } from "../functions/api/nunuyy.js";
+import {
+  buildHuarenokCategoryUrl,
+  extractHuarenokPlayerConfig,
+  normalizeHuarenokEpisodePath,
+  normalizeHuarenokId,
+  onRequestGet as huarenokGet,
+  parseHuarenokCategoryHtml,
+  parseHuarenokDetailHtml,
+  parseHuarenokHomeHtml,
+  parseHuarenokSearchHtml,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/huarenok.js";
+import {
+  extractKkys20VodId,
+  onRequestGet as kkys20Get,
+  parseKkys20CategoryHtml,
+  parseKkys20DetailHtml,
+  parseKkys20HomeHtml,
+  parseKkys20PlayStreamUrl,
+  parseKkys20SearchHtml,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/kkys20.js";
+import {
+  buildGirigiriFilterGroups,
+  extractGirigiriVodId,
+  normalizeGirigiriImageUrl,
+  onRequestGet as girigiriGet,
+  parseGirigiriDetailPayload,
+  parseGirigiriListPayload,
+  parseGirigiriPlaySources,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/girigiri.js";
+// @ts-expect-error Untyped Cloudflare Pages JS module
+import { onRequestGet as kazumiGet } from "../functions/api/kazumi.js";
+import {
+  extractXifanId,
+  mapXifanAnimeRow,
+  onRequestGet as xifanacgGet,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/xifanacg.js";
 
 describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
   afterEach(() => {
@@ -332,5 +372,542 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
       "200713126",
       "203073913",
     ]);
+  });
+
+  it("parses HuarenOK URLs, home, category, search, detail, player config, and proxies HLS playlists", async () => {
+    expect(normalizeHuarenokId("hrok_205646")).toBe("205646");
+    expect(normalizeHuarenokId("/voddetail/205646.html")).toBe("205646");
+    expect(normalizeHuarenokEpisodePath("/vodplay/205646-3-1.html")).toBe("205646-3-1");
+    expect(
+      buildHuarenokCategoryUrl({
+        typeId: "2",
+        page: 2,
+        subtype: "14",
+        area: "大陆",
+        year: "2026",
+        lang: "国语",
+        by: "hits",
+      }),
+    ).toBe(
+      "https://huarenok.com/vodshow/14/area/%E5%A4%A7%E9%99%86/year/2026/lang/%E5%9B%BD%E8%AF%AD/by/hits/page/2.html",
+    );
+
+    const homeHtml = `
+      <h2>最新剧集</h2>
+      <div class="public-list-box"><div class="public-list-div"><a class="public-list-exp" href="/voddetail/205646.html" title="此刻的生活"><img data-src="https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg" /><span class="public-list-prb">06</span></a></div><div class="public-list-button"><a class="time-title" href="/voddetail/205646.html" title="此刻的生活">此刻的生活</a></div></div>
+    `;
+    const home = parseHuarenokHomeHtml(homeHtml);
+    expect(home.length).toBe(1);
+    expect(home[0].typeId).toBe("2");
+    expect(home[0].items[0].id).toBe("205646");
+
+    const catHtml = `
+      <div class="ec-casc-list box-width">
+        <div class="nav-swiper rel"><div class="filter-text"><span>分类</span></div><ul><li><a href="/vodshow/14.html">大陆剧</a></li></ul></div>
+        <div class="nav-swiper rel"><div class="filter-text"><span>年份</span></div><ul><li><a href="/vodshow/2/year/2026.html">2026</a></li></ul></div>
+      </div>
+      <div class="public-list-box"><div class="public-list-div"><a class="public-list-exp" href="/voddetail/205646.html" title="此刻的生活"><img data-src="https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg" /><span class="public-list-prb">06</span></a></div><div class="public-list-button"><a class="time-title" href="/voddetail/205646.html" title="此刻的生活">此刻的生活</a></div></div>
+      <div class="page-tip">共40条数据,当前1/2页</div>
+    `;
+    const cat = parseHuarenokCategoryHtml(catHtml, 1, "2");
+    expect(cat.items[0].id).toBe("205646");
+    expect(cat.items[0].posterUrl).toBe("https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg");
+    expect(cat.totalPages).toBe(2);
+    expect(cat.filterGroups.map((g: { key: string }) => g.key)).toEqual(["subtype", "year"]);
+
+    const searchHtml = `
+      <div class="public-list-box search-box flex rel"><div class="left"><a href="/voddetail/35865.html"><img data-src="/pic/35865.jpg" /><span class="public-list-prb">40集全</span></a></div><div class="right"><div class="thumb-txt"><a href="/voddetail/35865.html">玫瑰之战</a></div><div class="thumb-else">2022 大陆</div></div></div>
+      <div class="page-tip">共10条数据,当前1/1页</div>
+    `;
+    const sr = parseHuarenokSearchHtml(searchHtml, 1);
+    expect(sr.items[0].id).toBe("35865");
+
+    const detailHtml = `
+      <html><head><title>此刻的生活_豆瓣6.3-华人OK影院</title></head><body>
+      <div class="detail-pic"><img data-src="https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg" /></div>
+      <h1 class="slide-info-title">此刻的生活</h1>
+      <div class="slide-info"><a href="/vodsearch/year/2026.html">2026</a><a href="/vodsearch/area/%E5%A4%A7%E9%99%86.html">大陆</a><a href="/vodshow/14/class/%E9%83%BD%E5%B8%82.html">都市</a></div>
+      <div class="slide-info"><strong>导演 :</strong><a>胡坤</a></div>
+      <div class="slide-info"><strong>演员 :</strong><a>唐嫣</a><a>俞飞鸿</a></div>
+      <div id="height_limit">测试剧情</div>
+      <div class="anthology-tab"><a class="swiper-slide">官方📱</a></div>
+      <ul class="anthology-list-play"><li><a href="/vodplay/205646-1-1.html">01</a></li></ul>
+      <h2 class="this-name">相关影片</h2>
+      <div class="public-list-box"><div class="public-list-div"><a class="public-list-exp" href="/voddetail/204755.html" title="今天是太阳雨"><img src="https://static.huarenlivewebsite.top/piccdn/olo/tv/204755_image.jpg" /></a></div><div class="public-list-button"><a class="time-title" href="/voddetail/204755.html" title="今天是太阳雨">今天是太阳雨</a></div></div>
+      </body></html>
+    `;
+    const detail = parseHuarenokDetailHtml(detailHtml, "hrok_205646");
+    expect(detail.title).toBe("此刻的生活");
+    expect(detail.score).toBe("6.3");
+    expect(detail.relatedItems[0].id).toBe("204755");
+
+    const playerHtml = `<script>let ConFig={"MesData":{"episodeList":{"url":[{"from":"高性能","sid":1,"url":[{"nid":1}]},{"from":"超清4K[限免]","sid":3,"url":[{"nid":1}]}]}},"mt":"tok123","ad_duration_ms":22000,"url":""},box=$("#player");</script>`;
+    const cfg = extractHuarenokPlayerConfig(playerHtml, "205646-1-1");
+    expect(cfg.mt).toBe("tok123");
+    expect(cfg.lines.map((l: { site: string; playPath: string }) => `${l.site}:${l.playPath}`)).toEqual([
+      "sid_1:205646-1-1",
+      "sid_3:205646-3-1",
+    ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response("#EXTM3U\n#EXTINF:10.0,\nmedia_0.ts?token=abc\n", {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+        }),
+      ),
+    );
+    const hrReq = new Request(
+      "https://dtvsteams.pages.dev/api/huarenok?action=hls&url=https%3A%2F%2Fhuavod.com%2Flink%2Fpenny.m3u8",
+    );
+    const hrRes = await huarenokGet({ request: hrReq });
+    expect(hrRes.status).toBe(200);
+    expect(await hrRes.text()).toContain(
+      "/api/huarenok?action=hls&url=https%3A%2F%2Fhuavod.com%2Flink%2Fmedia_0.ts%3Ftoken%3Dabc",
+    );
+  });
+
+  it("parses KKYS20 (可可影視) ids, home, category, search, detail lines, play m3u8, and proxies HLS", async () => {
+    expect(extractKkys20VodId("kkys_337538")).toBe("337538");
+    expect(extractKkys20VodId("/detail/337538.html")).toBe("337538");
+    expect(extractKkys20VodId("/play/337538-4-2118510.html")).toBe("337538");
+
+    const card = `<a href="/detail/337538.html" class="v-item"><div class="v-item-main"><div class="v-item-cover" id="itemCoverImg"><img class="lazy lazyload" data-original="https://vf.jzxjlj.com/vod_pc_static_kkdy/images/p/logo_placeholder_vertical.png" src="https://vf.jzxjlj.com/vod_pc_static_kkdy/images/p/logo_placeholder_vertical.png" id="noneCoverImg"><img class="lazy lazyload" data-original="/vod1/vod/cover/20260505/21/36/03/a7ac8c86b5dcfe64a124b5ddf5160e8c.webp" src="https://vf.jzxjlj.com/vod_pc_static_kkdy/images/p/logo_placeholder_vertical.png"></div><div class="v-item-top"><div class="v-item-top-left"><span>豆瓣:5.0分</span></div></div><div class="v-item-bottom"><span>TC</span></div></div><div class="v-item-footer"><div class="v-item-title" style="display: none">可可影视-kekys.com</div><div class="v-item-title">泥面人</div></div></a>`;
+
+    const homeHtml = `<div class="section-box fs-margin-section"><div class="section-header"><div class="left"><div class="section-header-title">近期热门电影</div></div></div><div class="section-main fs-margin-top">${card}</div></div><div id="units_footer" class="anchor_banner"></div>`;
+    const home = parseKkys20HomeHtml(homeHtml);
+    expect(home.length).toBe(1);
+    expect(home[0].title).toBe("近期热门电影");
+    expect(home[0].items[0].id).toBe("337538");
+    expect(home[0].items[0].title).toBe("泥面人");
+    expect(home[0].items[0].posterUrl).toBe(
+      "https://vres.jzxjlj.com/vod1/vod/cover/20260505/21/36/03/a7ac8c86b5dcfe64a124b5ddf5160e8c.webp",
+    );
+    expect(home[0].items[0].score).toBe("豆瓣:5.0分");
+
+    const cat = parseKkys20CategoryHtml(`<div class="module-box-inner">${card}</div>`, 1);
+    expect(cat.items[0].id).toBe("337538");
+    // < 40 cards on a page ⇒ treated as the last page
+    expect(cat.totalPages).toBe(1);
+
+    const searchCard = `<a href="/detail/337538.html" class="search-result-item"><div class="search-result-item-header"><div>电影</div></div><div class="search-result-item-ctn"><div class="search-result-item-side"><div class="search-result-item-pic"><img class="lazy lazyload" data-original="/vod1/vod/cover/20260505/21/36/03/a7ac8c86b5dcfe64a124b5ddf5160e8c.webp" alt="泥面人" title="泥面人"><img data-original="https://vf.jzxjlj.com/vod_pc_static_kkdy/images/p/logo_placeholder_vertical.png" id="noneCoverImg"></div></div><div class="search-result-item-main" id="vodInfo"><div class="title">泥面人</div><div class="tags"></div></div></div></a>`;
+    const sr = parseKkys20SearchHtml(searchCard, 1);
+    expect(sr.items[0].id).toBe("337538");
+    expect(sr.items[0].title).toBe("泥面人");
+    expect(sr.items[0].remarks).toBe("电影");
+
+    const detailHtml = `<html><head><title>泥面人-高清免费在线观看-可可影视</title></head><body>
+      <div class="detail-pic"><img class="lazy lazyload" data-original="/vod1/vod/cover/20260505/21/36/03/a7ac8c86b5dcfe64a124b5ddf5160e8c.webp" alt="泥面人"></div>
+      <div class="detail-title"><strong>𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞</strong><strong>泥面人</strong><strong>𝕜𝕜𝕪𝕤𝟘𝟙.𝕔𝕠𝕞</strong></div>
+      <div class="detail-tags fs-margin-top"><a href="/show/1----2026--.html" class="detail-tags-item">2026</a><a href="/show/1--美国----.html" class="detail-tags-item">美国</a></div>
+      <div class="detail-desc"><p>意外面部毁容的演员……</p></div>
+      <div class="detail-info-row"><div class="detail-info-row-side">导演:</div><div class="detail-info-row-main"><a>詹姆斯·瓦特金斯</a></div></div>
+      <div class="detail-info-row"><div class="detail-info-row-side">演员:</div><div class="detail-info-row-main"><a>汤姆·里斯·哈里斯 / 娜奥米·阿基</a></div></div>
+      <div class="detail-info-row"><div class="detail-info-row-side">备注:</div><div class="detail-info-row-main">TC</div></div>
+      <div class="source-list-box-main">
+        <a href="#" class="source-item source-item-active"><span class="source-item-label">4K</span><span class="source-item-sublabel">秒播/4K</span></a>
+        <a href="#" class="source-item "><span class="source-item-label">FF线路</span><span class="source-item-sublabel">播放快/高清</span></a>
+      </div>
+      <div class="episode-list-box-main">
+        <div class="episode-list" style=""><a href="/play/337538-35-3699991.html" class="episode-item" data-index="1"><span>TC</span></a></div>
+        <div class="episode-list" style="display: none;"><a href="/play/337538-4-2118510.html" class="episode-item" data-index="1"><span>HD中字</span></a></div>
+      </div>
+    </body></html>`;
+    const detail = parseKkys20DetailHtml(detailHtml, "337538");
+    expect(detail.title).toBe("泥面人");
+    expect(detail.year).toBe("2026");
+    expect(detail.region).toBe("美国");
+    expect(detail.director).toBe("詹姆斯·瓦特金斯");
+    expect(detail.status).toBe("TC");
+    expect(detail.sourceGroups.length).toBe(2);
+    expect(detail.sourceGroups[0].name).toBe("4K");
+    expect(detail.sourceGroups[0].episodes[0].playPath).toBe("337538-35-3699991");
+    expect(detail.sourceGroups[1].name).toBe("FF线路");
+    expect(detail.sourceGroups[1].episodes[0].playPath).toBe("337538-4-2118510");
+
+    // APP-only line has src:"" → empty; playable line embeds the m3u8.
+    expect(parseKkys20PlayStreamUrl(`const playSource = { src: "", type: "application/x-mpegURL" }`)).toBe("");
+    expect(
+      parseKkys20PlayStreamUrl(
+        `const playSource = { src: "https://super.ffzy-online6.com/20261203/47145_f63b7375/index.m3u8", type: "application/x-mpegURL" }`,
+      ),
+    ).toBe("https://super.ffzy-online6.com/20261203/47145_f63b7375/index.m3u8");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response("#EXTM3U\n#EXTINF:10.0,\nseg-001.ts\n", {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+        }),
+      ),
+    );
+    const kkReq = new Request(
+      "https://dtvsteams.pages.dev/api/kkys20?action=hls&url=https%3A%2F%2Fsuper.ffzy-online6.com%2F20261203%2F47145_f63b7375%2Findex.m3u8",
+    );
+    const kkRes = await kkys20Get({ request: kkReq });
+    expect(kkRes.status).toBe(200);
+    expect(await kkRes.text()).toContain(
+      "/api/kkys20?action=hls&url=https%3A%2F%2Fsuper.ffzy-online6.com%2F20261203%2F47145_f63b7375%2Fseg-001.ts",
+    );
+  });
+
+  it("parses GiriGiri愛 ids, posters, list, detail, play sources, filters, and proxies HLS", async () => {
+    expect(extractGirigiriVodId("giri_27117")).toBe("27117");
+    expect(extractGirigiriVodId("https://ani.girigirilove.com/detail/27117")).toBe("27117");
+    expect(extractGirigiriVodId("27117-0-1")).toBe("27117");
+    expect(normalizeGirigiriImageUrl("upload/vod/20260702-1/cover.webp")).toBe(
+      "https://jpg.girigirilove.com/upload/vod/20260702-1/cover.webp",
+    );
+    expect(normalizeGirigiriImageUrl("https://jpg.girigirilove.net/upload/a.webp")).toBe(
+      "https://jpg.girigirilove.com/upload/a.webp",
+    );
+
+    const listPayload = {
+      code: 1,
+      info: {
+        total: 48,
+        rows: [
+          {
+            vod_id: 27117,
+            vod_name: "我家的弟弟们 &amp; 日常",
+            vod_pic: "upload/vod/20260702-1/cover.webp",
+            vod_score: "9.0",
+            vod_remarks: "更新至22集",
+            vod_actor: "大空直美",
+            vod_area: "七月",
+            vod_year: "2026",
+            vod_blurb: "溫馨家庭喜劇",
+          },
+        ],
+      },
+    };
+    const page = parseGirigiriListPayload(listPayload, 1, 24, "日番");
+    expect(page.totalPages).toBe(2);
+    expect(page.items.length).toBe(1);
+    expect(page.items[0].id).toBe("27117");
+    expect(page.items[0].title).toBe("我家的弟弟们 & 日常");
+    expect(page.items[0].posterUrl).toBe(
+      "https://jpg.girigirilove.com/upload/vod/20260702-1/cover.webp",
+    );
+    expect(page.items[0].categoryName).toBe("日番");
+
+    const groups = parseGirigiriPlaySources(
+      "26861",
+      "chs$$$DB",
+      "第01集$https://akua.girigirilove.com/chs/01/playlist.m3u8#第02集$https://akua.girigirilove.com/chs/02/playlist.m3u8$$$1080P$https://akua.girigirilove.com/db/01/playlist.m3u8",
+    );
+    expect(groups.length).toBe(2);
+    expect(groups[0].name).toBe("chs");
+    expect(groups[0].episodes.length).toBe(2);
+    expect(groups[0].episodes[0].playPath).toBe(
+      "https://akua.girigirilove.com/chs/01/playlist.m3u8",
+    );
+    expect(groups[1].name).toBe("DB");
+
+    const detail = parseGirigiriDetailPayload(
+      {
+        code: 1,
+        info: {
+          vod_id: 26861,
+          type_id: 21,
+          vod_name: "鬼灭之刃：无限城篇",
+          vod_pic: "upload/vod/2025/cover.webp",
+          vod_score: "9.5",
+          vod_area: "七月",
+          vod_year: "2025",
+          vod_remarks: "1080P",
+          vod_content: "<p>鬼殺隊决战无限城。</p>",
+          vod_play_from: "chs",
+          vod_play_url: "1080P$https://akua.girigirilove.com/demo/playlist.m3u8",
+        },
+      },
+      "giri_26861",
+    );
+    expect(detail.id).toBe("26861");
+    expect(detail.categoryName).toBe("劇場版");
+    expect(detail.overview).toBe("鬼殺隊决战无限城。");
+    expect(detail.sourceGroups[0].episodes[0].playPath).toBe(
+      "https://akua.girigirilove.com/demo/playlist.m3u8",
+    );
+
+    const filterGroups = buildGirigiriFilterGroups();
+    expect(filterGroups.map((g: { key: string }) => g.key)).toEqual([
+      "class",
+      "area",
+      "year",
+      "version",
+      "state",
+      "lang",
+    ]);
+
+    const playRes = await girigiriGet({
+      request: new Request(
+        "https://dtvsteams.pages.dev/api/girigiri?action=play&path=" +
+          encodeURIComponent("https://akua.girigirilove.com/demo/playlist.m3u8"),
+      ),
+    });
+    expect(playRes.status).toBe(200);
+    const playJson = await playRes.json();
+    expect(playJson.ok).toBe(true);
+    expect(playJson.streamUrl).toBe("https://akua.girigirilove.com/demo/playlist.m3u8");
+    expect(playJson.isHls).toBe(true);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response("#EXTM3U\n#EXTINF:5.0,\n0000.ts\n", {
+          status: 200,
+          headers: { "Content-Type": "application/vnd.apple.mpegurl" },
+        }),
+      ),
+    );
+    const hlsRes = await girigiriGet({
+      request: new Request(
+        "https://dtvsteams.pages.dev/api/girigiri?action=hls&url=https%3A%2F%2Fakua.girigirilove.com%2Fdemo%2Fplaylist.m3u8",
+      ),
+    });
+    expect(hlsRes.status).toBe(200);
+    expect(await hlsRes.text()).toContain(
+      "/api/girigiri?action=hls&url=https%3A%2F%2Fakua.girigirilove.com%2Fdemo%2F0000.ts",
+    );
+  });
+
+  it("handles Kazumi Bangumi catalog, KazumiRules source aggregation, and Xifan/GiriGiri playback", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("api.bgm.tv/calendar")) {
+          return new Response(
+            JSON.stringify([
+              {
+                weekday: { id: 6, cn: "星期六" },
+                items: [
+                  {
+                    id: 400602,
+                    name: "葬送のフリーレン",
+                    name_cn: "葬送的芙莉莲",
+                    air_date: "2023-09-29",
+                    eps: 28,
+                    images: { large: "http://lain.bgm.tv/pic/cover/l/400602.jpg" },
+                    rating: { score: 8.6 },
+                  },
+                ],
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        if (u.includes("api.bgm.tv/v0/search/subjects")) {
+          return new Response(
+            JSON.stringify({
+              total: 1,
+              data: [
+                {
+                  id: 400602,
+                  name: "葬送のフリーレン",
+                  name_cn: "葬送的芙莉莲",
+                  date: "2023-09-29",
+                  eps: 28,
+                  images: { large: "http://lain.bgm.tv/pic/cover/l/400602.jpg" },
+                  rating: { score: 8.6 },
+                  summary: "勇者一行",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("/v0/subjects/400602/subjects")) {
+          return new Response(JSON.stringify([]), { status: 200 });
+        }
+        if (u.includes("/v0/subjects/400602")) {
+          return new Response(
+            JSON.stringify({
+              id: 400602,
+              name: "葬送のフリーレン",
+              name_cn: "葬送的芙莉莲",
+              date: "2023-09-29",
+              eps: 28,
+              images: { large: "http://lain.bgm.tv/pic/cover/l/400602.jpg" },
+              rating: { score: 8.6 },
+              summary: "<p>魔法旅程</p>",
+              tags: [{ name: "奇幻" }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("m3u8.girigirilove.com/api.php/Vod/get_list")) {
+          return new Response(
+            JSON.stringify({ code: 1, info: { rows: [{ vod_id: 26, vod_name: "葬送的芙莉莲" }] } }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("m3u8.girigirilove.com/api.php/Vod/get_detail")) {
+          return new Response(
+            JSON.stringify({
+              code: 1,
+              info: {
+                vod_id: 26,
+                vod_play_from: "cht",
+                vod_play_url: "01$https://akua.girigirilove.com/01/playlist.m3u8",
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("api.xifanacg.com/rest/v1/rpc/search_animes")) {
+          return new Response(
+            JSON.stringify([{ id: 26, title: "葬送的芙莉莲" }]),
+            { status: 200 },
+          );
+        }
+        if (u.includes("api.xifanacg.com/rest/v1/rpc/get_anime_detail")) {
+          return new Response(
+            JSON.stringify({
+              sources: [
+                {
+                  id: 4,
+                  name: "稀饭主线-1",
+                  episodes: [{ id: 501, episode_number: 1, title: "第1集" }],
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("api.xifanacg.com/functions/v1/issue-web-playback")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              url: "https://cdn.example.com/frieren-01.mp4",
+              candidates: [{ source_id: 4, source_code: "main", source_name: "主线", url: "https://cdn.example.com/frieren-01.mp4" }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+
+    const homeRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=home"),
+    });
+    const homeJson = await homeRes.json();
+    expect(homeRes.status).toBe(200);
+    expect(homeJson.sections.length).toBeGreaterThan(0);
+    expect(homeJson.sections[0].items[0].posterUrl).toBe(
+      "https://lain.bgm.tv/pic/cover/l/400602.jpg",
+    );
+
+    const detailRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=detail&id=400602"),
+    });
+    const detailJson = await detailRes.json();
+    expect(detailJson.ok).toBe(true);
+    expect(detailJson.detail.sourceGroups.map((g: { name: string }) => g.name)).toEqual([
+      "[GiriGiri] cht",
+      "[稀飯動漫] 稀饭主线-1",
+    ]);
+
+    const playXifanRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=play&path=xifan%3A501%3A4"),
+    });
+    const playXifanJson = await playXifanRes.json();
+    expect(playXifanJson.ok).toBe(true);
+    expect(playXifanJson.isHls).toBe(false);
+    expect(playXifanJson.proxyUrl).toContain("/api/kazumi?action=stream");
+  });
+
+  it("maps XifanACG rows and resolves browse, detail, and fallback playback payloads", async () => {
+    expect(extractXifanId("xfan_3252")).toBe("3252");
+    expect(extractXifanId("https://next.xifanacg.com/anime/3252")).toBe("3252");
+    const mapped = mapXifanAnimeRow({
+      id: 3252,
+      title: "葬送的芙莉莲 第二季",
+      cover_url: "https://cdn.example.com/3252.jpg",
+      bangumi_score: 8.7,
+      is_finished: false,
+      current_episodes: 10,
+      total_episodes: 12,
+      release_year: 2026,
+      actors: ["种崎敦美", "市之濑加那"],
+      anime_type: { id: 1, name: "连载新番" },
+      description: "新旅程。",
+    });
+    expect(mapped?.id).toBe("3252");
+    expect(mapped?.status).toBe("更新至第10話");
+    expect(mapped?.score).toBe("8.7");
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("rpc/search_animes")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 3252,
+                title: "葬送的芙莉莲 第二季",
+                cover_url: "https://cdn.example.com/3252.jpg",
+                bangumi_score: 8.7,
+                total_count: 1,
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        if (u.includes("rpc/get_anime_detail")) {
+          return new Response(
+            JSON.stringify({
+              anime: { id: 3252, title: "葬送的芙莉莲 第二季", meta_tags: ["奇幻"] },
+              sources: [{ id: 4, name: "稀饭新番主线-1", episodes: [{ id: 47463, episode_number: 1, title: "第1集" }] }],
+              related: [],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("issue-web-playback")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              url: "https://apn.moedot.net/video/47463.mp4?sign=xyz",
+              candidates: [{ source_id: 4, source_code: "xifan_new_1", source_name: "稀饭新番主线-1", url: "https://apn.moedot.net/video/47463.mp4?sign=xyz" }],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+
+    const catRes = await xifanacgGet({
+      request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=category&typeId=1&page=1"),
+    });
+    const catJson = await catRes.json();
+    expect(catRes.status).toBe(200);
+    expect(catJson.items[0].title).toBe("葬送的芙莉莲 第二季");
+    expect(catJson.filterGroups.map((g: { key: string }) => g.key)).toEqual([
+      "tag",
+      "format",
+      "year",
+    ]);
+
+    const detailRes = await xifanacgGet({
+      request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=detail&id=3252"),
+    });
+    const detailJson = await detailRes.json();
+    expect(detailJson.ok).toBe(true);
+    expect(detailJson.detail.sourceGroups[0].episodes[0].playPath).toBe("47463:4");
+
+    const playRes = await xifanacgGet({
+      request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=play&path=47463%3A4"),
+    });
+    const playJson = await playRes.json();
+    expect(playJson.ok).toBe(true);
+    expect(playJson.isHls).toBe(false);
+    expect(playJson.proxyUrl).toContain("/api/xifanacg?action=stream");
   });
 });

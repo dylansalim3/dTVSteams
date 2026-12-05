@@ -240,6 +240,29 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
               ],
             },
           ];
+        case "fetch_huarenok_home":
+          return [
+            {
+              title: "最新劇集",
+              typeId: "2",
+              items: [
+                {
+                  id: "205646",
+                  title: "此刻的生活",
+                  detailUrl: "https://huarenok.com/voddetail/205646.html",
+                  posterUrl: "https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg",
+                  score: "6.3",
+                  status: "06",
+                  actors: "",
+                  director: "",
+                  categoryName: "",
+                  region: "大陸",
+                  year: "2026",
+                  overview: "",
+                },
+              ],
+            },
+          ];
         case "delete_download":
         case "cancel_download":
           return [];

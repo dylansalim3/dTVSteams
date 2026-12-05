@@ -7,6 +7,9 @@ import com.dtvsteams.catalog.CatalogPart
 import com.dtvsteams.catalog.Parser
 import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.duboku.DubokuService
+import com.dtvsteams.huarenok.HuarenokService
+import com.dtvsteams.kazumi.KazumiService
+import com.dtvsteams.kkys20.Kkys20Service
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.nunuyy.NunuyyService
 import com.dtvsteams.xiaobao.XiaobaoService
@@ -367,6 +370,10 @@ object DownloadManager {
                 url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)
                 url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)
                 url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)
+                (url.contains("huarenok") || url.contains("huavod")) && url.contains("/vodplay/") -> HuarenokService().fetchPlayStreamUrl(url)
+                url.contains("kkys20") && url.contains("/play/") -> Kkys20Service().fetchPlayStreamUrl(url)
+                KazumiService.isKazumiPlayUrl(url) -> KazumiService.resolvePlayStreamUrl(url)
+                url.lowercase().contains(".m3u8") || url.lowercase().contains(".mp4") || url.contains("girigirilove") -> url
                 url.contains("dbku.tv") || url.contains("dbkk.cc") || url.contains("/vodplay/") || url.contains("/dbkp/") ->
                     DubokuService().fetchPlayStreamUrl(url)
                 else -> {
@@ -619,12 +626,28 @@ object DownloadManager {
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || showId == "kubb"
         val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || showId == "xiaobao"
         val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || showId == "nunuyy"
+        val isHuarenok = partUrl.contains("huarenok") || partUrl.contains("huavod") || streamUrl.contains("huavod") || streamUrl.contains("okhuaren") || showId == "huarenok"
+        val isKkys20 = partUrl.contains("kkys20") || streamUrl.contains("kkys20") || showId == "kkys20"
+        val isGirigiri = partUrl.contains("girigirilove") || streamUrl.contains("girigirilove") || showId == "girigiri"
+        val isXifan = showId == "xifanacg" || partUrl.startsWith("xifan:") || streamUrl.contains("xifanacg") || streamUrl.contains("moedot.net") || streamUrl.contains("xfvod.pro")
         val isDbkk = partUrl.contains("dbkk.cc") || streamUrl.contains("dbkk.cc")
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
             isXiaobao -> "https://www.xiaobaotv.tv/"
             isNunuyy -> "https://www.nunuyy5.com/"
+            isHuarenok -> "https://huavod.com/"
+            isKkys20 -> {
+                // kkys20 requires the detail page as referer.
+                val kkysId = Kkys20Service.extractVodId(partUrl.ifEmpty { streamUrl })
+                if (kkysId.isNotEmpty()) {
+                    "https://www.kkys20.com/detail/$kkysId.html"
+                } else {
+                    "https://www.kkys20.com/"
+                }
+            }
+            isXifan -> "https://next.xifanacg.com/"
+            isGirigiri -> "https://ani.girigirilove.com/"
             isDbkk -> "https://www.dbkk.cc/"
             isDuboku -> "https://www.dbku.tv/"
             else -> "https://srgoideas.com/"
@@ -632,6 +655,8 @@ object DownloadManager {
         return buildMap {
             put("Referer", referer)
             if (isKubb) put("Origin", "https://www.kubb.tv")
+            if (isGirigiri && !isXifan) put("Origin", "https://ani.girigirilove.com")
+            if (isXifan) put("Origin", "https://next.xifanacg.com")
             put("User-Agent", HttpClientProvider.DEFAULT_MOBILE_UA)
         }
     }

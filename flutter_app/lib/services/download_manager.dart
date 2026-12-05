@@ -7,6 +7,9 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
 import '../duboku/duboku_service.dart';
+import '../huarenok/huarenok_service.dart';
+import '../kazumi/kazumi_service.dart';
+import '../kkys20/kkys20_service.dart';
 import '../kubb/kubb_service.dart';
 import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_service.dart';
@@ -467,10 +470,20 @@ class DownloadManager extends ChangeNotifier {
         showId == 'kubb' ||
         showId == 'xiaobao' ||
         showId == 'nunuyy' ||
+        showId == 'huarenok' ||
+        showId == 'kkys20' ||
+        showId == 'girigiri' ||
+        showId == 'kazumi' ||
+        showId == 'xifanacg' ||
         episodeId.startsWith('dbku_') ||
         episodeId.startsWith('kubb_') ||
         episodeId.startsWith('xbtv_') ||
-        episodeId.startsWith('nnvod_');
+        episodeId.startsWith('nnvod_') ||
+        episodeId.startsWith('hrok_') ||
+        episodeId.startsWith('kkys_') ||
+        episodeId.startsWith('giri_') ||
+        episodeId.startsWith('kzmi_') ||
+        episodeId.startsWith('xfan_');
   }
 
   int _statusPriority(DownloadStatus status) => switch (status) {
@@ -828,14 +841,34 @@ class DownloadManager extends ChangeNotifier {
                   fileName.startsWith('kubb_') ||
                   fileName.startsWith('xbtv_') ||
                   fileName.startsWith('nunuyy_') ||
-                  fileName.startsWith('nnvod_'))) {
+                  fileName.startsWith('nnvod_') ||
+                  fileName.startsWith('huarenok_') ||
+                  fileName.startsWith('hrok_') ||
+                  fileName.startsWith('kkys20_') ||
+                  fileName.startsWith('kkys_') ||
+                    fileName.startsWith('girigiri_') ||
+                    fileName.startsWith('giri_') ||
+                    fileName.startsWith('kazumi_') ||
+                    fileName.startsWith('kzmi_') ||
+                    fileName.startsWith('xifanacg_') ||
+                    fileName.startsWith('xfan_'))) {
             showId = fileName.startsWith('kubb_')
                 ? 'kubb'
                 : (fileName.startsWith('xbtv_')
                     ? 'xiaobao'
                     : ((fileName.startsWith('nunuyy_') || fileName.startsWith('nnvod_'))
                         ? 'nunuyy'
-                        : 'dbku'));
+                        : ((fileName.startsWith('huarenok_') || fileName.startsWith('hrok_'))
+                            ? 'huarenok'
+                            : ((fileName.startsWith('kkys20_') || fileName.startsWith('kkys_'))
+                                ? 'kkys20'
+                                : ((fileName.startsWith('girigiri_') || fileName.startsWith('giri_'))
+                                    ? 'girigiri'
+                                    : ((fileName.startsWith('kazumi_') || fileName.startsWith('kzmi_'))
+                                        ? 'kazumi'
+                                        : ((fileName.startsWith('xifanacg_') || fileName.startsWith('xfan_'))
+                                            ? 'xifanacg'
+                                            : 'dbku')))))));
             final stem = fileName.substring(0, fileName.length - 3);
             final parts = stem.split('_');
             if (parts.length >= 3) {
@@ -1421,11 +1454,19 @@ class DownloadManager extends ChangeNotifier {
         showId == 'kubb' ||
         showId == 'xiaobao' ||
         showId == 'nunuyy' ||
+        showId == 'huarenok' ||
+        showId == 'kkys20' ||
+        showId == 'girigiri' ||
         part.url.contains('dbku.tv') ||
         part.url.contains('dbkk.cc') ||
         part.url.contains('kubb.tv') ||
         part.url.contains('xiaobaotv.tv') ||
         part.url.contains('nunuyy') ||
+        part.url.contains('huarenok') ||
+        part.url.contains('huavod') ||
+        part.url.contains('kkys20') ||
+        part.url.contains('girigirilove') ||
+        part.url.toLowerCase().contains('.m3u8') ||
         part.streamUrl.toLowerCase().contains('.m3u8');
     final initialExt = isHlsHint ? '.ts' : '.mp4';
     final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
@@ -1578,6 +1619,17 @@ class DownloadManager extends ChangeNotifier {
                 streamUrl = await XiaobaoService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else if (part.url.contains('nunuyy') && part.url.contains('/nnvod/')) {
                 streamUrl = await NunuyyService(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else if ((part.url.contains('huarenok') || part.url.contains('huavod')) &&
+                  part.url.contains('/vodplay/')) {
+                streamUrl = await HuarenokService(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else if (part.url.contains('kkys20.com') && part.url.contains('/play/')) {
+                streamUrl = await Kkys20Service(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else if (KazumiService.isKazumiPlayUrl(part.url)) {
+                streamUrl = await KazumiService(client: activeClient).resolvePlayStreamUrl(part.url);
+              } else if (part.url.toLowerCase().contains('.m3u8') ||
+                  part.url.toLowerCase().contains('.mp4') ||
+                  part.url.contains('girigirilove')) {
+                streamUrl = part.url;
               } else {
                 final res = await activeClient
                     .get(
@@ -1621,6 +1673,22 @@ class DownloadManager extends ChangeNotifier {
           final isNunuyyStream = showId == 'nunuyy' ||
               part.url.contains('nunuyy') ||
               streamUrl.contains('nunuyy');
+          final isHuarenokStream = showId == 'huarenok' ||
+              part.url.contains('huarenok') ||
+              part.url.contains('huavod') ||
+              streamUrl.contains('huavod') ||
+              streamUrl.contains('okhuaren');
+          final isKkys20Stream = showId == 'kkys20' ||
+              part.url.contains('kkys20') ||
+              streamUrl.contains('kkys20');
+          final isGirigiriStream = showId == 'girigiri' ||
+              part.url.contains('girigirilove') ||
+              streamUrl.contains('girigirilove');
+          final isXifanStream = showId == 'xifanacg' ||
+              part.url.startsWith('xifan:') ||
+              streamUrl.contains('xifanacg') ||
+              streamUrl.contains('moedot.net') ||
+              streamUrl.contains('xfvod.pro');
           final isDbkkStream = part.url.contains('dbkk.cc') ||
               streamUrl.contains('dbkk.cc');
           final isDubokuStream = isDbkkStream ||
@@ -1635,10 +1703,23 @@ class DownloadManager extends ChangeNotifier {
                     ? 'https://www.xiaobaotv.tv/'
                     : (isNunuyyStream
                         ? 'https://www.nunuyy5.com/'
-                        : (isDbkkStream
-                            ? 'https://www.dbkk.cc/'
-                            : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))),
+                        : (isHuarenokStream
+                            ? 'https://huavod.com/'
+                            : (isKkys20Stream
+                                ? Kkys20Service.detailUrl(
+                                    Kkys20Service.extractVodId(part.url),
+                                  )
+                                : (isXifanStream
+                                    ? 'https://next.xifanacg.com/'
+                                    : (isGirigiriStream
+                                        ? 'https://ani.girigirilove.com/'
+                                        : (isDbkkStream
+                                            ? 'https://www.dbkk.cc/'
+                                            : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))))))),
             if (isKubbStream) 'Origin': 'https://www.kubb.tv',
+            if (isKkys20Stream) 'Origin': 'https://www.kkys20.com',
+            if (isGirigiriStream && !isXifanStream) 'Origin': 'https://ani.girigirilove.com',
+            if (isXifanStream) 'Origin': 'https://next.xifanacg.com',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };
 

@@ -2,7 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use regex::Regex;
-use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, CONTENT_TYPE, ORIGIN, REFERER};
+use reqwest::header::{
+    HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, AUTHORIZATION, CONTENT_TYPE, ORIGIN, REFERER,
+    USER_AGENT,
+};
 use scraper::{ElementRef, Html, Selector};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -114,10 +117,20 @@ pub struct PortalVodDetail {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct PortalPlayLineOption {
+    pub site: String,
+    pub label: String,
+    pub play_path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PortalPlayResult {
     pub stream_url: String,
     pub referer: String,
     pub is_hls: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lines: Vec<PortalPlayLineOption>,
 }
 
 #[derive(Debug, Clone)]
@@ -1446,6 +1459,7 @@ pub async fn resolve_duboku_play(path: String) -> Result<PortalPlayResult, Strin
         stream_url,
         referer,
         is_hls,
+        lines: Vec::new(),
     })
 }
 
@@ -2143,6 +2157,7 @@ pub async fn resolve_kubb_play(path: String) -> Result<PortalPlayResult, String>
                 stream_url: signed,
                 referer: format!("{}/", KUBB_WEB_BASE),
                 is_hls,
+                lines: Vec::new(),
             });
         }
     }
@@ -3051,6 +3066,7 @@ pub async fn resolve_xiaobao_play(path: String) -> Result<PortalPlayResult, Stri
         stream_url,
         referer,
         is_hls,
+        lines: Vec::new(),
     })
 }
 
@@ -3839,7 +3855,3499 @@ pub async fn resolve_nunuyy_play(path: String) -> Result<PortalPlayResult, Strin
         stream_url,
         referer,
         is_hls,
+        lines: Vec::new(),
     })
+}
+
+// ---------- HuarenOK (華人影院) Client & Parsers ----------
+
+const HUARENOK_BASES: &[&str] = &["https://huarenok.com", "https://huavod.com"];
+const HUARENOK_PLAYER_BASE: &str = "https://huavod.com";
+
+pub fn extract_huarenok_vod_id(input: &str) -> String {
+    let trimmed = input.trim().trim_start_matches("hrok_");
+    let re = Regex::new(r"(?:voddetail/|vodplay/)?(\d+)").unwrap();
+    if let Some(c) = re.captures(trimmed).and_then(|caps| caps.get(1)) {
+        return c.as_str().to_string();
+    }
+    trimmed.to_string()
+}
+
+pub fn normalize_huarenok_episode_path(input: &str) -> String {
+    let trimmed = input.trim();
+    let re = Regex::new(r"(\d+-\d+-\d+)").unwrap();
+    if let Some(c) = re.captures(trimmed).and_then(|caps| caps.get(1)) {
+        return c.as_str().to_string();
+    }
+    trimmed
+        .trim_start_matches('/')
+        .trim_end_matches(".html")
+        .to_string()
+}
+
+fn huarenok_headers(referer: Option<&str>) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    map.insert(
+        REFERER,
+        HeaderValue::from_str(referer.unwrap_or("https://huarenok.com/"))
+            .unwrap_or_else(|_| HeaderValue::from_static("https://huarenok.com/")),
+    );
+    map.insert(
+        ACCEPT,
+        HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+    );
+    map.insert(
+        "Accept-Language",
+        HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"),
+    );
+    map
+}
+
+async fn huarenok_fetch_html(path_or_url: &str, referer: Option<&str>) -> Result<String, String> {
+    let urls: Vec<String> =
+        if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
+            vec![path_or_url.to_string()]
+        } else {
+            let p = if path_or_url.starts_with('/') {
+                path_or_url.to_string()
+            } else {
+                format!("/{}", path_or_url)
+            };
+            HUARENOK_BASES
+                .iter()
+                .map(|b| format!("{}{}", b, p))
+                .collect()
+        };
+
+    let client = http_client()?;
+    let mut last_err = String::from("HuarenOK request failed");
+    for u in urls {
+        match client
+            .get(&u)
+            .headers(huarenok_headers(referer))
+            .send()
+            .await
+        {
+            Ok(res) if res.status().is_success() => {
+                if let Ok(txt) = res.text().await {
+                    return Ok(txt);
+                }
+            }
+            Ok(res) => {
+                last_err = format!("HuarenOK HTTP {} for {}", res.status(), u);
+            }
+            Err(e) => {
+                last_err = format!("HuarenOK network error: {}", e);
+            }
+        }
+    }
+    Err(last_err)
+}
+
+fn parse_huarenok_cards_in_doc(doc: &Html) -> Vec<PortalVodItem> {
+    let sel_box = Selector::parse("div.public-list-box").unwrap();
+    let sel_a_exp = Selector::parse("a.public-list-exp").unwrap();
+    let sel_a_title = Selector::parse("a.time-title").unwrap();
+    let sel_img = Selector::parse("img").unwrap();
+    let sel_prt = Selector::parse("span.public-prt").unwrap();
+    let sel_prb = Selector::parse("span.public-list-prb").unwrap();
+    let sel_sub = Selector::parse("div.public-list-subtitle").unwrap();
+
+    let id_re = Regex::new(r"/voddetail/(\d+)\.html").unwrap();
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    for card in doc.select(&sel_box) {
+        let exp_a = card.select(&sel_a_exp).next();
+        let title_a = card.select(&sel_a_title).next();
+        let href = exp_a
+            .and_then(|a| a.value().attr("href"))
+            .or_else(|| title_a.and_then(|a| a.value().attr("href")))
+            .unwrap_or("");
+        let id = match id_re.captures(href).and_then(|c| c.get(1)) {
+            Some(m) => m.as_str().to_string(),
+            None => continue,
+        };
+        if !seen.insert(id.clone()) {
+            continue;
+        }
+
+        let title = title_a
+            .and_then(|a| a.value().attr("title"))
+            .map(normalize_ws)
+            .filter(|s| !s.is_empty())
+            .or_else(|| title_a.map(|a| elem_text(&a)).filter(|s| !s.is_empty()))
+            .or_else(|| {
+                exp_a
+                    .and_then(|a| a.value().attr("title"))
+                    .map(normalize_ws)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+
+        let poster_raw = card
+            .select(&sel_img)
+            .next()
+            .and_then(|img| {
+                img.value()
+                    .attr("data-src")
+                    .or_else(|| img.value().attr("src"))
+            })
+            .unwrap_or("");
+        let poster_url = if poster_raw.starts_with("data:") {
+            String::new()
+        } else {
+            resolve_abs(poster_raw, HUARENOK_BASES[0])
+        };
+
+        let prb = card
+            .select(&sel_prb)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let tag = card
+            .select(&sel_prt)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let actors = card
+            .select(&sel_sub)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let status = if !prb.is_empty() { prb } else { tag };
+
+        items.push(PortalVodItem {
+            id: id.clone(),
+            key: String::new(),
+            title,
+            detail_url: format!("{}/voddetail/{}.html", HUARENOK_BASES[0], id),
+            poster_url,
+            status,
+            score: String::new(),
+            category_name: String::new(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            actors,
+            director: String::new(),
+            overview: String::new(),
+        });
+    }
+    items
+}
+
+pub fn parse_huarenok_home_html(html: &str) -> Vec<PortalHomeSection> {
+    let h2_re = Regex::new(r"(?is)<h2[^>]*>([\s\S]*?)</h2>").unwrap();
+    let tag_re = Regex::new(r"<[^>]+>").unwrap();
+    let matches: Vec<_> = h2_re.find_iter(html).collect();
+    let mut sections = Vec::new();
+    let mut seen_titles = HashSet::new();
+
+    for (idx, m) in matches.iter().enumerate() {
+        let caps = match h2_re.captures(m.as_str()) {
+            Some(c) => c,
+            None => continue,
+        };
+        let raw_title = caps.get(1).map(|g| g.as_str()).unwrap_or("");
+        let title = normalize_ws(&tag_re.replace_all(raw_title, " "));
+        if title.is_empty()
+            || title == "友情链接"
+            || title == "搜索"
+            || title == "播放记录"
+            || !seen_titles.insert(title.clone())
+        {
+            continue;
+        }
+
+        let start = m.end();
+        let end = matches
+            .get(idx + 1)
+            .map(|nm| nm.start())
+            .unwrap_or(html.len());
+        let fragment = Html::parse_fragment(&html[start..end]);
+        let mut items = parse_huarenok_cards_in_doc(&fragment);
+        if items.is_empty() {
+            continue;
+        }
+        items.truncate(18);
+
+        let type_id = if title.contains("电视") || title.contains("剧集") {
+            "2"
+        } else if title.contains("综艺") {
+            "3"
+        } else if title.contains("动漫") {
+            "4"
+        } else if title.contains("短剧") {
+            "5"
+        } else if title.contains("纪录") {
+            "42"
+        } else {
+            "1"
+        };
+
+        sections.push(PortalHomeSection {
+            title,
+            type_id: Some(Value::String(type_id.to_string())),
+            items,
+        });
+    }
+
+    sections
+}
+
+fn parse_huarenok_page_tip(html: &str, fallback_page: u32) -> (u32, u32) {
+    let re = Regex::new(r"当前\s*(\d+)\s*/\s*(\d+)\s*页").unwrap();
+    if let Some(c) = re.captures(html) {
+        let cur = c
+            .get(1)
+            .and_then(|m| m.as_str().parse::<u32>().ok())
+            .unwrap_or(fallback_page);
+        let total = c
+            .get(2)
+            .and_then(|m| m.as_str().parse::<u32>().ok())
+            .unwrap_or(1);
+        return (cur.max(1), total.max(cur.max(1)));
+    }
+    (fallback_page.max(1), fallback_page.max(1))
+}
+
+fn parse_huarenok_filter_groups(doc: &Html) -> Vec<PortalFilterGroup> {
+    let sel_casc = Selector::parse("div.ec-casc-list").unwrap();
+    let sel_row = Selector::parse("div.nav-swiper").unwrap();
+    let sel_label = Selector::parse("div.filter-text").unwrap();
+    let sel_a = Selector::parse("a").unwrap();
+
+    let sub_re = Regex::new(r"/vodshow/(\d+)\.html").unwrap();
+    let area_re = Regex::new(r"/area/([^/.]+)\.html").unwrap();
+    let year_re = Regex::new(r"/year/([^/.]+)\.html").unwrap();
+    let lang_re = Regex::new(r"/lang/([^/.]+)\.html").unwrap();
+
+    let casc = match doc.select(&sel_casc).next() {
+        Some(el) => el,
+        None => return Vec::new(),
+    };
+
+    let mut groups = Vec::new();
+    for row in casc.select(&sel_row) {
+        let label = row
+            .select(&sel_label)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        if label.is_empty() || label == "频道" {
+            continue;
+        }
+        let (key, title) = match label.as_str() {
+            "分类" => ("subtype", "類型"),
+            "地区" => ("area", "地區"),
+            "年份" => ("year", "年份"),
+            "语言" => ("lang", "語言"),
+            _ => continue,
+        };
+
+        let mut options = vec![PortalFilterOption {
+            label: "全部".to_string(),
+            value: String::new(),
+        }];
+        let mut seen = HashSet::new();
+
+        for a in row.select(&sel_a) {
+            let opt_label = elem_text(&a);
+            let href = a.value().attr("href").unwrap_or("");
+            if opt_label.is_empty() || opt_label == "全部" || href.starts_with("javascript:") {
+                continue;
+            }
+            let val = match key {
+                "subtype" => sub_re
+                    .captures(href)
+                    .and_then(|c| c.get(1))
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_default(),
+                "area" => area_re
+                    .captures(href)
+                    .and_then(|c| c.get(1))
+                    .map(|m| {
+                        urlencoding::decode(m.as_str())
+                            .map(|s| s.into_owned())
+                            .unwrap_or_else(|_| opt_label.clone())
+                    })
+                    .unwrap_or_else(|| opt_label.clone()),
+                "year" => year_re
+                    .captures(href)
+                    .and_then(|c| c.get(1))
+                    .map(|m| m.as_str().to_string())
+                    .unwrap_or_else(|| opt_label.clone()),
+                "lang" => lang_re
+                    .captures(href)
+                    .and_then(|c| c.get(1))
+                    .map(|m| {
+                        urlencoding::decode(m.as_str())
+                            .map(|s| s.into_owned())
+                            .unwrap_or_else(|_| opt_label.clone())
+                    })
+                    .unwrap_or_else(|| opt_label.clone()),
+                _ => String::new(),
+            };
+            if !val.is_empty() && seen.insert(val.clone()) {
+                options.push(PortalFilterOption {
+                    label: opt_label,
+                    value: val,
+                });
+            }
+        }
+        if options.len() > 1 {
+            groups.push(PortalFilterGroup {
+                title: title.to_string(),
+                key: key.to_string(),
+                options,
+            });
+        }
+    }
+    groups
+}
+
+pub fn build_huarenok_category_url(
+    type_id: &str,
+    page: u32,
+    subtype: &str,
+    area: &str,
+    year: &str,
+    lang: &str,
+    by: &str,
+) -> String {
+    let eff_id = if !subtype.trim().is_empty() {
+        subtype.trim()
+    } else if !type_id.trim().is_empty() && type_id.trim() != "home" {
+        type_id.trim()
+    } else {
+        "1"
+    };
+    let mut segs = vec![String::from("/vodshow"), eff_id.to_string()];
+    if !area.trim().is_empty() {
+        segs.push(String::from("area"));
+        segs.push(urlencoding::encode(area.trim()).into_owned());
+    }
+    if !year.trim().is_empty() {
+        segs.push(String::from("year"));
+        segs.push(urlencoding::encode(year.trim()).into_owned());
+    }
+    if !lang.trim().is_empty() {
+        segs.push(String::from("lang"));
+        segs.push(urlencoding::encode(lang.trim()).into_owned());
+    }
+    let sort_val = by.trim();
+    if !sort_val.is_empty() && sort_val != "time" {
+        segs.push(String::from("by"));
+        segs.push(urlencoding::encode(sort_val).into_owned());
+    }
+    if page > 1 {
+        segs.push(String::from("page"));
+        segs.push(page.to_string());
+    }
+    format!("{}{}.html", HUARENOK_BASES[0], segs.join("/"))
+}
+
+pub fn parse_huarenok_category_html(html: &str, current_page: u32) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let items = parse_huarenok_cards_in_doc(&doc);
+    let filter_groups = parse_huarenok_filter_groups(&doc);
+    let (cur, total) = parse_huarenok_page_tip(html, current_page);
+    PortalPageResult {
+        items,
+        current_page: cur,
+        total_pages: total,
+        total_count: None,
+        filter_groups,
+    }
+}
+
+pub fn parse_huarenok_search_html(html: &str, current_page: u32) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_box = Selector::parse("div.search-box").unwrap();
+    let sel_a = Selector::parse("a").unwrap();
+    let sel_img = Selector::parse("img").unwrap();
+    let sel_prb = Selector::parse("span.public-list-prb").unwrap();
+    let sel_txt = Selector::parse("div.thumb-txt a").unwrap();
+    let sel_else = Selector::parse("div.thumb-else").unwrap();
+
+    let id_re = Regex::new(r"/voddetail/(\d+)\.html").unwrap();
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    for card in doc.select(&sel_box) {
+        let mut id = String::new();
+        for a in card.select(&sel_a) {
+            if let Some(href) = a.value().attr("href") {
+                if let Some(c) = id_re.captures(href).and_then(|cap| cap.get(1)) {
+                    id = c.as_str().to_string();
+                    break;
+                }
+            }
+        }
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let title = card
+            .select(&sel_txt)
+            .next()
+            .map(|a| elem_text(&a))
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let poster_raw = card
+            .select(&sel_img)
+            .next()
+            .and_then(|img| {
+                img.value()
+                    .attr("data-src")
+                    .or_else(|| img.value().attr("src"))
+            })
+            .unwrap_or("");
+        let poster_url = if poster_raw.starts_with("data:") {
+            String::new()
+        } else {
+            resolve_abs(poster_raw, HUARENOK_BASES[0])
+        };
+        let status = card
+            .select(&sel_prb)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let extra = card
+            .select(&sel_else)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+
+        items.push(PortalVodItem {
+            id: id.clone(),
+            key: String::new(),
+            title,
+            detail_url: format!("{}/voddetail/{}.html", HUARENOK_BASES[0], id),
+            poster_url,
+            status: if !status.is_empty() {
+                status
+            } else {
+                extra.clone()
+            },
+            score: String::new(),
+            category_name: String::new(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            actors: String::new(),
+            director: String::new(),
+            overview: extra,
+        });
+    }
+
+    let (cur, total) = parse_huarenok_page_tip(html, current_page);
+    PortalPageResult {
+        items,
+        current_page: cur,
+        total_pages: total,
+        total_count: None,
+        filter_groups: Vec::new(),
+    }
+}
+
+pub fn parse_huarenok_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
+    let clean_id = extract_huarenok_vod_id(fallback_id);
+    let doc = Html::parse_document(html);
+
+    let title = Selector::parse("h1.slide-info-title")
+        .ok()
+        .and_then(|sel| doc.select(&sel).next())
+        .map(|el| elem_text(&el))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("影片 {}", clean_id));
+
+    let poster_raw = Selector::parse("div.detail-pic img")
+        .ok()
+        .and_then(|sel| doc.select(&sel).next())
+        .and_then(|img| {
+            img.value()
+                .attr("data-src")
+                .or_else(|| img.value().attr("src"))
+        })
+        .unwrap_or("");
+    let poster_url = if poster_raw.starts_with("data:") {
+        String::new()
+    } else {
+        resolve_abs(poster_raw, HUARENOK_BASES[0])
+    };
+
+    let score = Regex::new(r"(?is)<title>[\s\S]*?豆瓣\s*(\d+(?:\.\d+)?)")
+        .ok()
+        .and_then(|re| re.captures(html))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str().to_string())
+        .unwrap_or_default();
+
+    let year = Regex::new(r#"/vodsearch/year/([^".]+)\.html"#)
+        .ok()
+        .and_then(|re| re.captures(html))
+        .and_then(|c| c.get(1))
+        .map(|m| normalize_ws(m.as_str()))
+        .unwrap_or_default();
+
+    let region = Regex::new(r#"/vodsearch/area/([^".]+)\.html"#)
+        .ok()
+        .and_then(|re| re.captures(html))
+        .and_then(|c| c.get(1))
+        .map(|m| {
+            urlencoding::decode(m.as_str())
+                .map(|s| s.into_owned())
+                .unwrap_or_default()
+        })
+        .unwrap_or_default();
+
+    let genres: Vec<String> = Selector::parse("a[href*='/class/']")
+        .ok()
+        .map(|sel| {
+            doc.select(&sel)
+                .map(|a| elem_text(&a))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let category_name = genres.join(" / ");
+
+    let mut director = String::new();
+    let mut actors = String::new();
+    let mut updated_at = String::new();
+    if let Ok(sel_info) = Selector::parse("div.slide-info") {
+        let sel_strong = Selector::parse("strong").unwrap();
+        let sel_a = Selector::parse("a").unwrap();
+        for div in doc.select(&sel_info) {
+            let label = div
+                .select(&sel_strong)
+                .next()
+                .map(|el| elem_text(&el))
+                .unwrap_or_default();
+            if label.contains("导演") {
+                let vals: Vec<String> = div
+                    .select(&sel_a)
+                    .map(|a| elem_text(&a))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !vals.is_empty() {
+                    director = vals.join(", ");
+                }
+            } else if label.contains("演员") {
+                let vals: Vec<String> = div
+                    .select(&sel_a)
+                    .map(|a| elem_text(&a))
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if !vals.is_empty() {
+                    actors = vals.join(", ");
+                }
+            } else if label.contains("备注") && updated_at.is_empty() {
+                updated_at = elem_text(&div).replace(&label, "").trim().to_string();
+            }
+        }
+    }
+
+    let overview = Selector::parse("div#height_limit")
+        .ok()
+        .and_then(|sel| doc.select(&sel).next())
+        .map(|el| elem_text(&el))
+        .unwrap_or_default();
+
+    let tab_labels: Vec<String> = Selector::parse("div.anthology-tab a.swiper-slide")
+        .ok()
+        .map(|sel| {
+            doc.select(&sel)
+                .map(|a| elem_text(&a))
+                .filter(|s| !s.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let ep_re = Regex::new(r"/vodplay/([^/.]+)\.html").unwrap();
+    let mut source_groups = Vec::new();
+    if let Ok(sel_list) = Selector::parse("ul.anthology-list-play") {
+        let sel_a = Selector::parse("a").unwrap();
+        for (idx, ul) in doc.select(&sel_list).enumerate() {
+            let mut episodes = Vec::new();
+            let mut seen_ep = HashSet::new();
+            for a in ul.select(&sel_a) {
+                let href = a.value().attr("href").unwrap_or("");
+                let play_path = match ep_re.captures(href).and_then(|c| c.get(1)) {
+                    Some(m) => m.as_str().to_string(),
+                    None => continue,
+                };
+                if !seen_ep.insert(play_path.clone()) {
+                    continue;
+                }
+                let label = elem_text(&a);
+                let sid = play_path.split('-').nth(1).unwrap_or("1").to_string();
+                let nid = play_path.split('-').nth(2).unwrap_or("1").to_string();
+                episodes.push(PortalEpisodeLink {
+                    label: if label.is_empty() {
+                        format!("第{}集", episodes.len() + 1)
+                    } else {
+                        label
+                    },
+                    play_path,
+                    sid,
+                    nid,
+                    update_date: String::new(),
+                });
+            }
+            if !episodes.is_empty() {
+                source_groups.push(PortalSourceGroup {
+                    name: tab_labels
+                        .get(idx)
+                        .cloned()
+                        .unwrap_or_else(|| format!("線路 {}", idx + 1)),
+                    video_key: String::new(),
+                    episodes,
+                });
+            }
+        }
+    }
+
+    let related_items = if let Some(rel_idx) = html.find("相关影片") {
+        let end = (rel_idx + 45000).min(html.len());
+        let rel_frag = Html::parse_fragment(&html[rel_idx..end]);
+        parse_huarenok_cards_in_doc(&rel_frag)
+            .into_iter()
+            .filter(|it| it.id != clean_id)
+            .take(16)
+            .collect()
+    } else {
+        Vec::new()
+    };
+
+    PortalVodDetail {
+        id: clean_id,
+        title,
+        poster_url,
+        score,
+        category_name,
+        region,
+        year,
+        updated_at,
+        actors,
+        director,
+        overview,
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title: if related_items.is_empty() {
+            String::new()
+        } else {
+            "相關影片".to_string()
+        },
+        related_items,
+    }
+}
+
+pub fn extract_huarenok_player_config(
+    html: &str,
+    episode_path: &str,
+) -> Result<(String, String, u64, Vec<PortalPlayLineOption>), String> {
+    let ep = normalize_huarenok_episode_path(episode_path);
+    let ep_parts: Vec<&str> = ep.split('-').collect();
+    let vid = ep_parts.first().copied().unwrap_or("");
+    let current_nid = ep_parts.get(2).copied().unwrap_or("1");
+
+    let cfg_re = Regex::new(r"(?s)ConFig\s*=\s*(\{[\s\S]*?\})\s*,\s*box\s*=").unwrap();
+    let raw_json = cfg_re
+        .captures(html)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+        .ok_or_else(|| "無法解析華人影院播放器設定".to_string())?;
+    let val: Value =
+        serde_json::from_str(raw_json).map_err(|e| format!("HuarenOK ConFig JSON error: {}", e))?;
+
+    let inline_url = val
+        .get("url")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let mt = val
+        .get("mt")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let ad_ms = val
+        .get("ad_duration_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(0);
+
+    let mut lines = Vec::new();
+    if let Some(arr) = val
+        .get("MesData")
+        .and_then(|m| m.get("episodeList"))
+        .and_then(|e| e.get("url"))
+        .and_then(|u| u.as_array())
+    {
+        for src in arr {
+            let sid = src
+                .get("sid")
+                .map(|s| s.to_string().trim_matches('"').to_string())
+                .unwrap_or_default();
+            let label = src
+                .get("from")
+                .and_then(|f| f.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .unwrap_or_else(|| format!("線路 {}", lines.len() + 1));
+            let target_nid = src
+                .get("url")
+                .and_then(|u| u.as_array())
+                .and_then(|eps| {
+                    eps.iter()
+                        .find(|e| {
+                            e.get("nid")
+                                .map(|n| n.to_string().trim_matches('"').to_string())
+                                .as_deref()
+                                == Some(current_nid)
+                        })
+                        .or_else(|| eps.first())
+                })
+                .and_then(|e| e.get("nid"))
+                .map(|n| n.to_string().trim_matches('"').to_string())
+                .unwrap_or_else(|| current_nid.to_string());
+            if !vid.is_empty() && !sid.is_empty() {
+                lines.push(PortalPlayLineOption {
+                    site: format!("sid_{}", sid),
+                    label,
+                    play_path: format!("{}-{}-{}", vid, sid, target_nid),
+                });
+            }
+        }
+    }
+
+    Ok((inline_url, mt, ad_ms, lines))
+}
+
+#[tauri::command]
+pub async fn fetch_huarenok_home() -> Result<Vec<PortalHomeSection>, String> {
+    let html = huarenok_fetch_html("/", None).await?;
+    Ok(parse_huarenok_home_html(&html))
+}
+
+#[tauri::command]
+pub async fn fetch_huarenok_category(
+    type_id: String,
+    page: Option<u32>,
+    subtype: Option<String>,
+    area: Option<String>,
+    year: Option<String>,
+    lang: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let url = build_huarenok_category_url(
+        &type_id,
+        safe_page,
+        subtype.as_deref().unwrap_or(""),
+        area.as_deref().unwrap_or(""),
+        year.as_deref().unwrap_or(""),
+        lang.as_deref().unwrap_or(""),
+        by.as_deref().unwrap_or("time"),
+    );
+    let html = huarenok_fetch_html(&url, None).await?;
+    Ok(parse_huarenok_category_html(&html, safe_page))
+}
+
+#[tauri::command]
+pub async fn search_huarenok(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: None,
+            filter_groups: Vec::new(),
+        });
+    }
+    let url = format!(
+        "{}/vodsearch.html?wd={}&page={}",
+        HUARENOK_BASES[0],
+        urlencoding::encode(trimmed),
+        safe_page
+    );
+    let html = huarenok_fetch_html(&url, None).await?;
+    Ok(parse_huarenok_search_html(&html, safe_page))
+}
+
+#[tauri::command]
+pub async fn fetch_huarenok_detail(id: String) -> Result<PortalVodDetail, String> {
+    let vod_id = extract_huarenok_vod_id(&id);
+    if vod_id.is_empty() {
+        return Err("無效的華人影院影片 ID".to_string());
+    }
+    let html = huarenok_fetch_html(&format!("/voddetail/{}.html", vod_id), None).await?;
+    Ok(parse_huarenok_detail_html(&html, &vod_id))
+}
+
+#[tauri::command]
+pub async fn resolve_huarenok_play(path: String) -> Result<PortalPlayResult, String> {
+    let ep = normalize_huarenok_episode_path(&path);
+    if ep.is_empty() {
+        return Err("無效的華人影院劇集路徑".to_string());
+    }
+    let player_url = format!(
+        "{}/Player/ec?episode={}",
+        HUARENOK_PLAYER_BASE,
+        urlencoding::encode(&ep)
+    );
+    let referer = format!("{}/vodplay/{}.html", HUARENOK_PLAYER_BASE, ep);
+    let player_html = huarenok_fetch_html(&player_url, Some(&referer)).await?;
+    let (mut stream_url, mt, ad_ms, lines) = extract_huarenok_player_config(&player_html, &ep)?;
+
+    if stream_url.is_empty() && !mt.is_empty() {
+        let wait_ms = ad_ms.saturating_sub(1800);
+        if wait_ms > 0 {
+            tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
+        }
+        let client = http_client()?;
+        let res = client
+            .post(format!("{}/Player/resolveUrl", HUARENOK_PLAYER_BASE))
+            .headers(huarenok_headers(Some(&player_url)))
+            .form(&[("token", mt.as_str())])
+            .send()
+            .await
+            .map_err(|e| format!("HuarenOK resolveUrl error: {}", e))?;
+        if !res.status().is_success() {
+            return Err(format!("HuarenOK resolveUrl HTTP {}", res.status()));
+        }
+        let body: Value = res
+            .json()
+            .await
+            .map_err(|e| format!("HuarenOK resolveUrl JSON error: {}", e))?;
+        stream_url = body
+            .get("data")
+            .and_then(|d| d.get("url"))
+            .and_then(|u| u.as_str())
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+    }
+
+    if stream_url.is_empty() {
+        return Err("無法解析華人影院串流位址".to_string());
+    }
+    let is_hls =
+        stream_url.to_lowercase().contains(".m3u8") || !stream_url.to_lowercase().contains(".mp4");
+
+    Ok(PortalPlayResult {
+        stream_url,
+        referer: format!("{}/", HUARENOK_PLAYER_BASE),
+        is_hls,
+        lines,
+    })
+}
+
+// ---------- KKYS20 (可可影視) Client & Parsers ----------
+
+pub const KKYS20_BASE: &str = "https://www.kkys20.com";
+/// Posters (`data-original="/vod1/..."`) are served from a resource CDN; the
+/// site origin 403s relative/hotlinked image fetches.
+pub const KKYS20_RES_BASE: &str = "https://vres.jzxjlj.com";
+
+pub fn extract_kkys20_vod_id(input: &str) -> String {
+    let clean = input.trim().trim_start_matches("kkys_").trim();
+    if let Some(c) = Regex::new(r"/detail/(\d+)\.html")
+        .ok()
+        .and_then(|re| re.captures(clean))
+        .and_then(|caps| caps.get(1))
+    {
+        return c.as_str().to_string();
+    }
+    if let Some(c) = Regex::new(r"/play/(\d+)-")
+        .ok()
+        .and_then(|re| re.captures(clean))
+        .and_then(|caps| caps.get(1))
+    {
+        return c.as_str().to_string();
+    }
+    if let Some(c) = Regex::new(r"(\d+)")
+        .ok()
+        .and_then(|re| re.captures(clean))
+        .and_then(|caps| caps.get(1))
+    {
+        return c.as_str().to_string();
+    }
+    clean.to_string()
+}
+
+/// `/play/{vodId}-{sid}-{nid}.html` — sid/nid are needed by the episode DTO even
+/// though kkys20 only embeds a single direct stream per play page.
+pub fn normalize_kkys20_play_path(input: &str, vod_id: &str) -> String {
+    let mut p = input.trim().to_string();
+    if let Some(m) = Regex::new(r"^https?://[^/]+")
+        .ok()
+        .and_then(|re| re.find(&p))
+    {
+        p = p[m.end()..].to_string();
+    }
+    p = p.trim_start_matches('/').to_string();
+    if let Some(rest) = p.strip_prefix("play/") {
+        p = rest.to_string();
+    }
+    if let Some(rest) = p.strip_suffix(".html") {
+        p = rest.to_string();
+    }
+    if let Some(rest) = p.strip_prefix("kkys_") {
+        p = rest.to_string();
+    }
+    if p.contains('-') {
+        return p;
+    }
+    // Single-episode fallback: playPath omitted sid/nid — use the detail id only.
+    if !vod_id.is_empty() {
+        return vod_id.to_string();
+    }
+    p
+}
+
+pub fn build_kkys20_category_path(type_id: &str, page: u32) -> String {
+    let id = type_id.trim();
+    if id.is_empty() || id == "home" {
+        return "/".to_string();
+    }
+    if id == "new" {
+        return "/label/new.html".to_string();
+    }
+    let safe_page = page.max(1);
+    if safe_page <= 1 {
+        format!("/channel/{}.html", id)
+    } else {
+        format!("/channel/{}-{}.html", id, safe_page)
+    }
+}
+
+fn kkys20_decode_entities(input: &str) -> String {
+    let mut out = input
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&nbsp;", " ");
+    if let Ok(re) = Regex::new(r"&#(\d+);") {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                caps[1]
+                    .parse::<u32>()
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default()
+            })
+            .into_owned();
+    }
+    if let Ok(re) = Regex::new(r"&#x([0-9a-fA-F]+);") {
+        out = re
+            .replace_all(&out, |caps: &regex::Captures| {
+                u32::from_str_radix(&caps[1], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string())
+                    .unwrap_or_default()
+            })
+            .into_owned();
+    }
+    out
+}
+
+fn kkys20_clean_text(raw: &str) -> String {
+    let stripped = Regex::new(r"(?s)<[^>]+>")
+        .ok()
+        .map(|re| re.replace_all(raw, " ").into_owned())
+        .unwrap_or_else(|| raw.to_string());
+    normalize_ws(&kkys20_decode_entities(&stripped))
+}
+
+fn kkys20_absolutize_url(raw: &str) -> String {
+    let s = kkys20_decode_entities(raw.trim());
+    if s.is_empty()
+        || s.starts_with("data:")
+        || s.starts_with("javascript:")
+        || s.contains("logo_placeholder")
+    {
+        return String::new();
+    }
+    if s.starts_with("https://") || s.starts_with("http://") {
+        // Absolute /vod1/ posters on the site origin are hotlink-blocked; the
+        // resource CDN serves them. Rewrite the origin to KKYS20_RES_BASE.
+        for prefix in ["https://www.kkys20.com/vod1/", "http://www.kkys20.com/vod1/"] {
+            if let Some(rest) = s.strip_prefix(prefix) {
+                return format!("{}/vod1/{}", KKYS20_RES_BASE, rest);
+            }
+        }
+        return s;
+    }
+    if let Some(rest) = s.strip_prefix("//") {
+        return format!("https://{}", rest);
+    }
+    // /vod1/... lives on the resource CDN, not the site origin (which 403s).
+    if let Some(rest) = s.strip_prefix("/vod1/").or_else(|| s.strip_prefix("vod1/")) {
+        return format!("{}/vod1/{}", KKYS20_RES_BASE, rest);
+    }
+    if s.starts_with('/') {
+        return format!("{}{}", KKYS20_BASE, s);
+    }
+    let rest = s.strip_prefix("./").unwrap_or(&s);
+    format!("{}/{}", KKYS20_BASE, rest)
+}
+
+fn parse_kkys20_v_item_cards(html: &str) -> Vec<PortalVodItem> {
+    let card_re =
+        Regex::new(r#"(?s)<a href="/detail/(\d+)\.html" class="v-item[^"]*">([\s\S]*?)</a>"#)
+            .unwrap();
+    let original_re = Regex::new(r#"data-original="([^"]+)""#).unwrap();
+    let score_re = Regex::new(r#"(?s)v-item-top-left">\s*<span>([\s\S]*?)</span>"#).unwrap();
+    let status_re = Regex::new(r#"(?s)v-item-bottom">\s*<span>([\s\S]*?)</span>"#).unwrap();
+    let title_re = Regex::new(r#"(?s)<div class="v-item-title"([^>]*)>([\s\S]*?)</div>"#).unwrap();
+    let alt_re = Regex::new(r#"alt="([^"]+)""#).unwrap();
+    let hidden_re = Regex::new(r"display:\s*none").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    for caps in card_re.captures_iter(html) {
+        let id = caps[1].to_string();
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let body = &caps[2];
+
+        let poster_raw = original_re
+            .captures_iter(body)
+            .map(|c| c[1].to_string())
+            .find(|u| !u.is_empty() && !u.contains("logo_placeholder"))
+            .unwrap_or_default();
+        let poster_url = kkys20_absolutize_url(&poster_raw);
+
+        let score = score_re
+            .captures(body)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+        let status = status_re
+            .captures(body)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+
+        let mut title = String::new();
+        for tc in title_re.captures_iter(body) {
+            let open_attrs = tc.get(1).map(|m| m.as_str()).unwrap_or("");
+            if hidden_re.is_match(open_attrs) {
+                continue;
+            }
+            let t = kkys20_clean_text(&tc[2]);
+            if !t.is_empty() {
+                title = t;
+                break;
+            }
+        }
+        if title.is_empty() {
+            title = alt_re
+                .captures_iter(body)
+                .map(|c| kkys20_clean_text(&c[1]))
+                .find(|t| !t.is_empty() && !t.contains("可可影视"))
+                .unwrap_or_default();
+        }
+        if title.is_empty() {
+            continue;
+        }
+
+        items.push(PortalVodItem {
+            id: id.clone(),
+            key: String::new(),
+            title,
+            detail_url: format!("{}/detail/{}.html", KKYS20_BASE, id),
+            poster_url,
+            score,
+            status: status.clone(),
+            actors: String::new(),
+            director: String::new(),
+            category_name: String::new(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        });
+    }
+    items
+}
+
+fn compute_kkys20_total_pages(item_count: usize, page: u32) -> u32 {
+    // kkys20 renders 47–48 cards per listed page and has no pagination markup.
+    let safe_page = page.max(1);
+    if item_count == 0 {
+        return safe_page;
+    }
+    if item_count >= 40 {
+        safe_page + 1
+    } else {
+        safe_page
+    }
+}
+
+pub fn parse_kkys20_home_html(html: &str) -> Vec<PortalHomeSection> {
+    let marker = r#"<div class="section-box fs-margin-section">"#;
+    let title_re = Regex::new(r#"(?s)<div class="section-header-title">([\s\S]*?)</div>"#).unwrap();
+    let positions: Vec<(usize, usize)> = html
+        .match_indices(marker)
+        .map(|(idx, m)| (idx, m.len()))
+        .collect();
+
+    let mut sections = Vec::new();
+    for (pos_idx, (pos, len)) in positions.iter().enumerate() {
+        let start = pos + len;
+        let mut end = positions
+            .get(pos_idx + 1)
+            .map(|(next_pos, _)| *next_pos)
+            .unwrap_or(html.len());
+        if let Some(footer_off) = html[start..].find(r#"<div id="units_footer""#) {
+            end = end.min(start + footer_off);
+        }
+        if end <= start {
+            continue;
+        }
+        let block = &html[start..end];
+
+        let title = title_re
+            .captures(block)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let items = parse_kkys20_v_item_cards(block);
+        if items.is_empty() {
+            continue;
+        }
+        sections.push(PortalHomeSection {
+            title,
+            type_id: None,
+            items,
+        });
+    }
+    sections
+}
+
+pub fn parse_kkys20_category_html(html: &str, current_page: u32) -> PortalPageResult {
+    let items = parse_kkys20_v_item_cards(html);
+    let safe_page = current_page.max(1);
+    let total_pages = compute_kkys20_total_pages(items.len(), safe_page);
+    PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: None,
+        filter_groups: Vec::new(),
+    }
+}
+
+pub fn parse_kkys20_search_html(html: &str, current_page: u32) -> PortalPageResult {
+    let card_re = Regex::new(
+        r#"(?s)<a href="/detail/(\d+)\.html" class="search-result-item">([\s\S]*?)</a>"#,
+    )
+    .unwrap();
+    let title_re = Regex::new(r#"(?s)<div class="title">([\s\S]*?)</div>"#).unwrap();
+    let original_re = Regex::new(r#"data-original="([^"]+)""#).unwrap();
+    let category_re =
+        Regex::new(r#"(?s)search-result-item-header">\s*<div>([\s\S]*?)</div>"#).unwrap();
+    let score_re = Regex::new(r#"豆瓣[:：]?\s*[\d.]+分"#).unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for caps in card_re.captures_iter(html) {
+        let id = caps[1].to_string();
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+        let body = &caps[2];
+        let title = title_re
+            .captures(body)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+        if title.is_empty() {
+            continue;
+        }
+        let poster_raw = original_re
+            .captures_iter(body)
+            .map(|c| c[1].to_string())
+            .find(|u| !u.is_empty() && !u.contains("logo_placeholder"))
+            .unwrap_or_default();
+        let category = category_re
+            .captures(body)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+        let score = score_re
+            .find(body)
+            .map(|m| kkys20_clean_text(m.as_str()))
+            .unwrap_or_default();
+
+        items.push(PortalVodItem {
+            id: id.clone(),
+            key: String::new(),
+            title,
+            detail_url: format!("{}/detail/{}.html", KKYS20_BASE, id),
+            poster_url: kkys20_absolutize_url(&poster_raw),
+            score,
+            status: String::new(),
+            actors: String::new(),
+            director: String::new(),
+            category_name: category.clone(),
+            region: String::new(),
+            year: String::new(),
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        });
+    }
+
+    let safe_page = current_page.max(1);
+    let total_pages = compute_kkys20_total_pages(items.len(), safe_page);
+    PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: None,
+        filter_groups: Vec::new(),
+    }
+}
+
+pub fn parse_kkys20_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
+    let clean_id = extract_kkys20_vod_id(fallback_id);
+
+    // The title box interleaves obfuscated-domain <strong> markers with the real
+    // title. Prefer the strong that contains CJK and is not a domain marker.
+    let domain_re = Regex::new(r"(?i)kys|kkys|\.com").unwrap();
+    let cjk_re = Regex::new(r"[\u{4e00}-\u{9fff}]").unwrap();
+    let mut title = String::new();
+    if let Some(title_box) = Regex::new(r#"(?s)<div class="detail-title">([\s\S]*?)</div>"#)
+        .ok()
+        .and_then(|re| re.captures(html))
+    {
+        let strongs: Vec<String> = Regex::new(r"(?s)<strong>([\s\S]*?)</strong>")
+            .map(|re| {
+                re.captures_iter(&title_box[1])
+                    .map(|c| kkys20_clean_text(&c[1]))
+                    .collect()
+            })
+            .unwrap_or_default();
+        title = strongs
+            .iter()
+            .find(|t| !t.is_empty() && cjk_re.is_match(t) && !domain_re.is_match(t))
+            .cloned()
+            .or_else(|| {
+                strongs
+                    .iter()
+                    .find(|t| !t.is_empty() && !domain_re.is_match(t))
+                    .cloned()
+            })
+            .unwrap_or_default();
+    }
+    if title.is_empty() {
+        title = Regex::new(r"<title>([^<]+)</title>")
+            .ok()
+            .and_then(|re| re.captures(html))
+            .map(|c| {
+                let raw = c[1].split('-').next().unwrap_or("").to_string();
+                kkys20_clean_text(&raw)
+            })
+            .unwrap_or_default();
+    }
+
+    let poster_raw =
+        Regex::new(r#"(?s)<div class="detail-pic">[\s\S]*?<img[^>]*data-original="([^"]+)""#)
+            .ok()
+            .and_then(|re| re.captures(html))
+            .map(|c| c[1].to_string())
+            .unwrap_or_default();
+    let poster_url = kkys20_absolutize_url(&poster_raw);
+
+    let tags: Vec<String> = Regex::new(r#"(?s)class="detail-tags-item"[^>]*>([\s\S]*?)</a>"#)
+        .map(|re| {
+            re.captures_iter(html)
+                .map(|c| kkys20_clean_text(&c[1]))
+                .collect()
+        })
+        .unwrap_or_default();
+    let year_re = Regex::new(r"^(?:19|20)\d{2}$").unwrap();
+    let year = tags
+        .iter()
+        .find(|t| year_re.is_match(t))
+        .cloned()
+        .unwrap_or_default();
+    let region = tags
+        .iter()
+        .find(|t| **t != year && !year_re.is_match(t))
+        .cloned()
+        .unwrap_or_default();
+
+    let overview = Regex::new(r#"(?s)<div class="detail-desc">([\s\S]*?)</div>"#)
+        .ok()
+        .and_then(|re| re.captures(html))
+        .map(|c| kkys20_clean_text(&c[1]))
+        .unwrap_or_default();
+
+    let mut info: HashMap<String, String> = HashMap::new();
+    if let Ok(re) = Regex::new(
+        r#"(?s)<div class="detail-info-row">\s*<div class="detail-info-row-side">([\s\S]*?)</div>\s*<div class="detail-info-row-main">([\s\S]*?)</div>"#,
+    ) {
+        for caps in re.captures_iter(html) {
+            let key = kkys20_clean_text(&caps[1])
+                .replace(':', "")
+                .replace('：', "");
+            let value = kkys20_clean_text(&caps[2]);
+            if !key.is_empty() && !info.contains_key(&key) {
+                info.insert(key, value);
+            }
+        }
+    }
+    let info_get = |keys: [&str; 2]| -> String {
+        keys.iter()
+            .find_map(|k| info.get(*k).cloned())
+            .unwrap_or_default()
+    };
+    let director = info_get(["导演", "導演"]);
+    let actors = info_get(["演员", "演員"]);
+    let category_name = info_get(["类型", "類型"]);
+    let status = info_get(["备注", "備註"]);
+
+    // Source line tabs and episode lists are parallel arrays — zip by index.
+    let source_re =
+        Regex::new(r##"(?s)<a href="#" class="source-item[^"]*">([\s\S]*?)</a>"##).unwrap();
+    let label_re = Regex::new(r#"(?s)source-item-label">([\s\S]*?)</span>"#).unwrap();
+    let sublabel_re = Regex::new(r#"(?s)source-item-sublabel">([\s\S]*?)</span>"#).unwrap();
+    let sources: Vec<String> = source_re
+        .captures_iter(html)
+        .map(|c| {
+            let label = label_re
+                .captures(&c[1])
+                .map(|lc| kkys20_clean_text(&lc[1]))
+                .unwrap_or_default();
+            // Keep the sublabel visible when the site provides one (e.g. "APP").
+            let sublabel = sublabel_re
+                .captures(&c[1])
+                .map(|sc| kkys20_clean_text(&sc[1]))
+                .unwrap_or_default();
+            if label.is_empty() {
+                sublabel
+            } else if sublabel.is_empty() {
+                label
+            } else {
+                format!("{} {}", label, sublabel)
+            }
+        })
+        .collect();
+
+    let list_re = Regex::new(r#"(?s)<div class="episode-list"[^>]*>([\s\S]*?)</div>"#).unwrap();
+    let ep_re = Regex::new(
+        r#"(?s)<a href="/play/([^"]+?)\.html"[^>]*class="episode-item"[^>]*>\s*<span>([\s\S]*?)</span>"#,
+    )
+    .unwrap();
+    let lists: Vec<Vec<PortalEpisodeLink>> = list_re
+        .captures_iter(html)
+        .map(|c| {
+            let mut seen_eps = HashSet::new();
+            let mut episodes = Vec::new();
+            for ep in ep_re.captures_iter(&c[1]) {
+                let play_path = ep[1].to_string();
+                if !seen_eps.insert(play_path.clone()) {
+                    continue;
+                }
+                let label = kkys20_clean_text(&ep[2]);
+                let mut parts = play_path.split('-');
+                parts.next();
+                let sid = parts.next().unwrap_or("1").to_string();
+                let nid = parts.next().unwrap_or("1").to_string();
+                episodes.push(PortalEpisodeLink {
+                    label: if label.is_empty() {
+                        format!("第{}集", episodes.len() + 1)
+                    } else {
+                        label
+                    },
+                    play_path,
+                    sid,
+                    nid,
+                    update_date: String::new(),
+                });
+            }
+            episodes
+        })
+        .filter(|eps| !eps.is_empty())
+        .collect();
+
+    let mut source_groups = Vec::new();
+    for idx in 0..sources.len().min(lists.len()) {
+        let name = if sources[idx].is_empty() {
+            format!("線路 {}", idx + 1)
+        } else {
+            sources[idx].clone()
+        };
+        source_groups.push(PortalSourceGroup {
+            name,
+            video_key: String::new(),
+            episodes: lists[idx].clone(),
+        });
+    }
+
+    PortalVodDetail {
+        id: clean_id,
+        title,
+        poster_url,
+        score: String::new(),
+        category_name,
+        region,
+        year,
+        // The shared DTO has no dedicated `status` slot; keep the 备注 row here.
+        updated_at: status,
+        actors,
+        director,
+        overview,
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title: String::new(),
+        related_items: Vec::new(),
+    }
+}
+
+/// Extract the direct stream URL embedded in a /play/ page.
+/// Returns "" when the line is APP-only (`src: ""`).
+pub fn parse_kkys20_play_stream_url(html: &str) -> String {
+    let raw = Regex::new(r#"(?s)const playSource\s*=\s*\{\s*src:\s*"([^"]*)""#)
+        .ok()
+        .and_then(|re| re.captures(html))
+        .map(|c| kkys20_decode_entities(&c[1]).trim().to_string())
+        .unwrap_or_default();
+    if raw.is_empty() {
+        return String::new();
+    }
+    kkys20_absolutize_url(&raw)
+}
+
+/// Scrape the per-session search token from any listing page.
+fn extract_kkys20_search_token(html: &str) -> String {
+    Regex::new(r#"name="t"\s+value="([^"]+)""#)
+        .ok()
+        .and_then(|re| re.captures(html))
+        .map(|c| kkys20_decode_entities(&c[1]))
+        .unwrap_or_default()
+}
+
+fn kkys20_headers(referer: Option<&str>) -> HeaderMap {
+    let mut map = HeaderMap::new();
+    let default_ref = format!("{}/", KKYS20_BASE);
+    map.insert(
+        REFERER,
+        HeaderValue::from_str(referer.unwrap_or(&default_ref))
+            .unwrap_or_else(|_| HeaderValue::from_static("https://www.kkys20.com/")),
+    );
+    map.insert(
+        ACCEPT,
+        HeaderValue::from_static(
+            "text/html,application/xhtml+xml,application/xml;q=0.9,application/json,*/*;q=0.8",
+        ),
+    );
+    map.insert(
+        ACCEPT_LANGUAGE,
+        HeaderValue::from_static("zh-TW,zh;q=0.9,en;q=0.8"),
+    );
+    map
+}
+
+async fn kkys20_fetch_html(path_or_url: &str, referer: Option<&str>) -> Result<String, String> {
+    let url = if path_or_url.starts_with("http://") || path_or_url.starts_with("https://") {
+        path_or_url.to_string()
+    } else if path_or_url.starts_with('/') {
+        format!("{}{}", KKYS20_BASE, path_or_url)
+    } else {
+        format!("{}/{}", KKYS20_BASE, path_or_url)
+    };
+
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(kkys20_headers(referer))
+        .send()
+        .await
+        .map_err(|e| format!("KKYS20 network error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("KKYS20 HTTP {} for {}", res.status(), url));
+    }
+    res.text()
+        .await
+        .map_err(|e| format!("KKYS20 body error: {}", e))
+}
+
+#[tauri::command]
+pub async fn fetch_kkys20_home() -> Result<Vec<PortalHomeSection>, String> {
+    let html = kkys20_fetch_html("/", None).await?;
+    Ok(parse_kkys20_home_html(&html))
+}
+
+#[tauri::command]
+pub async fn fetch_kkys20_category(
+    type_id: String,
+    page: Option<u32>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let path = build_kkys20_category_path(&type_id, safe_page);
+    let html = kkys20_fetch_html(&path, None).await?;
+    Ok(parse_kkys20_category_html(&html, safe_page))
+}
+
+#[tauri::command]
+pub async fn search_kkys20(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: None,
+            filter_groups: Vec::new(),
+        });
+    }
+    // Search requires the per-session `t` token; scrape it from a listing page.
+    let token_page = kkys20_fetch_html("/channel/1.html", None).await?;
+    let token = extract_kkys20_search_token(&token_page);
+
+    let mut qp = format!("k={}", urlencoding::encode(trimmed));
+    if safe_page > 1 {
+        qp.push_str(&format!("&page={}", safe_page));
+    }
+    if !token.is_empty() {
+        qp.push_str(&format!("&t={}", urlencoding::encode(&token)));
+    }
+    let html = kkys20_fetch_html(&format!("/search?{}", qp), None).await?;
+    Ok(parse_kkys20_search_html(&html, safe_page))
+}
+
+#[tauri::command]
+pub async fn fetch_kkys20_detail(id: String) -> Result<PortalVodDetail, String> {
+    let vod_id = extract_kkys20_vod_id(&id);
+    if vod_id.is_empty() {
+        return Err("缺少影片 ID".to_string());
+    }
+    let html = kkys20_fetch_html(&format!("/detail/{}.html", vod_id), None).await?;
+    Ok(parse_kkys20_detail_html(&html, &vod_id))
+}
+
+#[tauri::command]
+pub async fn resolve_kkys20_play(path: String) -> Result<PortalPlayResult, String> {
+    let vod_id = extract_kkys20_vod_id(&path);
+    let play_path = normalize_kkys20_play_path(&path, &vod_id);
+    if play_path.is_empty() {
+        return Err("缺少播放路徑".to_string());
+    }
+    let referer = if vod_id.is_empty() {
+        format!("{}/", KKYS20_BASE)
+    } else {
+        format!("{}/detail/{}.html", KKYS20_BASE, vod_id)
+    };
+    let html = kkys20_fetch_html(&format!("/play/{}.html", play_path), Some(&referer)).await?;
+    let stream_url = parse_kkys20_play_stream_url(&html);
+    let is_hls = {
+        let lower = stream_url.to_lowercase();
+        let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+        lower[..cut].ends_with(".m3u8")
+    };
+    // An empty stream_url means the line is APP-only; the client auto-advances.
+    Ok(PortalPlayResult {
+        stream_url,
+        referer,
+        is_hls,
+        lines: Vec::new(),
+    })
+}
+
+// ---------- GiriGiri愛 (ani.girigirilove.com) Client & Parsers ----------
+
+pub const GIRIGIRI_WEB_BASE: &str = "https://ani.girigirilove.com";
+pub const GIRIGIRI_API_BASE: &str = "https://m3u8.girigirilove.com/api.php";
+pub const GIRIGIRI_IMG_BASE: &str = "https://jpg.girigirilove.com";
+
+pub fn extract_girigiri_vod_id(input: &str) -> String {
+    let clean = input.trim().trim_start_matches("giri_").trim();
+    if let Ok(re) = Regex::new(r"/(?:detail|play|video)/(\d+)") {
+        if let Some(caps) = re.captures(clean) {
+            return caps[1].to_string();
+        }
+    }
+    if let Ok(re) = Regex::new(r"^(\d+)-\d+-\d+$") {
+        if let Some(caps) = re.captures(clean) {
+            return caps[1].to_string();
+        }
+    }
+    if clean.chars().all(|c| c.is_ascii_digit()) {
+        return clean.to_string();
+    }
+    clean.to_string()
+}
+
+pub fn normalize_girigiri_image_url(raw: &str) -> String {
+    let s = kkys20_decode_entities(raw.trim());
+    if s.is_empty() || s.starts_with("data:") || s.starts_with("javascript:") {
+        return String::new();
+    }
+    if let Ok(re) = Regex::new(r"(?i)^https?://jpg\.girigirilove\.net/") {
+        if re.is_match(&s) {
+            return re.replace(&s, format!("{}/", GIRIGIRI_IMG_BASE)).into_owned();
+        }
+    }
+    if s.starts_with("https://") || s.starts_with("http://") {
+        return s;
+    }
+    if let Some(rest) = s.strip_prefix("//") {
+        return format!("https://{}", rest);
+    }
+    if s.starts_with('/') {
+        return format!("{}{}", GIRIGIRI_IMG_BASE, s);
+    }
+    let rest = s.strip_prefix("./").unwrap_or(&s);
+    format!("{}/{}", GIRIGIRI_IMG_BASE, rest)
+}
+
+fn girigiri_category_name(type_id: &str) -> &'static str {
+    match type_id.trim() {
+        "2" => "日番",
+        "3" => "美番",
+        "20" => "真人番劇",
+        "21" => "劇場版",
+        "24" => "BD副音軌",
+        "26" => "演唱會及其他",
+        _ => "",
+    }
+}
+
+fn girigiri_format_score(val: &Value) -> String {
+    let s = match val {
+        Value::String(s) => s.trim().to_string(),
+        Value::Number(n) => n.to_string(),
+        _ => String::new(),
+    };
+    if s.is_empty() || s == "0" || s == "0.0" {
+        String::new()
+    } else {
+        s
+    }
+}
+
+fn girigiri_val_str(val: Option<&Value>) -> String {
+    match val {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+fn girigiri_format_unix_date(ts: i64) -> String {
+    if ts <= 1_000_000_000 {
+        return String::new();
+    }
+    // Howard Hinnant's civil-from-days algorithm (UTC YYYY-MM-DD).
+    let z = ts.div_euclid(86_400) + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = mp + if mp < 10 { 3 } else { -9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    format!("{:04}-{:02}-{:02}", year, m, d)
+}
+
+pub fn map_girigiri_vod_row(row: &Value, fallback_category: &str) -> Option<PortalVodItem> {
+    let id = girigiri_val_str(row.get("vod_id")).trim().to_string();
+    if id.is_empty() {
+        return None;
+    }
+    let title = kkys20_clean_text(&girigiri_val_str(row.get("vod_name")));
+    if title.is_empty() {
+        return None;
+    }
+    let type_id = girigiri_val_str(row.get("type_id"));
+    let type_name = kkys20_clean_text(&girigiri_val_str(row.get("type_name")));
+    let mapped_cat = girigiri_category_name(&type_id);
+    let category_name = if !type_name.is_empty() {
+        type_name
+    } else if !mapped_cat.is_empty() {
+        mapped_cat.to_string()
+    } else {
+        fallback_category.to_string()
+    };
+
+    let pic_raw = {
+        let p = girigiri_val_str(row.get("vod_pic"));
+        if p.is_empty() {
+            girigiri_val_str(row.get("vod_pic_thumb"))
+        } else {
+            p
+        }
+    };
+
+    Some(PortalVodItem {
+        id: id.clone(),
+        key: String::new(),
+        title,
+        detail_url: format!("{}/detail/{}", GIRIGIRI_WEB_BASE, id),
+        poster_url: normalize_girigiri_image_url(&pic_raw),
+        score: row.get("vod_score").map(girigiri_format_score).unwrap_or_default(),
+        status: kkys20_clean_text(&girigiri_val_str(row.get("vod_remarks"))),
+        actors: kkys20_clean_text(&girigiri_val_str(row.get("vod_actor"))),
+        director: kkys20_clean_text(&girigiri_val_str(row.get("vod_director"))),
+        category_name,
+        region: kkys20_clean_text(&girigiri_val_str(row.get("vod_area"))),
+        year: kkys20_clean_text(&girigiri_val_str(row.get("vod_year"))),
+        lang: kkys20_clean_text(&girigiri_val_str(row.get("vod_lang"))),
+        cid: type_id,
+        overview: kkys20_clean_text(&girigiri_val_str(row.get("vod_blurb"))),
+    })
+}
+
+pub fn parse_girigiri_list_payload(
+    payload: &Value,
+    page: u32,
+    limit: u32,
+    fallback_category: &str,
+) -> PortalPageResult {
+    let info = payload.get("info").unwrap_or(&Value::Null);
+    let rows = info
+        .get("rows")
+        .and_then(|r| r.as_array())
+        .map(|v| v.as_slice())
+        .unwrap_or(&[]);
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    for row in rows {
+        if let Some(mapped) = map_girigiri_vod_row(row, fallback_category) {
+            if seen.insert(mapped.id.clone()) {
+                items.push(mapped);
+            }
+        }
+    }
+
+    let total = info
+        .get("total")
+        .and_then(|t| t.as_u64().or_else(|| t.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0);
+    let safe_page = page.max(1);
+    let safe_limit = limit.max(1) as u64;
+    let total_pages = if total > 0 {
+        ((total + safe_limit - 1) / safe_limit).max(1) as u32
+    } else if items.len() >= safe_limit as usize {
+        safe_page + 1
+    } else {
+        safe_page
+    };
+
+    PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(if total > 0 { total } else { 0 }),
+        filter_groups: Vec::new(),
+    }
+}
+
+pub fn parse_girigiri_play_sources(
+    vod_id: &str,
+    vod_play_from: &str,
+    vod_play_url: &str,
+) -> Vec<PortalSourceGroup> {
+    let from_parts: Vec<&str> = vod_play_from.split("$$$").collect();
+    let url_parts: Vec<&str> = vod_play_url.split("$$$").collect();
+    let max_len = from_parts.len().max(url_parts.len());
+    let mut groups = Vec::new();
+
+    for g_idx in 0..max_len {
+        let raw_name = from_parts.get(g_idx).copied().unwrap_or("").trim();
+        let raw_url_list = url_parts.get(g_idx).copied().unwrap_or("").trim();
+        if raw_url_list.is_empty() {
+            continue;
+        }
+        let mut episodes = Vec::new();
+        for (ep_idx, raw_tok) in raw_url_list.split('#').enumerate() {
+            let token = raw_tok.trim();
+            if token.is_empty() {
+                continue;
+            }
+            let (label, stream_url) = if let Some(d_idx) = token.find('$') {
+                let lbl = kkys20_clean_text(&token[..d_idx]);
+                let url = token[d_idx + 1..].trim().to_string();
+                (
+                    if lbl.is_empty() {
+                        format!("第{}集", episodes.len() + 1)
+                    } else {
+                        lbl
+                    },
+                    url,
+                )
+            } else {
+                (format!("第{}集", episodes.len() + 1), token.to_string())
+            };
+            if stream_url.is_empty() {
+                continue;
+            }
+            let play_path = if stream_url.starts_with("http://") || stream_url.starts_with("https://") {
+                stream_url
+            } else {
+                format!("{}-{}-{}", vod_id, g_idx, ep_idx)
+            };
+            episodes.push(PortalEpisodeLink {
+                label,
+                play_path,
+                sid: (g_idx + 1).to_string(),
+                nid: (ep_idx + 1).to_string(),
+                update_date: String::new(),
+            });
+        }
+
+        if !episodes.is_empty() {
+            groups.push(PortalSourceGroup {
+                name: if raw_name.is_empty() {
+                    format!("線路 {}", groups.len() + 1)
+                } else {
+                    raw_name.to_string()
+                },
+                video_key: String::new(),
+                episodes,
+            });
+        }
+    }
+
+    groups
+}
+
+pub fn parse_girigiri_detail_payload(payload: &Value, fallback_id: &str) -> PortalVodDetail {
+    let info = payload.get("info").unwrap_or(&Value::Null);
+    let raw_id = girigiri_val_str(info.get("vod_id"));
+    let id = if raw_id.trim().is_empty() {
+        extract_girigiri_vod_id(fallback_id)
+    } else {
+        raw_id.trim().to_string()
+    };
+    let type_id = girigiri_val_str(info.get("type_id"));
+    let type_name = kkys20_clean_text(&girigiri_val_str(info.get("type_name")));
+    let category_name = if !type_name.is_empty() {
+        type_name
+    } else {
+        girigiri_category_name(&type_id).to_string()
+    };
+    let overview_html = kkys20_clean_text(&girigiri_val_str(info.get("vod_content")));
+    let overview_blurb = kkys20_clean_text(&girigiri_val_str(info.get("vod_blurb")));
+    let remarks = kkys20_clean_text(&girigiri_val_str(info.get("vod_remarks")));
+    let updated_at = if !remarks.is_empty() {
+        remarks
+    } else {
+        info.get("vod_time")
+            .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.parse().ok())))
+            .map(girigiri_format_unix_date)
+            .unwrap_or_default()
+    };
+    let pic_raw = {
+        let p = girigiri_val_str(info.get("vod_pic"));
+        if p.is_empty() {
+            girigiri_val_str(info.get("vod_pic_thumb"))
+        } else {
+            p
+        }
+    };
+    let play_from = girigiri_val_str(info.get("vod_play_from"));
+    let play_url = girigiri_val_str(info.get("vod_play_url"));
+    let source_groups = parse_girigiri_play_sources(&id, &play_from, &play_url);
+
+    PortalVodDetail {
+        id,
+        title: kkys20_clean_text(&girigiri_val_str(info.get("vod_name"))),
+        poster_url: normalize_girigiri_image_url(&pic_raw),
+        score: info.get("vod_score").map(girigiri_format_score).unwrap_or_default(),
+        category_name,
+        region: kkys20_clean_text(&girigiri_val_str(info.get("vod_area"))),
+        year: kkys20_clean_text(&girigiri_val_str(info.get("vod_year"))),
+        updated_at,
+        actors: kkys20_clean_text(&girigiri_val_str(info.get("vod_actor"))),
+        director: kkys20_clean_text(&girigiri_val_str(info.get("vod_director"))),
+        overview: if !overview_html.is_empty() {
+            overview_html
+        } else {
+            overview_blurb
+        },
+        lang: kkys20_clean_text(&girigiri_val_str(info.get("vod_lang"))),
+        cid: type_id,
+        source_groups,
+        related_title: String::new(),
+        related_items: Vec::new(),
+    }
+}
+
+fn girigiri_default_filter_groups() -> Vec<PortalFilterGroup> {
+    let to_opts = |items: &[&str]| -> Vec<PortalFilterOption> {
+        let mut out = vec![PortalFilterOption {
+            label: "全部".to_string(),
+            value: String::new(),
+        }];
+        for item in items {
+            out.push(PortalFilterOption {
+                label: (*item).to_string(),
+                value: (*item).to_string(),
+            });
+        }
+        out
+    };
+    vec![
+        PortalFilterGroup {
+            title: "類型".to_string(),
+            key: "class".to_string(),
+            options: to_opts(&[
+                "喜剧", "爱情", "恐怖", "动作", "科幻", "剧情", "战争", "奇幻", "冒险", "悬疑",
+                "校园", "后宫", "热血", "运动", "职场", "百合", "乙女", "机甲", "日常",
+                "魔法少女", "异世界", "爱抖露", "音乐", "萌",
+            ]),
+        },
+        PortalFilterGroup {
+            title: "季度".to_string(),
+            key: "area".to_string(),
+            options: to_opts(&["十月", "一月", "七月", "四月"]),
+        },
+        PortalFilterGroup {
+            title: "年份".to_string(),
+            key: "year".to_string(),
+            options: to_opts(&[
+                "2026", "2025", "2024", "2023", "2022", "2021", "2020", "2019", "2018", "2017",
+                "2016", "2015", "2014", "2013", "2012", "2011", "2010", "2009", "2008", "2007",
+                "2006", "2005", "2004", "2003", "2002", "2001", "2000至90年代",
+            ]),
+        },
+        PortalFilterGroup {
+            title: "版本".to_string(),
+            key: "version".to_string(),
+            options: to_opts(&["TV番", "泡面番", "OVA"]),
+        },
+        PortalFilterGroup {
+            title: "改編".to_string(),
+            key: "state".to_string(),
+            options: to_opts(&["小说改", "漫画改", "游戏改", "原创"]),
+        },
+        PortalFilterGroup {
+            title: "語言".to_string(),
+            key: "lang".to_string(),
+            options: to_opts(&["日语", "国语"]),
+        },
+    ]
+}
+
+fn girigiri_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json, text/plain, */*"));
+    headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("zh-CN,zh;q=0.9,en;q=0.8"));
+    headers.insert(
+        REFERER,
+        HeaderValue::from_static("https://ani.girigirilove.com/"),
+    );
+    headers.insert(
+        ORIGIN,
+        HeaderValue::from_static("https://ani.girigirilove.com"),
+    );
+    headers
+}
+
+async fn girigiri_fetch_json(path: &str) -> Result<Value, String> {
+    let url = if path.starts_with('/') {
+        format!("{}{}", GIRIGIRI_API_BASE, path)
+    } else {
+        format!("{}/{}", GIRIGIRI_API_BASE, path)
+    };
+    let res = http_client()?
+        .get(&url)
+        .headers(girigiri_headers())
+        .send()
+        .await
+        .map_err(|e| format!("GiriGiri network error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("GiriGiri HTTP {} for {}", res.status(), url));
+    }
+    let val: Value = res
+        .json()
+        .await
+        .map_err(|e| format!("GiriGiri JSON error: {}", e))?;
+    let code = val
+        .get("code")
+        .and_then(|c| c.as_i64().or_else(|| c.as_str().and_then(|s| s.parse().ok())))
+        .unwrap_or(0);
+    if code != 1 && code != 200 {
+        let msg = girigiri_val_str(val.get("msg"));
+        return Err(if msg.is_empty() {
+            format!("GiriGiri API error: {}", code)
+        } else {
+            msg
+        });
+    }
+    Ok(val)
+}
+
+async fn girigiri_fetch_filter_groups() -> Vec<PortalFilterGroup> {
+    static FILTER_CACHE: OnceLock<Mutex<Option<Vec<PortalFilterGroup>>>> = OnceLock::new();
+    let cache = FILTER_CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some(groups) = guard.as_ref() {
+            return groups.clone();
+        }
+    }
+
+    let (class_res, area_res, year_res, tag_res) = tokio::join!(
+        girigiri_fetch_json("/Vod/get_class?type_id_1=0"),
+        girigiri_fetch_json("/Vod/get_area?type_id_1=0"),
+        girigiri_fetch_json("/Vod/get_year?type_id_1=0"),
+        girigiri_fetch_json("/Vod/getAllTagOption")
+    );
+
+    let extract_rows = |res: Result<Value, String>, key: &str, reverse: bool| -> Vec<String> {
+        let Ok(val) = res else {
+            return Vec::new();
+        };
+        let arr = val
+            .get("info")
+            .and_then(|i| i.get(key))
+            .and_then(|a| a.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut out: Vec<String> = arr
+            .iter()
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if reverse {
+            out.reverse();
+        }
+        out
+    };
+
+    let defaults = girigiri_default_filter_groups();
+    let make_group = |title: &str, key: &str, values: Vec<String>, fallback_idx: usize| -> PortalFilterGroup {
+        if values.is_empty() {
+            return defaults[fallback_idx].clone();
+        }
+        let mut options = vec![PortalFilterOption {
+            label: "全部".to_string(),
+            value: String::new(),
+        }];
+        for v in values {
+            options.push(PortalFilterOption {
+                label: v.clone(),
+                value: v,
+            });
+        }
+        PortalFilterGroup {
+            title: title.to_string(),
+            key: key.to_string(),
+            options,
+        }
+    };
+
+    let groups = vec![
+        make_group("類型", "class", extract_rows(class_res, "rows", false), 0),
+        make_group("季度", "area", extract_rows(area_res, "rows", false), 1),
+        make_group("年份", "year", extract_rows(year_res, "rows", true), 2),
+        make_group("版本", "version", extract_rows(tag_res.as_ref().map(|v| v.clone()).map_err(|e| e.clone()), "vod_version", false), 3),
+        make_group("改編", "state", extract_rows(tag_res.as_ref().map(|v| v.clone()).map_err(|e| e.clone()), "vod_state", false), 4),
+        make_group("語言", "lang", extract_rows(tag_res, "vod_lang", false), 5),
+    ];
+
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some(groups.clone());
+    }
+    groups
+}
+
+#[tauri::command]
+pub async fn fetch_girigiri_home() -> Result<Vec<PortalHomeSection>, String> {
+    let (r_jp, r_hot, r_mov, r_us, r_live) = tokio::join!(
+        girigiri_fetch_json("/Vod/get_list?type_id=2&offset=0&limit=12"),
+        girigiri_fetch_json("/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits"),
+        girigiri_fetch_json("/Vod/get_list?type_id=21&offset=0&limit=12"),
+        girigiri_fetch_json("/Vod/get_list?type_id=3&offset=0&limit=12"),
+        girigiri_fetch_json("/Vod/get_list?type_id=20&offset=0&limit=12"),
+    );
+
+    let specs = [
+        ("日番更新", "2", r_jp?),
+        ("熱門日番", "2", r_hot?),
+        ("劇場版", "21", r_mov?),
+        ("美番精選", "3", r_us?),
+        ("真人番劇", "20", r_live?),
+    ];
+
+    let mut sections = Vec::new();
+    for (title, type_id, payload) in specs {
+        let items = parse_girigiri_list_payload(&payload, 1, 12, girigiri_category_name(type_id)).items;
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: title.to_string(),
+                type_id: Some(Value::String(type_id.to_string())),
+                items,
+            });
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn fetch_girigiri_category(
+    type_id: String,
+    page: Option<u32>,
+    vod_class: Option<String>,
+    area: Option<String>,
+    year: Option<String>,
+    lang: Option<String>,
+    version: Option<String>,
+    state: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let eff_type = if type_id.trim().is_empty() || type_id.trim() == "home" {
+        "2"
+    } else {
+        type_id.trim()
+    };
+    let safe_page = page.unwrap_or(1).max(1);
+    let limit = 24u32;
+    let offset = (safe_page - 1) * limit;
+    let mut qp = format!("type_id={}&offset={}&limit={}", urlencoding::encode(eff_type), offset, limit);
+    for (k, v) in [
+        ("orderby", by),
+        ("vod_class", vod_class),
+        ("vod_area", area),
+        ("vod_year", year),
+        ("vod_lang", lang),
+        ("vod_version", version),
+        ("vod_state", state),
+    ] {
+        if let Some(val) = v {
+            let t = val.trim();
+            if !t.is_empty() {
+                qp.push_str(&format!("&{}={}", k, urlencoding::encode(t)));
+            }
+        }
+    }
+
+    let list_path = format!("/Vod/get_list?{}", qp);
+    let (list_res, filter_groups) = tokio::join!(
+        girigiri_fetch_json(&list_path),
+        girigiri_fetch_filter_groups(),
+    );
+    let payload = list_res?;
+    let mut result = parse_girigiri_list_payload(&payload, safe_page, limit, girigiri_category_name(eff_type));
+    result.filter_groups = filter_groups;
+    Ok(result)
+}
+
+#[tauri::command]
+pub async fn search_girigiri(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let q = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if q.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: Some(0),
+            filter_groups: Vec::new(),
+        });
+    }
+    let limit = 24u32;
+    let offset = (safe_page - 1) * limit;
+    let payload = girigiri_fetch_json(&format!(
+        "/Vod/get_list?vod_name={}&offset={}&limit={}",
+        urlencoding::encode(q),
+        offset,
+        limit
+    ))
+    .await?;
+    Ok(parse_girigiri_list_payload(&payload, safe_page, limit, ""))
+}
+
+#[tauri::command]
+pub async fn fetch_girigiri_detail(id: String) -> Result<PortalVodDetail, String> {
+    let vod_id = extract_girigiri_vod_id(&id);
+    if vod_id.is_empty() {
+        return Err("缺少影片 ID".to_string());
+    }
+    let payload = girigiri_fetch_json(&format!(
+        "/Vod/get_detail?vod_id={}",
+        urlencoding::encode(&vod_id)
+    ))
+    .await?;
+    Ok(parse_girigiri_detail_payload(&payload, &vod_id))
+}
+
+#[tauri::command]
+pub async fn resolve_girigiri_play(path: String) -> Result<PortalPlayResult, String> {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return Err("缺少播放路徑".to_string());
+    }
+    let stream_url = if raw.starts_with("http://") || raw.starts_with("https://") {
+        raw.to_string()
+    } else {
+        let parts: Vec<&str> = raw.split('-').collect();
+        let vod_id = extract_girigiri_vod_id(parts.first().copied().unwrap_or(raw));
+        let group_idx = parts.get(1).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let ep_idx = parts.get(2).and_then(|s| s.parse::<usize>().ok()).unwrap_or(0);
+        let detail = fetch_girigiri_detail(vod_id).await?;
+        detail
+            .source_groups
+            .get(group_idx)
+            .and_then(|g| g.episodes.get(ep_idx))
+            .or_else(|| detail.source_groups.first().and_then(|g| g.episodes.first()))
+            .map(|e| e.play_path.clone())
+            .unwrap_or_default()
+    };
+    if stream_url.is_empty() {
+        return Err("無法解析 GiriGiri愛 串流位址".to_string());
+    }
+    let is_hls = {
+        let lower = stream_url.to_lowercase();
+        let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+        lower[..cut].ends_with(".m3u8")
+    };
+    Ok(PortalPlayResult {
+        stream_url,
+        referer: format!("{}/", GIRIGIRI_WEB_BASE),
+        is_hls,
+        lines: Vec::new(),
+    })
+}
+
+pub const BGM_API_BASE: &str = "https://api.bgm.tv";
+pub const KAZUMI_USER_AGENT: &str = "Predidit/Kazumi (https://github.com/Predidit/Kazumi)";
+pub const XIFAN_API_BASE: &str = "https://api.xifanacg.com";
+pub const XIFAN_WEB_BASE: &str = "https://next.xifanacg.com";
+pub const XIFAN_ANON_KEY: &str = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA";
+pub const MOONCI_WEB_BASE: &str = "https://www.moonci.com";
+
+fn bgm_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(USER_AGENT, HeaderValue::from_static(KAZUMI_USER_AGENT));
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    headers
+}
+
+fn xifan_headers() -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("apikey", HeaderValue::from_static(XIFAN_ANON_KEY));
+    headers.insert(
+        AUTHORIZATION,
+        HeaderValue::from_static("Bearer sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA"),
+    );
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    headers.insert(ACCEPT, HeaderValue::from_static("application/json"));
+    headers.insert(REFERER, HeaderValue::from_static("https://next.xifanacg.com/"));
+    headers.insert(ORIGIN, HeaderValue::from_static("https://next.xifanacg.com"));
+    headers
+}
+
+fn kazumi_upgrade_poster(raw: &str) -> String {
+    let v = raw.trim();
+    if v.is_empty() {
+        return String::new();
+    }
+    if v.starts_with("//") {
+        return format!("https:{}", v);
+    }
+    if let Some(rest) = v.strip_prefix("http://lain.bgm.tv/") {
+        return format!("https://lain.bgm.tv/{}", rest);
+    }
+    v.to_string()
+}
+
+fn kazumi_weekday_utc8() -> i64 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    // 1970-01-01 was Thursday (4); +8h UTC+8 offset.
+    let days = (secs + 8 * 3600).div_euclid(86_400);
+    ((days + 3).rem_euclid(7)) + 1
+}
+
+pub fn map_bgm_subject_item(item: &Value) -> PortalVodItem {
+    let id = girigiri_val_str(item.get("id"));
+    let name_cn = girigiri_val_str(item.get("name_cn"));
+    let name_raw = girigiri_val_str(item.get("name"));
+    let title = if !name_cn.is_empty() { name_cn } else { name_raw.clone() };
+    let images = item.get("images").unwrap_or(&Value::Null);
+    let poster_raw = ["large", "common", "medium", "small"]
+        .iter()
+        .map(|k| girigiri_val_str(images.get(k)))
+        .find(|s| !s.is_empty())
+        .unwrap_or_default();
+    let score_num = item
+        .get("rating")
+        .and_then(|r| r.get("score"))
+        .or_else(|| item.get("score"))
+        .and_then(|v| v.as_f64())
+        .unwrap_or(0.0);
+    let air_date = {
+        let d = girigiri_val_str(item.get("date"));
+        if !d.is_empty() {
+            d
+        } else {
+            girigiri_val_str(item.get("air_date"))
+        }
+    };
+    let year = if air_date.len() >= 4 && air_date.chars().take(4).all(|c| c.is_ascii_digit()) {
+        air_date[..4].to_string()
+    } else {
+        String::new()
+    };
+    let eps = item
+        .get("eps")
+        .or_else(|| item.get("total_episodes"))
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
+    let status = if eps > 0 {
+        format!("全{}話", eps)
+    } else {
+        air_date
+    };
+    let platform = girigiri_val_str(item.get("platform"));
+    PortalVodItem {
+        id: id.clone(),
+        key: String::new(),
+        title,
+        detail_url: format!("https://bgm.tv/subject/{}", id),
+        poster_url: kazumi_upgrade_poster(&poster_raw),
+        score: if score_num > 0.0 {
+            format!("{:.1}", score_num)
+        } else {
+            String::new()
+        },
+        status,
+        actors: String::new(),
+        director: String::new(),
+        category_name: if platform.is_empty() {
+            "動畫".to_string()
+        } else {
+            platform
+        },
+        region: "日本".to_string(),
+        year,
+        lang: String::new(),
+        cid: String::new(),
+        overview: kkys20_clean_text(&girigiri_val_str(item.get("summary"))),
+    }
+}
+
+fn kazumi_filter_groups() -> Vec<PortalFilterGroup> {
+    let tags = [
+        "奇幻", "科幻", "恋爱", "喜剧", "动作", "日常", "校园", "悬疑", "热血", "冒险",
+        "治愈", "异世界", "漫画改", "小说改", "原创", "音乐", "运动", "百合",
+    ];
+    let mut tag_opts = vec![PortalFilterOption {
+        label: "全部".to_string(),
+        value: String::new(),
+    }];
+    for t in tags {
+        tag_opts.push(PortalFilterOption {
+            label: t.to_string(),
+            value: t.to_string(),
+        });
+    }
+    let mut year_opts = vec![PortalFilterOption {
+        label: "全部".to_string(),
+        value: String::new(),
+    }];
+    for y in (2010..=2026).rev() {
+        year_opts.push(PortalFilterOption {
+            label: y.to_string(),
+            value: y.to_string(),
+        });
+    }
+    vec![
+        PortalFilterGroup {
+            title: "類型".to_string(),
+            key: "tag".to_string(),
+            options: tag_opts,
+        },
+        PortalFilterGroup {
+            title: "年份".to_string(),
+            key: "year".to_string(),
+            options: year_opts,
+        },
+    ]
+}
+
+async fn bgm_get_json(path: &str) -> Result<Value, String> {
+    let client = http_client()?;
+    let url = format!("{}{}", BGM_API_BASE, path);
+    let res = client
+        .get(&url)
+        .headers(bgm_headers())
+        .send()
+        .await
+        .map_err(|e| format!("Bangumi network error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Bangumi HTTP {}", res.status()));
+    }
+    res.json::<Value>()
+        .await
+        .map_err(|e| format!("Bangumi JSON error: {}", e))
+}
+
+async fn bgm_search_subjects(
+    keyword: &str,
+    sort: &str,
+    category_tag: &str,
+    tag: &str,
+    year: &str,
+    page: u32,
+    limit: u32,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.max(1);
+    let offset = (safe_page - 1) * limit;
+    let mut tags = Vec::new();
+    if !category_tag.trim().is_empty() {
+        tags.push(category_tag.trim().to_string());
+    }
+    if !tag.trim().is_empty() && tag.trim() != category_tag.trim() {
+        tags.push(tag.trim().to_string());
+    }
+    let mut filter = serde_json::json!({ "type": [2] });
+    if !tags.is_empty() {
+        filter["tag"] = Value::from(tags);
+    }
+    let y_trimmed = year.trim();
+    if y_trimmed.len() == 4 && y_trimmed.chars().all(|c| c.is_ascii_digit()) {
+        if let Ok(y) = y_trimmed.parse::<i32>() {
+            filter["air_date"] = serde_json::json!([
+                format!(">={}-01-01", y),
+                format!("<{}-01-01", y + 1),
+            ]);
+        }
+    }
+    let body = serde_json::json!({
+        "keyword": keyword.trim(),
+        "sort": if sort.trim().is_empty() { "heat" } else { sort.trim() },
+        "filter": filter,
+    });
+    let client = http_client()?;
+    let res = client
+        .post(format!("{}/v0/search/subjects?limit={}&offset={}", BGM_API_BASE, limit, offset))
+        .headers(bgm_headers())
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Bangumi search error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Bangumi search HTTP {}", res.status()));
+    }
+    let val: Value = res.json().await.map_err(|e| format!("Bangumi JSON error: {}", e))?;
+    let list = val.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
+    let items: Vec<PortalVodItem> = list
+        .iter()
+        .map(map_bgm_subject_item)
+        .filter(|i| !i.id.is_empty() && !i.title.is_empty())
+        .collect();
+    let total_count = val
+        .get("total")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(items.len() as u64);
+    let total_pages = (((total_count + u64::from(limit) - 1) / u64::from(limit)).max(1)) as u32;
+    Ok(PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(total_count),
+        filter_groups: Vec::new(),
+    })
+}
+
+fn kazumi_norm_title(raw: &str) -> String {
+    raw.to_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || ('\u{4e00}'..='\u{9fff}').contains(c) || ('\u{3040}'..='\u{30ff}').contains(c))
+        .collect()
+}
+
+fn kazumi_title_variants(subject: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let strip_re = Regex::new(r"(?i)(?:第[一二三四五六七八九十\d]+[季部期篇]|Season\s*\d+|Part\s*\d+)").ok();
+    for key in ["name_cn", "name"] {
+        let val = girigiri_val_str(subject.get(key));
+        let clean = val.trim().to_string();
+        if !clean.is_empty() && seen.insert(clean.clone()) {
+            out.push(clean.clone());
+        }
+        if let Some(re) = &strip_re {
+            let stripped = re.replace_all(&clean, "").trim().to_string();
+            if stripped.chars().count() >= 2 && seen.insert(stripped.clone()) {
+                out.push(stripped);
+            }
+        }
+    }
+    out
+}
+
+fn kazumi_score_title(cand: &str, targets: &[String]) -> i32 {
+    let cand_norm = kazumi_norm_title(cand);
+    if cand_norm.is_empty() {
+        return -1;
+    }
+    let mut best = 0;
+    for (idx, t) in targets.iter().enumerate() {
+        let t_norm = kazumi_norm_title(t);
+        if t_norm.is_empty() {
+            continue;
+        }
+        let bonus = if idx == 0 { 10 } else { 0 };
+        if cand_norm == t_norm {
+            best = best.max(1000 + bonus);
+        } else if cand_norm.contains(&t_norm) || t_norm.contains(&cand_norm) {
+            let diff = (cand_norm.chars().count() as i32 - t_norm.chars().count() as i32).abs();
+            best = best.max(700 + bonus - (diff * 5).min(200));
+        } else {
+            let t_chars: HashSet<char> = t_norm.chars().collect();
+            let overlap = t_chars.iter().filter(|ch| cand_norm.contains(**ch)).count();
+            let ratio = (overlap as f64) / (t_norm.chars().count().max(1) as f64);
+            if ratio >= 0.45 {
+                best = best.max(((ratio * 400.0).round() as i32) + bonus);
+            }
+        }
+    }
+    best
+}
+
+async fn xifan_rpc_post(fn_name: &str, body: Value) -> Result<Value, String> {
+    let client = http_client()?;
+    let res = client
+        .post(format!("{}/rest/v1/rpc/{}", XIFAN_API_BASE, fn_name))
+        .headers(xifan_headers())
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Xifan RPC error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xifan RPC HTTP {}", res.status()));
+    }
+    res.json::<Value>()
+        .await
+        .map_err(|e| format!("Xifan JSON error: {}", e))
+}
+
+async fn xifan_issue_playback(episode_id: i64, source_id: i64) -> Result<PortalPlayResult, String> {
+    let client = http_client()?;
+    let res = client
+        .post(format!("{}/functions/v1/issue-web-playback", XIFAN_API_BASE))
+        .headers(xifan_headers())
+        .json(&serde_json::json!({
+            "action": "fallback",
+            "episode_id": episode_id,
+            "source_id": source_id,
+        }))
+        .send()
+        .await
+        .map_err(|e| format!("Xifan playback error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Xifan playback HTTP {}", res.status()));
+    }
+    let val: Value = res.json().await.map_err(|e| format!("Xifan JSON error: {}", e))?;
+    let stream_url = girigiri_val_str(val.get("url"));
+    if stream_url.is_empty() {
+        return Err("未取得稀飯動漫播放地址".to_string());
+    }
+    let is_hls = {
+        let lower = stream_url.to_lowercase();
+        let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+        lower[..cut].ends_with(".m3u8")
+    };
+    let lines = val
+        .get("candidates")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|c| {
+                    let cu = girigiri_val_str(c.get("url"));
+                    if cu.is_empty() {
+                        return None;
+                    }
+                    Some(PortalPlayLineOption {
+                        site: {
+                            let s = girigiri_val_str(c.get("source_code"));
+                            if s.is_empty() { "xifan".to_string() } else { s }
+                        },
+                        label: {
+                            let l = girigiri_val_str(c.get("source_name"));
+                            if l.is_empty() { "稀飯路線".to_string() } else { l }
+                        },
+                        play_path: cu,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Ok(PortalPlayResult {
+        stream_url,
+        referer: format!("{}/", XIFAN_WEB_BASE),
+        is_hls,
+        lines,
+    })
+}
+
+async fn kazumi_query_girigiri(targets: &[String]) -> Vec<PortalSourceGroup> {
+    for kw in targets.iter().take(2) {
+        let list_path = format!(
+            "/Vod/get_list?vod_name={}&limit=8&offset=0",
+            urlencoding::encode(kw)
+        );
+        let Ok(list_val) = girigiri_fetch_json(&list_path).await else {
+            continue;
+        };
+        let rows = list_val
+            .get("info")
+            .and_then(|i| i.get("rows"))
+            .and_then(|r| r.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut best_id = String::new();
+        let mut best_score = 0;
+        for row in &rows {
+            let name = girigiri_val_str(row.get("vod_name"));
+            let vid = girigiri_val_str(row.get("vod_id"));
+            let s = kazumi_score_title(&name, targets);
+            if s > best_score && !vid.is_empty() {
+                best_score = s;
+                best_id = vid;
+            }
+        }
+        if best_score < 220 || best_id.is_empty() {
+            continue;
+        }
+        let Ok(detail_val) = girigiri_fetch_json(&format!("/Vod/get_detail?vod_id={}", urlencoding::encode(&best_id))).await else {
+            continue;
+        };
+        let parsed = parse_girigiri_detail_payload(&detail_val, &best_id);
+        let groups: Vec<PortalSourceGroup> = parsed
+            .source_groups
+            .into_iter()
+            .filter_map(|mut g| {
+                g.episodes.retain(|ep| ep.play_path.starts_with("http://") || ep.play_path.starts_with("https://"));
+                if g.episodes.is_empty() {
+                    None
+                } else {
+                    g.name = format!("[GiriGiri] {}", g.name);
+                    Some(g)
+                }
+            })
+            .collect();
+        if !groups.is_empty() {
+            return groups;
+        }
+    }
+    Vec::new()
+}
+
+async fn kazumi_query_xifan(targets: &[String]) -> Vec<PortalSourceGroup> {
+    for kw in targets.iter().take(2) {
+        let Ok(rows_val) = xifan_rpc_post(
+            "search_animes",
+            serde_json::json!({
+                "search_term": kw,
+                "page_number": 1,
+                "items_per_page": 8,
+                "sort_by": "view_count",
+                "sort_order": "desc",
+            }),
+        )
+        .await
+        else {
+            continue;
+        };
+        let rows = rows_val.as_array().cloned().unwrap_or_default();
+        let mut best_id: i64 = 0;
+        let mut best_score = 0;
+        for row in &rows {
+            let title = {
+                let t = girigiri_val_str(row.get("title"));
+                if t.is_empty() { girigiri_val_str(row.get("title_original")) } else { t }
+            };
+            let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            let s = kazumi_score_title(&title, targets);
+            if s > best_score && id > 0 {
+                best_score = s;
+                best_id = id;
+            }
+        }
+        if best_score < 220 || best_id <= 0 {
+            continue;
+        }
+        let Ok(detail) = xifan_rpc_post("get_anime_detail", serde_json::json!({ "p_id": best_id })).await else {
+            continue;
+        };
+        let sources = detail
+            .get("sources")
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut groups = Vec::new();
+        for (s_idx, src) in sources.iter().enumerate() {
+            let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            if src_id <= 0 {
+                continue;
+            }
+            let src_name = {
+                let n = girigiri_val_str(src.get("name"));
+                if n.is_empty() { girigiri_val_str(src.get("code")) } else { n }
+            };
+            let eps = src
+                .get("episodes")
+                .and_then(|e| e.as_array())
+                .cloned()
+                .unwrap_or_default();
+            let mut ep_links = Vec::new();
+            for (e_idx, ep) in eps.iter().enumerate() {
+                let ep_id = ep.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+                if ep_id <= 0 {
+                    continue;
+                }
+                let ep_num = girigiri_val_str(ep.get("episode_number"));
+                let raw_title = girigiri_val_str(ep.get("title"));
+                let label = if !raw_title.is_empty() {
+                    raw_title
+                } else if !ep_num.is_empty() {
+                    format!("第{}話", ep_num)
+                } else {
+                    format!("第{}話", e_idx + 1)
+                };
+                ep_links.push(PortalEpisodeLink {
+                    label,
+                    play_path: format!("xifan:{}:{}", ep_id, src_id),
+                    sid: src_id.to_string(),
+                    nid: ep_id.to_string(),
+                    update_date: String::new(),
+                });
+            }
+            if !ep_links.is_empty() {
+                groups.push(PortalSourceGroup {
+                    name: format!("[稀飯動漫] {}", if src_name.is_empty() { format!("線路 {}", s_idx + 1) } else { src_name }),
+                    video_key: String::new(),
+                    episodes: ep_links,
+                });
+            }
+        }
+        if !groups.is_empty() {
+            return groups;
+        }
+    }
+    Vec::new()
+}
+
+fn bgm_infobox_value(subject: &Value, keys: &[&str]) -> String {
+    let Some(arr) = subject.get("infobox").and_then(|v| v.as_array()) else {
+        return String::new();
+    };
+    for entry in arr {
+        let key = girigiri_val_str(entry.get("key"));
+        if !keys.contains(&key.as_str()) {
+            continue;
+        }
+        if let Some(s) = entry.get("value").and_then(|v| v.as_str()) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_string();
+            }
+        }
+        if let Some(items) = entry.get("value").and_then(|v| v.as_array()) {
+            let joined: Vec<String> = items
+                .iter()
+                .filter_map(|v| v.get("v").and_then(|x| x.as_str()).map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !joined.is_empty() {
+                return joined.join(" / ");
+            }
+        }
+    }
+    String::new()
+}
+
+#[tauri::command]
+pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
+    let (cal_res, hot_res, top_res, movie_res) = tokio::join!(
+        bgm_get_json("/calendar"),
+        bgm_search_subjects("", "heat", "", "", "", 1, 14),
+        bgm_search_subjects("", "rank", "", "", "", 1, 14),
+        bgm_search_subjects("", "heat", "剧场版", "", "", 1, 12),
+    );
+    let mut sections = Vec::new();
+    if let Ok(Value::Array(days)) = cal_res {
+        let today_id = kazumi_weekday_utc8();
+        let today_group = days
+            .iter()
+            .find(|g| g.get("weekday").and_then(|w| w.get("id")).and_then(|v| v.as_i64()) == Some(today_id))
+            .or_else(|| days.first());
+        if let Some(tg) = today_group {
+            let cn_day = girigiri_val_str(tg.get("weekday").and_then(|w| w.get("cn")));
+            let items: Vec<PortalVodItem> = tg
+                .get("items")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(map_bgm_subject_item)
+                        .filter(|i| !i.id.is_empty() && !i.title.is_empty())
+                        .take(14)
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !items.is_empty() {
+                sections.push(PortalHomeSection {
+                    title: format!("今日放送（{}）", if cn_day.is_empty() { "今日" } else { &cn_day }),
+                    type_id: Some(Value::String("calendar".to_string())),
+                    items,
+                });
+            }
+        }
+        let mut seen = HashSet::new();
+        let mut week_items = Vec::new();
+        for day_group in &days {
+            if let Some(arr) = day_group.get("items").and_then(|v| v.as_array()) {
+                for raw in arr {
+                    let item = map_bgm_subject_item(raw);
+                    if !item.id.is_empty() && !item.title.is_empty() && seen.insert(item.id.clone()) {
+                        week_items.push(item);
+                    }
+                }
+            }
+        }
+        if !week_items.is_empty() {
+            week_items.truncate(18);
+            sections.push(PortalHomeSection {
+                title: "本週新番時間表".to_string(),
+                type_id: Some(Value::String("calendar".to_string())),
+                items: week_items,
+            });
+        }
+    }
+    if let Ok(hot) = hot_res {
+        if !hot.items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: "熱門動畫".to_string(),
+                type_id: Some(Value::String("tv".to_string())),
+                items: hot.items,
+            });
+        }
+    }
+    if let Ok(top) = top_res {
+        if !top.items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: "高分經典排行".to_string(),
+                type_id: Some(Value::String("home".to_string())),
+                items: top.items,
+            });
+        }
+    }
+    if let Ok(movies) = movie_res {
+        if !movies.items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: "動畫劇場版".to_string(),
+                type_id: Some(Value::String("movie".to_string())),
+                items: movies.items,
+            });
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+pub async fn fetch_kazumi_category(
+    type_id: String,
+    page: Option<u32>,
+    tag: Option<String>,
+    year: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let tid = type_id.trim();
+    let tag_val = tag.unwrap_or_default();
+    let year_val = year.unwrap_or_default();
+    let sort_val = by.unwrap_or_else(|| "heat".to_string());
+    let filter_groups = kazumi_filter_groups();
+
+    if tid == "calendar" && tag_val.trim().is_empty() && year_val.trim().is_empty() {
+        let cal = bgm_get_json("/calendar").await?;
+        let mut seen = HashSet::new();
+        let mut items = Vec::new();
+        if let Value::Array(days) = cal {
+            for day_group in &days {
+                let weekday = girigiri_val_str(day_group.get("weekday").and_then(|w| w.get("cn")));
+                if let Some(arr) = day_group.get("items").and_then(|v| v.as_array()) {
+                    for raw in arr {
+                        let mut item = map_bgm_subject_item(raw);
+                        if !item.id.is_empty() && !item.title.is_empty() && seen.insert(item.id.clone()) {
+                            if item.status.is_empty() && !weekday.is_empty() {
+                                item.status = weekday.clone();
+                            }
+                            items.push(item);
+                        }
+                    }
+                }
+            }
+        }
+        let total = items.len() as u64;
+        return Ok(PortalPageResult {
+            items,
+            current_page: 1,
+            total_pages: 1,
+            total_count: Some(total),
+            filter_groups,
+        });
+    }
+
+    let category_tag = match tid {
+        "tv" => "TV",
+        "movie" => "剧场版",
+        "ova" => "OVA",
+        _ => "",
+    };
+    let mut res = bgm_search_subjects("", &sort_val, category_tag, &tag_val, &year_val, safe_page, 24).await?;
+    res.filter_groups = filter_groups;
+    Ok(res)
+}
+
+#[tauri::command]
+pub async fn search_kazumi(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: 1,
+            total_pages: 1,
+            total_count: Some(0),
+            filter_groups: Vec::new(),
+        });
+    }
+    bgm_search_subjects(q, "match", "", "", "", page.unwrap_or(1), 24).await
+}
+
+#[tauri::command]
+pub async fn fetch_kazumi_detail(id: String) -> Result<PortalVodDetail, String> {
+    let clean_id = id.trim().trim_start_matches("kzmi_").to_string();
+    if clean_id.is_empty() {
+        return Err("缺少 Kazumi 條目 ID".to_string());
+    }
+    let subj_path = format!("/v0/subjects/{}", urlencoding::encode(&clean_id));
+    let rel_path = format!("/v0/subjects/{}/subjects", urlencoding::encode(&clean_id));
+    let (subj_res, rel_res) = tokio::join!(
+        bgm_get_json(&subj_path),
+        bgm_get_json(&rel_path),
+    );
+    let subject = subj_res?;
+    let targets = kazumi_title_variants(&subject);
+    let (giri_groups, xifan_groups) = tokio::join!(
+        kazumi_query_girigiri(&targets),
+        kazumi_query_xifan(&targets),
+    );
+    let mut source_groups = giri_groups;
+    source_groups.extend(xifan_groups);
+
+    let mapped = map_bgm_subject_item(&subject);
+    let tags = subject
+        .get("tags")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(4)
+                .filter_map(|t| t.get("name").and_then(|x| x.as_str()).map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .unwrap_or_default();
+
+    let mut related_items = Vec::new();
+    let mut seen_rel = HashSet::from([clean_id.clone()]);
+    if let Ok(Value::Array(rels)) = rel_res {
+        for rel in &rels {
+            if rel.get("type").and_then(|v| v.as_i64()) != Some(2) {
+                continue;
+            }
+            let mut item = map_bgm_subject_item(rel);
+            if !item.id.is_empty() && !item.title.is_empty() && seen_rel.insert(item.id.clone()) {
+                let rel_label = girigiri_val_str(rel.get("relation"));
+                if !rel_label.is_empty() {
+                    item.status = rel_label;
+                }
+                related_items.push(item);
+            }
+        }
+    }
+    related_items.truncate(12);
+
+    Ok(PortalVodDetail {
+        id: if mapped.id.is_empty() { clean_id } else { mapped.id },
+        title: mapped.title,
+        poster_url: mapped.poster_url,
+        score: mapped.score,
+        category_name: if tags.is_empty() { mapped.category_name } else { tags },
+        region: "日本".to_string(),
+        year: mapped.year,
+        updated_at: girigiri_val_str(subject.get("date")),
+        actors: bgm_infobox_value(&subject, &["别名", "配音", "主演"]),
+        director: bgm_infobox_value(&subject, &["导演", "监督", "动画制作"]),
+        overview: mapped.overview,
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title: "相關動畫".to_string(),
+        related_items,
+    })
+}
+
+#[tauri::command]
+pub async fn resolve_kazumi_play(path: String) -> Result<PortalPlayResult, String> {
+    let raw = path.trim();
+    if raw.is_empty() {
+        return Err("缺少播放路徑".to_string());
+    }
+    if let Some(rest) = raw.strip_prefix("xifan:") {
+        let parts: Vec<&str> = rest.split(':').collect();
+        let ep_id = parts.first().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        let src_id = parts.get(1).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+        if ep_id <= 0 || src_id <= 0 {
+            return Err("無效的稀飯播放參數".to_string());
+        }
+        return xifan_issue_playback(ep_id, src_id).await;
+    }
+    if let Some(rest) = raw.strip_prefix("moonci:") {
+        let page_url = if rest.starts_with("http") {
+            rest.to_string()
+        } else {
+            format!("{}/{}", MOONCI_WEB_BASE, rest.trim_start_matches('/'))
+        };
+        let client = http_client()?;
+        let res = client
+            .get(&page_url)
+            .header(REFERER, format!("{}/", MOONCI_WEB_BASE))
+            .send()
+            .await
+            .map_err(|e| format!("Moonci error: {}", e))?;
+        let html = res.text().await.map_err(|e| format!("Moonci read error: {}", e))?;
+        let re = Regex::new(r"(?i)player_aaaa\s*=\s*(\{[\s\S]*?\})\s*(?:;|</script>)")
+            .map_err(|e| e.to_string())?;
+        let caps = re
+            .captures(&html)
+            .ok_or_else(|| "未解析到 Moonci 播放器參數".to_string())?;
+        let info: Value = serde_json::from_str(&caps[1])
+            .map_err(|e| format!("Moonci JSON error: {}", e))?;
+        let raw_url = girigiri_val_str(info.get("url"));
+        let encrypt = info.get("encrypt").and_then(|v| v.as_i64()).unwrap_or(0);
+        let decoded = decode_player_url(&raw_url, encrypt);
+        if decoded.is_empty() {
+            return Err("Moonci 播放地址為空".to_string());
+        }
+        let is_hls = {
+            let lower = decoded.to_lowercase();
+            let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+            lower[..cut].ends_with(".m3u8")
+        };
+        return Ok(PortalPlayResult {
+            stream_url: decoded,
+            referer: format!("{}/", MOONCI_WEB_BASE),
+            is_hls,
+            lines: Vec::new(),
+        });
+    }
+    let normalized = normalize_girigiri_image_url(raw);
+    let is_hls = {
+        let lower = normalized.to_lowercase();
+        let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+        lower[..cut].ends_with(".m3u8") || !lower[..cut].ends_with(".mp4")
+    };
+    Ok(PortalPlayResult {
+        stream_url: normalized,
+        referer: format!("{}/", GIRIGIRI_WEB_BASE),
+        is_hls,
+        lines: Vec::new(),
+    })
+}
+
+pub fn extract_xifan_id(raw: &str) -> String {
+    let clean = raw.trim().trim_start_matches("xfan_").trim();
+    if let Ok(re) = Regex::new(r"/anime/(\d+)") {
+        if let Some(c) = re.captures(clean) {
+            return c[1].to_string();
+        }
+    }
+    clean.to_string()
+}
+
+pub fn map_xifan_anime_row(row: &Value, fallback_cat: &str) -> Option<PortalVodItem> {
+    let id = girigiri_val_str(row.get("id"));
+    if id.is_empty() {
+        return None;
+    }
+    let title = {
+        let t = girigiri_val_str(row.get("title"));
+        if t.is_empty() { girigiri_val_str(row.get("title_original")) } else { t }
+    };
+    if title.is_empty() {
+        return None;
+    }
+    let score_num = row.get("bangumi_score").and_then(|v| v.as_f64()).unwrap_or(0.0);
+    let current_ep = row.get("current_episodes").and_then(|v| v.as_i64()).unwrap_or(0);
+    let total_ep = row.get("total_episodes").and_then(|v| v.as_i64()).unwrap_or(0);
+    let is_finished = row.get("is_finished").and_then(|v| v.as_bool()).unwrap_or(false);
+    let status = if is_finished {
+        if total_ep > 0 {
+            format!("全{}話", total_ep)
+        } else {
+            "已完結".to_string()
+        }
+    } else if current_ep > 0 {
+        format!("更新至第{}話", current_ep)
+    } else if total_ep > 0 {
+        format!("共{}話", total_ep)
+    } else {
+        String::new()
+    };
+    let cat_name = {
+        let n = girigiri_val_str(row.get("anime_type").and_then(|a| a.get("name")));
+        if !n.is_empty() {
+            n
+        } else if !fallback_cat.is_empty() {
+            fallback_cat.to_string()
+        } else {
+            girigiri_val_str(row.get("format")).to_uppercase()
+        }
+    };
+    let actors = if let Some(arr) = row.get("actors").and_then(|a| a.as_array()) {
+        arr.iter()
+            .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(" / ")
+    } else {
+        girigiri_val_str(row.get("actors"))
+    };
+    Some(PortalVodItem {
+        id: id.clone(),
+        key: String::new(),
+        title,
+        detail_url: format!("{}/anime/{}", XIFAN_WEB_BASE, id),
+        poster_url: girigiri_val_str(row.get("cover_url")),
+        score: if score_num > 0.0 { format!("{:.1}", score_num) } else { String::new() },
+        status,
+        actors,
+        director: girigiri_val_str(row.get("director")),
+        category_name: cat_name,
+        region: "日本".to_string(),
+        year: girigiri_val_str(row.get("release_year")),
+        lang: String::new(),
+        cid: String::new(),
+        overview: girigiri_val_str(row.get("description")),
+    })
+}
+
+fn xifanacg_filter_groups() -> Vec<PortalFilterGroup> {
+    let tags = [
+        "奇幻", "科幻", "恋爱", "喜剧", "动作", "日常", "校园", "悬疑", "热血", "冒险",
+        "治愈", "异世界", "漫画改", "轻小说改", "原创", "百合", "催泪",
+    ];
+    let mut tag_opts = vec![PortalFilterOption { label: "全部".to_string(), value: String::new() }];
+    for t in tags {
+        tag_opts.push(PortalFilterOption { label: t.to_string(), value: t.to_string() });
+    }
+    let format_opts = vec![
+        PortalFilterOption { label: "全部".to_string(), value: String::new() },
+        PortalFilterOption { label: "TV".to_string(), value: "tv".to_string() },
+        PortalFilterOption { label: "劇場版".to_string(), value: "movie".to_string() },
+        PortalFilterOption { label: "OVA".to_string(), value: "ova".to_string() },
+        PortalFilterOption { label: "其他".to_string(), value: "other".to_string() },
+    ];
+    let mut year_opts = vec![PortalFilterOption { label: "全部".to_string(), value: String::new() }];
+    for y in (2010..=2026).rev() {
+        year_opts.push(PortalFilterOption { label: y.to_string(), value: y.to_string() });
+    }
+    vec![
+        PortalFilterGroup { title: "標籤".to_string(), key: "tag".to_string(), options: tag_opts },
+        PortalFilterGroup { title: "形式".to_string(), key: "format".to_string(), options: format_opts },
+        PortalFilterGroup { title: "年份".to_string(), key: "year".to_string(), options: year_opts },
+    ]
+}
+
+#[tauri::command]
+pub async fn fetch_xifanacg_home() -> Result<Vec<PortalHomeSection>, String> {
+    let (r1, r2, r3, r4, r5) = tokio::join!(
+        xifan_rpc_post("search_animes", serde_json::json!({"filter_type_id": 1, "page_number": 1, "items_per_page": 12, "sort_by": "updated_at", "sort_order": "desc"})),
+        xifan_rpc_post("search_animes", serde_json::json!({"page_number": 1, "items_per_page": 12, "sort_by": "view_count", "sort_order": "desc"})),
+        xifan_rpc_post("search_animes", serde_json::json!({"filter_type_id": 3, "page_number": 1, "items_per_page": 12, "sort_by": "updated_at", "sort_order": "desc"})),
+        xifan_rpc_post("search_animes", serde_json::json!({"filter_type_id": 2, "page_number": 1, "items_per_page": 12, "sort_by": "bangumi_score", "sort_order": "desc"})),
+        xifan_rpc_post("search_animes", serde_json::json!({"filter_type_id": 4, "page_number": 1, "items_per_page": 12, "sort_by": "updated_at", "sort_order": "desc"})),
+    );
+    let specs = [
+        ("連載新番", "1", r1, "連載新番"),
+        ("熱門排行榜", "2", r2, "動漫"),
+        ("劇場版", "3", r3, "劇場版"),
+        ("高分完結舊番", "2", r4, "完結舊番"),
+        ("美漫精選", "4", r5, "美漫"),
+    ];
+    let mut sections = Vec::new();
+    for (title, tid, res, cat) in specs {
+        if let Ok(Value::Array(rows)) = res {
+            let items: Vec<PortalVodItem> = rows.iter().filter_map(|r| map_xifan_anime_row(r, cat)).collect();
+            if !items.is_empty() {
+                sections.push(PortalHomeSection {
+                    title: title.to_string(),
+                    type_id: Some(Value::String(tid.to_string())),
+                    items,
+                });
+            }
+        }
+    }
+    Ok(sections)
+}
+
+#[tauri::command]
+pub async fn fetch_xifanacg_category(
+    type_id: String,
+    page: Option<u32>,
+    tag: Option<String>,
+    format: Option<String>,
+    year: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let limit: u64 = 24;
+    let sort = by.unwrap_or_else(|| "updated_at".to_string());
+    let mut body = serde_json::json!({
+        "page_number": safe_page,
+        "items_per_page": limit,
+        "sort_by": if sort.trim().is_empty() { "updated_at" } else { sort.trim() },
+        "sort_order": "desc",
+    });
+    if let Ok(tid_num) = type_id.trim().parse::<i64>() {
+        if tid_num > 0 {
+            body["filter_type_id"] = Value::from(tid_num);
+        }
+    }
+    if let Some(t) = tag.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body["filter_meta_tags"] = serde_json::json!([t]);
+    }
+    if let Some(f) = format.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        body["filter_format"] = Value::from(f);
+    }
+    if let Some(y) = year.and_then(|s| s.trim().parse::<i64>().ok()) {
+        body["filter_release_year"] = Value::from(y);
+    }
+
+    let val = xifan_rpc_post("search_animes", body).await?;
+    let rows = val.as_array().cloned().unwrap_or_default();
+    let total_count = rows
+        .first()
+        .and_then(|r| r.get("total_count"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(rows.len() as u64);
+    let items: Vec<PortalVodItem> = rows.iter().filter_map(|r| map_xifan_anime_row(r, "")).collect();
+    let total_pages = (((total_count.max(items.len() as u64) + limit - 1) / limit).max(1)) as u32;
+    Ok(PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(total_count),
+        filter_groups: xifanacg_filter_groups(),
+    })
+}
+
+#[tauri::command]
+pub async fn search_xifanacg(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: 1,
+            total_pages: 1,
+            total_count: Some(0),
+            filter_groups: Vec::new(),
+        });
+    }
+    let safe_page = page.unwrap_or(1).max(1);
+    let limit: u64 = 24;
+    let val = xifan_rpc_post(
+        "search_animes",
+        serde_json::json!({
+            "search_term": q,
+            "page_number": safe_page,
+            "items_per_page": limit,
+            "sort_by": "view_count",
+            "sort_order": "desc",
+        }),
+    )
+    .await?;
+    let rows = val.as_array().cloned().unwrap_or_default();
+    let total_count = rows
+        .first()
+        .and_then(|r| r.get("total_count"))
+        .and_then(|v| v.as_u64())
+        .unwrap_or(rows.len() as u64);
+    let items: Vec<PortalVodItem> = rows.iter().filter_map(|r| map_xifan_anime_row(r, "")).collect();
+    let total_pages = (((total_count.max(items.len() as u64) + limit - 1) / limit).max(1)) as u32;
+    Ok(PortalPageResult {
+        items,
+        current_page: safe_page,
+        total_pages,
+        total_count: Some(total_count),
+        filter_groups: Vec::new(),
+    })
+}
+
+#[tauri::command]
+pub async fn fetch_xifanacg_detail(id: String) -> Result<PortalVodDetail, String> {
+    let clean_id = extract_xifan_id(&id);
+    let pid = clean_id
+        .parse::<i64>()
+        .map_err(|_| "無效的稀飯動漫 ID".to_string())?;
+    let data = xifan_rpc_post("get_anime_detail", serde_json::json!({ "p_id": pid })).await?;
+    let anime = data
+        .get("anime")
+        .ok_or_else(|| "找不到該動畫詳情".to_string())?;
+    let mapped = map_xifan_anime_row(anime, "動漫").ok_or_else(|| "詳情解析失敗".to_string())?;
+    let tags = anime
+        .get("meta_tags")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .take(5)
+                .filter_map(|v| v.as_str().map(|s| s.trim().to_string()))
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" / ")
+        })
+        .unwrap_or_default();
+    let sources = data
+        .get("sources")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut source_groups = Vec::new();
+    for (s_idx, src) in sources.iter().enumerate() {
+        let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        if src_id <= 0 {
+            continue;
+        }
+        let name = {
+            let n = girigiri_val_str(src.get("name"));
+            if !n.is_empty() {
+                n
+            } else {
+                let c = girigiri_val_str(src.get("code"));
+                if !c.is_empty() { c } else { format!("線路 {}", s_idx + 1) }
+            }
+        };
+        let eps = src
+            .get("episodes")
+            .and_then(|e| e.as_array())
+            .cloned()
+            .unwrap_or_default();
+        let mut links = Vec::new();
+        for (e_idx, ep) in eps.iter().enumerate() {
+            let ep_id = ep.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            if ep_id <= 0 {
+                continue;
+            }
+            let ep_num = girigiri_val_str(ep.get("episode_number"));
+            let raw_t = girigiri_val_str(ep.get("title"));
+            let label = if !raw_t.is_empty() {
+                raw_t
+            } else if !ep_num.is_empty() {
+                format!("第{}話", ep_num)
+            } else {
+                format!("第{}話", e_idx + 1)
+            };
+            links.push(PortalEpisodeLink {
+                label,
+                play_path: format!("{}:{}", ep_id, src_id),
+                sid: src_id.to_string(),
+                nid: ep_id.to_string(),
+                update_date: String::new(),
+            });
+        }
+        if !links.is_empty() {
+            source_groups.push(PortalSourceGroup {
+                name,
+                video_key: String::new(),
+                episodes: links,
+            });
+        }
+    }
+
+    let mut related_items = Vec::new();
+    let mut seen_rel = HashSet::from([clean_id.clone()]);
+    for key in ["series_seasons", "related"] {
+        if let Some(arr) = data.get(key).and_then(|v| v.as_array()) {
+            for r in arr {
+                if let Some(item) = map_xifan_anime_row(r, "") {
+                    if seen_rel.insert(item.id.clone()) {
+                        related_items.push(item);
+                    }
+                }
+            }
+        }
+    }
+    related_items.truncate(12);
+
+    Ok(PortalVodDetail {
+        id: clean_id,
+        title: mapped.title,
+        poster_url: mapped.poster_url,
+        score: mapped.score,
+        category_name: if tags.is_empty() { mapped.category_name } else { tags },
+        region: "日本".to_string(),
+        year: mapped.year,
+        updated_at: girigiri_val_str(anime.get("release_date")),
+        actors: mapped.actors,
+        director: mapped.director,
+        overview: mapped.overview,
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title: "系列與相關推薦".to_string(),
+        related_items,
+    })
+}
+
+#[tauri::command]
+pub async fn resolve_xifanacg_play(path: String) -> Result<PortalPlayResult, String> {
+    let raw = path.trim().trim_start_matches("xifan:");
+    let parts: Vec<&str> = raw.split(':').collect();
+    let ep_id = parts.first().and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    let src_id = parts.get(1).and_then(|s| s.parse::<i64>().ok()).unwrap_or(0);
+    if ep_id <= 0 || src_id <= 0 {
+        return Err("無效的稀飯動漫播放路徑".to_string());
+    }
+    xifan_issue_playback(ep_id, src_id).await
 }
 
 #[cfg(test)]
@@ -3902,9 +7410,13 @@ mod tests {
         let info = parse_hls_playlist(master, "https://cdn.example.com/vod/master.m3u8");
         assert!(info.is_master);
         assert_eq!(info.variants[0].bandwidth, 2_000_000);
-        assert_eq!(info.variants[0].url, "https://cdn.example.com/hd/index.m3u8");
+        assert_eq!(
+            info.variants[0].url,
+            "https://cdn.example.com/hd/index.m3u8"
+        );
 
-        let media = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:5.5,\nseg0.ts\n#EXTINF:4.5,\nseg1.ts\n";
+        let media =
+            "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:5.5,\nseg0.ts\n#EXTINF:4.5,\nseg1.ts\n";
         let minfo = parse_hls_playlist(media, "https://cdn.example.com/hd/index.m3u8");
         assert!(!minfo.is_master);
         assert_eq!(minfo.target_duration, 6);
@@ -4052,6 +7564,292 @@ mod tests {
         </div>"#;
         let sorted_cat = parse_nunuyy_category_html(mixed_year_html, 1);
         let ids: Vec<&str> = sorted_cat.items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, vec!["202620546", "202627840", "201957352", "200713126", "203073913"]);
+        assert_eq!(
+            ids,
+            vec![
+                "202620546",
+                "202627840",
+                "201957352",
+                "200713126",
+                "203073913"
+            ]
+        );
+    }
+
+    #[test]
+    fn parses_huarenok_vod_ids_home_category_detail_and_play() {
+        assert_eq!(extract_huarenok_vod_id("hrok_205646"), "205646");
+        assert_eq!(
+            extract_huarenok_vod_id("https://huarenok.com/voddetail/205646.html"),
+            "205646"
+        );
+        assert_eq!(
+            normalize_huarenok_episode_path("/vodplay/205646-3-1.html"),
+            "205646-3-1"
+        );
+        assert_eq!(
+            build_huarenok_category_url("2", 2, "14", "大陆", "2026", "国语", "hits"),
+            "https://huarenok.com/vodshow/14/area/%E5%A4%A7%E9%99%86/year/2026/lang/%E5%9B%BD%E8%AF%AD/by/hits/page/2.html"
+        );
+
+        let cat_html = r#"
+        <div class="ec-casc-list box-width">
+          <div class="nav-swiper rel"><div class="filter-text"><span>分类</span></div><ul><li><a href="/vodshow/14.html">大陆剧</a></li></ul></div>
+          <div class="nav-swiper rel"><div class="filter-text"><span>年份</span></div><ul><li><a href="/vodshow/2/year/2026.html">2026</a></li></ul></div>
+        </div>
+        <div class="public-list-box"><div class="public-list-div"><a class="public-list-exp" href="/voddetail/205646.html" title="此刻的生活"><img data-src="https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg" /><span class="public-list-prb">06</span></a></div><div class="public-list-button"><a class="time-title" href="/voddetail/205646.html" title="此刻的生活">此刻的生活</a></div></div>
+        <div class="page-tip">共40条数据,当前1/2页</div>"#;
+        let cat = parse_huarenok_category_html(cat_html, 1);
+        assert_eq!(cat.items.len(), 1);
+        assert_eq!(cat.items[0].id, "205646");
+        assert_eq!(cat.items[0].title, "此刻的生活");
+        assert_eq!(cat.total_pages, 2);
+        assert_eq!(cat.filter_groups.len(), 2);
+
+        let detail_html = r#"
+        <html><head><title>此刻的生活_豆瓣6.3-华人OK影院</title></head><body>
+        <div class="detail-pic"><img data-src="https://static.huarenlivewebsite.top/piccdn/olo/tv/205646_image.jpg" /></div>
+        <h1 class="slide-info-title">此刻的生活</h1>
+        <div class="slide-info"><a href="/vodsearch/year/2026.html">2026</a><a href="/vodsearch/area/%E5%A4%A7%E9%99%86.html">大陆</a><a href="/vodshow/14/class/%E9%83%BD%E5%B8%82.html">都市</a></div>
+        <div class="slide-info"><strong>导演 :</strong><a>胡坤</a></div>
+        <div class="slide-info"><strong>演员 :</strong><a>唐嫣</a><a>俞飞鸿</a></div>
+        <div id="height_limit">测试剧情简介</div>
+        <div class="anthology-tab"><a class="swiper-slide">官方📱</a></div>
+        <ul class="anthology-list-play"><li><a href="/vodplay/205646-1-1.html">01</a></li></ul>
+        <h2 class="this-name">相关影片</h2>
+        <div class="public-list-box"><div class="public-list-div"><a class="public-list-exp" href="/voddetail/204755.html" title="今天是太阳雨"><img src="https://static.huarenlivewebsite.top/piccdn/olo/tv/204755_image.jpg" /></a></div><div class="public-list-button"><a class="time-title" href="/voddetail/204755.html" title="今天是太阳雨">今天是太阳雨</a></div></div>
+        </body></html>"#;
+        let detail = parse_huarenok_detail_html(detail_html, "hrok_205646");
+        assert_eq!(detail.id, "205646");
+        assert_eq!(detail.score, "6.3");
+        assert_eq!(detail.year, "2026");
+        assert_eq!(detail.region, "大陆");
+        assert_eq!(detail.director, "胡坤");
+        assert_eq!(detail.source_groups[0].episodes[0].play_path, "205646-1-1");
+        assert_eq!(detail.related_items.len(), 1);
+        assert_eq!(detail.related_items[0].id, "204755");
+
+        let player_html = r##"<script>let ConFig={"MesData":{"episodeList":{"url":[{"from":"高性能","sid":1,"url":[{"nid":1}]},{"from":"超清4K[限免]","sid":3,"url":[{"nid":1}]}]}},"mt":"tok123","ad_duration_ms":22000,"url":""},box=$("#player");</script>"##;
+        let (inline, mt, ad_ms, lines) =
+            extract_huarenok_player_config(player_html, "205646-1-1").unwrap();
+        assert_eq!(inline, "");
+        assert_eq!(mt, "tok123");
+        assert_eq!(ad_ms, 22000);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[1].play_path, "205646-3-1");
+    }
+
+    #[test]
+    fn parses_kkys20_detail_and_play_stream_url() {
+        assert_eq!(extract_kkys20_vod_id("kkys_337538"), "337538");
+        assert_eq!(
+            extract_kkys20_vod_id("https://www.kkys20.com/detail/337538.html"),
+            "337538"
+        );
+        assert_eq!(
+            extract_kkys20_vod_id("https://www.kkys20.com/play/337538-4-2118510.html"),
+            "337538"
+        );
+        assert_eq!(
+            normalize_kkys20_play_path("337538-4-2118510", "337538"),
+            "337538-4-2118510"
+        );
+        assert_eq!(
+            normalize_kkys20_play_path("/play/337538-4-2118510.html", "337538"),
+            "337538-4-2118510"
+        );
+        assert_eq!(build_kkys20_category_path("home", 1), "/");
+        assert_eq!(build_kkys20_category_path("2", 3), "/channel/2-3.html");
+        assert_eq!(build_kkys20_category_path("new", 1), "/label/new.html");
+
+        let detail_html = r##"
+        <html><head><title>不夜港-可可影視</title></head><body>
+        <div class="detail-title"><strong>www.kkys20.com</strong><strong>不夜港</strong></div>
+        <div class="detail-pic"><img data-original="https://img.kkys20.com/upload/337538.jpg" /></div>
+        <div class="detail-tags"><a class="detail-tags-item" href="/channel/2.html">2026</a><a class="detail-tags-item" href="/search?k=大陆">大陆</a></div>
+        <div class="detail-desc">繁城故事</div>
+        <div class="detail-info-row"><div class="detail-info-row-side">导演</div><div class="detail-info-row-main">张敖</div></div>
+        <div class="detail-info-row"><div class="detail-info-row-side">演员</div><div class="detail-info-row-main">阳兵卓, 田轩宁</div></div>
+        <div class="detail-info-row"><div class="detail-info-row-side">类型</div><div class="detail-info-row-main">都市</div></div>
+        <div class="detail-info-row"><div class="detail-info-row-side">备注</div><div class="detail-info-row-main">更新至14集</div></div>
+        <div class="source-list">
+          <a href="#" class="source-item active"><span class="source-item-label">4K</span><span class="source-item-sublabel">APP</span></a>
+          <a href="#" class="source-item"><span class="source-item-label">蓝光1</span></a>
+        </div>
+        <div class="episode-list"><a href="/play/337538-4-2118510.html" class="episode-item"><span>第01集</span></a></div>
+        <div class="episode-list"><a href="/play/337538-5-2118510.html" class="episode-item"><span>第01集</span></a></div>
+        </body></html>"##;
+        let detail = parse_kkys20_detail_html(detail_html, "kkys_337538");
+        assert_eq!(detail.id, "337538");
+        assert_eq!(detail.title, "不夜港");
+        assert_eq!(detail.year, "2026");
+        assert_eq!(detail.region, "大陆");
+        assert_eq!(
+            detail.poster_url,
+            "https://img.kkys20.com/upload/337538.jpg"
+        );
+        assert_eq!(detail.overview, "繁城故事");
+        assert_eq!(detail.director, "张敖");
+        assert_eq!(detail.actors, "阳兵卓, 田轩宁");
+        assert_eq!(detail.category_name, "都市");
+        assert_eq!(detail.updated_at, "更新至14集");
+        assert_eq!(detail.source_groups.len(), 2);
+        assert_eq!(detail.source_groups[0].name, "4K APP");
+        assert_eq!(detail.source_groups[1].name, "蓝光1");
+        assert_eq!(detail.source_groups[0].episodes.len(), 1);
+        assert_eq!(detail.source_groups[0].episodes[0].label, "第01集");
+        assert_eq!(
+            detail.source_groups[0].episodes[0].play_path,
+            "337538-4-2118510"
+        );
+        assert_eq!(detail.source_groups[0].episodes[0].sid, "4");
+        assert_eq!(detail.source_groups[0].episodes[0].nid, "2118510");
+        assert_eq!(
+            detail.source_groups[1].episodes[0].play_path,
+            "337538-5-2118510"
+        );
+
+        // APP-only line: playSource embeds an empty src.
+        let app_only_html = r#"<script>const playSource = { src: "", type: "hls" };</script>"#;
+        assert_eq!(parse_kkys20_play_stream_url(app_only_html), "");
+
+        let play_html = r#"<script>const playSource = { src: "https://cdn.kkys20.com/hls/337538/index.m3u8", type: "hls" };</script>"#;
+        assert_eq!(
+            parse_kkys20_play_stream_url(play_html),
+            "https://cdn.kkys20.com/hls/337538/index.m3u8"
+        );
+    }
+
+    #[test]
+    fn parses_girigiri_list_and_detail_payloads() {
+        assert_eq!(extract_girigiri_vod_id("giri_27117"), "27117");
+        assert_eq!(
+            extract_girigiri_vod_id("https://ani.girigirilove.com/detail/27117"),
+            "27117"
+        );
+        assert_eq!(extract_girigiri_vod_id("27117-0-2"), "27117");
+        assert_eq!(
+            normalize_girigiri_image_url("upload/vod/20260702-1/cover.webp"),
+            "https://jpg.girigirilove.com/upload/vod/20260702-1/cover.webp"
+        );
+        assert_eq!(
+            normalize_girigiri_image_url("https://jpg.girigirilove.net/upload/a.webp"),
+            "https://jpg.girigirilove.com/upload/a.webp"
+        );
+
+        let list_payload = json!({
+            "code": 1,
+            "info": {
+                "total": 48,
+                "rows": [
+                    {
+                        "vod_id": 27117,
+                        "vod_name": "我家的弟弟们 &amp; 日常",
+                        "vod_pic": "upload/vod/20260702-1/cover.webp",
+                        "vod_score": "9.0",
+                        "vod_remarks": "更新至22集",
+                        "vod_actor": "大空直美",
+                        "vod_area": "七月",
+                        "vod_year": "2026",
+                        "vod_blurb": "溫馨家庭喜劇"
+                    }
+                ]
+            }
+        });
+        let page = parse_girigiri_list_payload(&list_payload, 1, 24, "日番");
+        assert_eq!(page.total_pages, 2);
+        assert_eq!(page.items.len(), 1);
+        assert_eq!(page.items[0].id, "27117");
+        assert_eq!(page.items[0].title, "我家的弟弟们 & 日常");
+        assert_eq!(
+            page.items[0].poster_url,
+            "https://jpg.girigirilove.com/upload/vod/20260702-1/cover.webp"
+        );
+        assert_eq!(page.items[0].category_name, "日番");
+
+        let detail_payload = json!({
+            "code": 1,
+            "info": {
+                "vod_id": 26861,
+                "type_id": 21,
+                "vod_name": "鬼灭之刃：无限城篇",
+                "vod_pic": "upload/vod/2025/cover.webp",
+                "vod_score": "9.5",
+                "vod_area": "七月",
+                "vod_year": "2025",
+                "vod_remarks": "1080P",
+                "vod_content": "<p>鬼殺隊决战无限城。</p>",
+                "vod_play_from": "chs$$$DB",
+                "vod_play_url": "第01集$https://akua.girigirilove.com/chs/01/playlist.m3u8#第02集$https://akua.girigirilove.com/chs/02/playlist.m3u8$$$1080P$https://akua.girigirilove.com/db/01/playlist.m3u8"
+            }
+        });
+        let detail = parse_girigiri_detail_payload(&detail_payload, "giri_26861");
+        assert_eq!(detail.id, "26861");
+        assert_eq!(detail.category_name, "劇場版");
+        assert_eq!(detail.overview, "鬼殺隊决战无限城。");
+        assert_eq!(detail.source_groups.len(), 2);
+        assert_eq!(detail.source_groups[0].name, "chs");
+        assert_eq!(detail.source_groups[0].episodes.len(), 2);
+        assert_eq!(
+            detail.source_groups[0].episodes[0].play_path,
+            "https://akua.girigirilove.com/chs/01/playlist.m3u8"
+        );
+        assert_eq!(detail.source_groups[1].name, "DB");
+    }
+
+    #[test]
+    fn maps_bgm_subject_and_scores_kazumi_titles() {
+        let subj = json!({
+            "id": 400602,
+            "name": "葬送のフリーレン",
+            "name_cn": "葬送的芙莉莲",
+            "date": "2023-09-29",
+            "eps": 28,
+            "platform": "TV",
+            "summary": "<p>勇者一行打倒魔王之後。</p>",
+            "rating": { "score": 8.6 },
+            "images": { "large": "http://lain.bgm.tv/pic/cover/l/12/34/400602.jpg" }
+        });
+        let mapped = map_bgm_subject_item(&subj);
+        assert_eq!(mapped.id, "400602");
+        assert_eq!(mapped.title, "葬送的芙莉莲");
+        assert_eq!(mapped.score, "8.6");
+        assert_eq!(mapped.year, "2023");
+        assert_eq!(mapped.status, "全28話");
+        assert_eq!(mapped.poster_url, "https://lain.bgm.tv/pic/cover/l/12/34/400602.jpg");
+        assert_eq!(mapped.overview, "勇者一行打倒魔王之後。");
+
+        let variants = kazumi_title_variants(&subj);
+        assert!(variants.contains(&"葬送的芙莉莲".to_string()));
+        assert!(kazumi_score_title("葬送的芙莉莲", &variants) >= 1000);
+        assert!(kazumi_score_title("完全無關的作品", &variants) < 220);
+    }
+
+    #[test]
+    fn maps_xifan_anime_row_and_ids() {
+        assert_eq!(extract_xifan_id("xfan_3252"), "3252");
+        assert_eq!(
+            extract_xifan_id("https://next.xifanacg.com/anime/3252"),
+            "3252"
+        );
+        let row = json!({
+            "id": 3252,
+            "title": "葬送的芙莉莲 第二季",
+            "cover_url": "https://cdn.example.com/3252.jpg",
+            "bangumi_score": 8.7,
+            "is_finished": false,
+            "current_episodes": 10,
+            "total_episodes": 12,
+            "release_year": 2026,
+            "actors": ["种崎敦美", "市之濑加那"],
+            "anime_type": { "id": 1, "name": "连载新番" },
+            "description": "魔王倒下之後的旅程。"
+        });
+        let mapped = map_xifan_anime_row(&row, "").unwrap();
+        assert_eq!(mapped.id, "3252");
+        assert_eq!(mapped.score, "8.7");
+        assert_eq!(mapped.status, "更新至第10話");
+        assert_eq!(mapped.category_name, "连载新番");
+        assert_eq!(mapped.actors, "种崎敦美 / 市之濑加那");
     }
 }

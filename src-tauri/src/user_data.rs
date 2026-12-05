@@ -61,9 +61,11 @@ pub fn init_user_data_state(app: &AppHandle) -> UserDataState {
     let _ = fs::create_dir_all(&data_dir);
 
     let favorites: Vec<CatalogEpisode> = read_json_or_default(&data_dir.join("favorites.json"));
-    let mut history: Vec<DesktopHistoryEntry> = read_json_or_default(&data_dir.join("history.json"));
+    let mut history: Vec<DesktopHistoryEntry> =
+        read_json_or_default(&data_dir.join("history.json"));
     history.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    let mut search_history: Vec<String> = read_json_or_default(&data_dir.join("search_history.json"));
+    let mut search_history: Vec<String> =
+        read_json_or_default(&data_dir.join("search_history.json"));
     search_history.truncate(MAX_SEARCH_HISTORY);
 
     UserDataState {
@@ -85,12 +87,18 @@ pub fn merge_user_data(existing: &mut DesktopUserData, incoming: DesktopUserData
         }
     }
     for rec in incoming.history {
-        if !existing.history.iter().any(|x| x.episode_id == rec.episode_id) {
+        if !existing
+            .history
+            .iter()
+            .any(|x| x.episode_id == rec.episode_id)
+        {
             existing.history.push(rec);
             changed = true;
         }
     }
-    existing.history.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    existing
+        .history
+        .sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
     for term in incoming.search_history {
         let clean = term.trim().to_string();
         if !clean.is_empty()
@@ -244,6 +252,9 @@ mod tests {
         };
         assert!(merge_user_data(&mut existing, incoming));
         assert_eq!(existing.history.len(), 1);
-        assert_eq!(existing.search_history, vec!["澎湖".to_string(), "憲哥".to_string()]);
+        assert_eq!(
+            existing.search_history,
+            vec!["澎湖".to_string(), "憲哥".to_string()]
+        );
     }
 }

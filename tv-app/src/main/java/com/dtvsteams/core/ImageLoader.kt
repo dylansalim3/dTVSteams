@@ -157,6 +157,11 @@ object ImageLoader {
                 url.contains("kubb") -> "https://www.kubb.tv/"
                 url.contains("xiaobao") -> "https://www.xiaobaotv.tv/"
                 url.contains("nunuyy") -> "https://www.nunuyy5.com/"
+                url.contains("huarenok") || url.contains("huavod") -> "https://huarenok.com/"
+                url.contains("kkys20") -> "https://www.kkys20.com/"
+                url.contains("girigirilove") -> "https://ani.girigirilove.com/"
+                url.contains("bgm.tv") -> "https://bgm.tv/"
+                url.contains("xifanacg") || url.contains("moedot") -> "https://next.xifanacg.com/"
                 else -> null
             }
             if (!effReferer.isNullOrEmpty()) {

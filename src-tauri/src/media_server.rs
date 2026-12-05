@@ -112,7 +112,9 @@ async fn handle_local_media(
         };
         guard
             .iter()
-            .find(|item| &item.id == id && item.status == crate::downloads::DownloadStatus::Completed)
+            .find(|item| {
+                &item.id == id && item.status == crate::downloads::DownloadStatus::Completed
+            })
             .map(|item| item.local_file_path.clone())
     };
 
@@ -139,9 +141,7 @@ async fn handle_local_media(
     };
     let total_len = meta.len();
 
-    let range_hdr = req_headers
-        .get(header::RANGE)
-        .and_then(|v| v.to_str().ok());
+    let range_hdr = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok());
 
     let (status, start, len) = if let Some(hdr) = range_hdr {
         if let Some(br) = parse_byte_range(Some(hdr), total_len) {
@@ -213,6 +213,11 @@ async fn handle_remote_stream(
 
     let page_url = params.get("pageUrl").map(String::as_str).unwrap_or("");
     let explicit_url = params.get("url").map(String::as_str).unwrap_or("");
+    let referer = params
+        .get("ref")
+        .map(String::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("https://srgoideas.com/");
     let force_refresh = params.get("refresh").map(|v| v == "true").unwrap_or(false);
 
     let mut target_url = if !page_url.trim().is_empty() {
@@ -251,7 +256,7 @@ async fn handle_remote_stream(
 
     let mut req = client
         .request(req_method.clone(), &target_url)
-        .header(header::REFERER, "https://srgoideas.com/");
+        .header(header::REFERER, referer);
     if let Some(r) = &range_hdr {
         req = req.header(header::RANGE, r);
     }
@@ -273,7 +278,7 @@ async fn handle_remote_stream(
                 target_url = fresh;
                 let mut retry = client
                     .request(req_method, &target_url)
-                    .header(header::REFERER, "https://srgoideas.com/");
+                    .header(header::REFERER, referer);
                 if let Some(r) = &range_hdr {
                     retry = retry.header(header::RANGE, r);
                 }
@@ -347,7 +352,9 @@ async fn handle_local_hls(
         };
         guard
             .iter()
-            .find(|item| &item.id == id && item.status == crate::downloads::DownloadStatus::Completed)
+            .find(|item| {
+                &item.id == id && item.status == crate::downloads::DownloadStatus::Completed
+            })
             .map(|item| item.local_file_path.clone())
     };
     let Some(path_str) = local_path else {
@@ -370,7 +377,10 @@ async fn handle_local_hls(
 
     let mut resp = Response::builder()
         .status(StatusCode::OK)
-        .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+        .header(
+            header::CONTENT_TYPE,
+            "application/vnd.apple.mpegurl; charset=utf-8",
+        )
         .header(header::CACHE_CONTROL, "no-store")
         .body(Body::from(body))
         .unwrap();
@@ -498,7 +508,10 @@ async fn handle_hls_proxy(
 
         let mut resp = Response::builder()
             .status(StatusCode::OK)
-            .header(header::CONTENT_TYPE, "application/vnd.apple.mpegurl; charset=utf-8")
+            .header(
+                header::CONTENT_TYPE,
+                "application/vnd.apple.mpegurl; charset=utf-8",
+            )
             .header(header::CACHE_CONTROL, "no-store")
             .body(Body::from(rewritten))
             .unwrap();
@@ -523,17 +536,27 @@ async fn handle_hls_proxy(
         .header(header::ACCEPT_RANGES, "bytes")
         .header(header::CACHE_CONTROL, "no-store");
 
-    if let Some(cr) = upstream.headers().get(header::CONTENT_RANGE).and_then(|v| v.to_str().ok()) {
+    if let Some(cr) = upstream
+        .headers()
+        .get(header::CONTENT_RANGE)
+        .and_then(|v| v.to_str().ok())
+    {
         builder = builder.header(header::CONTENT_RANGE, cr);
     }
-    if let Some(cl) = upstream.headers().get(header::CONTENT_LENGTH).and_then(|v| v.to_str().ok()) {
+    if let Some(cl) = upstream
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+    {
         builder = builder.header(header::CONTENT_LENGTH, cl);
     }
 
     let mut resp = if method == Method::HEAD {
         builder.body(Body::empty()).unwrap()
     } else {
-        builder.body(Body::from_stream(upstream.bytes_stream())).unwrap()
+        builder
+            .body(Body::from_stream(upstream.bytes_stream()))
+            .unwrap()
     };
     cors_headers(resp.headers_mut());
     resp
@@ -552,10 +575,30 @@ pub fn start_media_server(downloads: &DownloadsState) -> u16 {
     let port = listener.local_addr().unwrap().port();
 
     let app = Router::new()
-        .route("/local", get(handle_local_media).head(handle_local_media).options(handle_local_media))
-        .route("/local-hls", get(handle_local_hls).head(handle_local_hls).options(handle_local_hls))
-        .route("/stream", get(handle_remote_stream).head(handle_remote_stream).options(handle_remote_stream))
-        .route("/hls", get(handle_hls_proxy).head(handle_hls_proxy).options(handle_hls_proxy))
+        .route(
+            "/local",
+            get(handle_local_media)
+                .head(handle_local_media)
+                .options(handle_local_media),
+        )
+        .route(
+            "/local-hls",
+            get(handle_local_hls)
+                .head(handle_local_hls)
+                .options(handle_local_hls),
+        )
+        .route(
+            "/stream",
+            get(handle_remote_stream)
+                .head(handle_remote_stream)
+                .options(handle_remote_stream),
+        )
+        .route(
+            "/hls",
+            get(handle_hls_proxy)
+                .head(handle_hls_proxy)
+                .options(handle_hls_proxy),
+        )
         .with_state(ctx);
 
     tauri::async_runtime::spawn(async move {
@@ -580,15 +623,24 @@ mod tests {
     fn parses_http_byte_ranges_correctly() {
         assert_eq!(
             parse_byte_range(Some("bytes=0-1023"), 4096),
-            Some(ByteRange { start: 0, end: 1023 })
+            Some(ByteRange {
+                start: 0,
+                end: 1023
+            })
         );
         assert_eq!(
             parse_byte_range(Some("bytes=500-"), 1000),
-            Some(ByteRange { start: 500, end: 999 })
+            Some(ByteRange {
+                start: 500,
+                end: 999
+            })
         );
         assert_eq!(
             parse_byte_range(Some("bytes=-200"), 1000),
-            Some(ByteRange { start: 800, end: 999 })
+            Some(ByteRange {
+                start: 800,
+                end: 999
+            })
         );
         assert_eq!(parse_byte_range(Some("bytes=2000-2500"), 1000), None);
     }

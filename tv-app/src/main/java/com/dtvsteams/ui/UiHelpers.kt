@@ -17,6 +17,14 @@ import com.dtvsteams.catalog.Parser
 import com.dtvsteams.catalog.ShowChannels
 import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.duboku.DubokuVodItem
+import com.dtvsteams.girigiri.GirigiriService
+import com.dtvsteams.girigiri.GirigiriVodItem
+import com.dtvsteams.huarenok.HuarenokService
+import com.dtvsteams.huarenok.HuarenokVodItem
+import com.dtvsteams.kazumi.KazumiService
+import com.dtvsteams.kazumi.KazumiVodItem
+import com.dtvsteams.kkys20.Kkys20Service
+import com.dtvsteams.kkys20.Kkys20VodItem
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.kubb.KubbVodItem
 import com.dtvsteams.nunuyy.NunuyyService
@@ -27,6 +35,8 @@ import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.TvDrawables
 import com.dtvsteams.xiaobao.XiaobaoService
 import com.dtvsteams.xiaobao.XiaobaoVodItem
+import com.dtvsteams.xifanacg.XifanacgService
+import com.dtvsteams.xifanacg.XifanacgVodItem
 import com.dtvsteams.services.PlaybackHistoryManager
 import com.dtvsteams.services.PlaybackRecord
 
@@ -35,7 +45,12 @@ enum class MediaSourceKind(val emoji: String, val label: String) {
     DUBOKU("🎬", "獨播庫"),
     KUBB("🎯", "酷播"),
     XIAOBAO("🍿", "小寶影院"),
-    NUNUYY("🎞️", "努努影院")
+    NUNUYY("🎞️", "努努影院"),
+    HUARENOK("🏮", "華人影院"),
+    KKYS20("🍫", "可可影視"),
+    GIRIGIRI("🌸", "GiriGiri愛"),
+    KAZUMI("🍙", "Kazumi"),
+    XIFANACG("🍜", "稀飯動漫")
 }
 
 object UiHelpers {
@@ -202,6 +217,16 @@ object UiHelpers {
         val sname = showName.lowercase()
         val lowerUrl = url.lowercase()
         return when {
+            sid == "xifanacg" || eid.startsWith("xfan_") || sname.contains("稀飯") || sname.contains("稀饭") || lowerUrl.contains("xifanacg") ->
+                MediaSourceKind.XIFANACG
+            sid == "kazumi" || eid.startsWith("kzmi_") || sname.contains("kazumi") || lowerUrl.contains("bgm.tv") ->
+                MediaSourceKind.KAZUMI
+            sid == "girigiri" || eid.startsWith("giri_") || sname.contains("girigiri") || sname.contains("ギリギリ") || lowerUrl.contains("girigirilove") ->
+                MediaSourceKind.GIRIGIRI
+            sid == "kkys20" || eid.startsWith("kkys_") || sname.contains("可可") || lowerUrl.contains("kkys20") ->
+                MediaSourceKind.KKYS20
+            sid == "huarenok" || eid.startsWith("hrok_") || sname.contains("華人") || sname.contains("华人") || lowerUrl.contains("huarenok") || lowerUrl.contains("huavod") ->
+                MediaSourceKind.HUARENOK
             sid == "nunuyy" || eid.startsWith("nnvod_") || sname.contains("努努") || lowerUrl.contains("nunuyy") ->
                 MediaSourceKind.NUNUYY
             sid == "xiaobao" || eid.startsWith("xbtv_") || sname.contains("小寶") || sname.contains("小宝") || lowerUrl.contains("xiaobaotv.tv") ->
@@ -220,10 +245,70 @@ object UiHelpers {
         onOpenDubokuDetail: (DubokuVodItem) -> Unit,
         onOpenKubbDetail: (KubbVodItem) -> Unit,
         onOpenXiaobaoDetail: (XiaobaoVodItem) -> Unit,
-        onOpenNunuyyDetail: (NunuyyVodItem) -> Unit = {}
+        onOpenNunuyyDetail: (NunuyyVodItem) -> Unit = {},
+        onOpenHuarenokDetail: (HuarenokVodItem) -> Unit = {},
+        onOpenKkys20Detail: (Kkys20VodItem) -> Unit = {},
+        onOpenGirigiriDetail: (GirigiriVodItem) -> Unit = {},
+        onOpenKazumiDetail: (KazumiVodItem) -> Unit = {},
+        onOpenXifanacgDetail: (XifanacgVodItem) -> Unit = {}
     ) {
         val combinedHint = "${ep.showId} ${ep.id} ${ep.url} ${ep.parts.firstOrNull()?.url.orEmpty()} ${ep.showName}"
         when {
+            ep.showId == "xifanacg" || ep.id.startsWith("xfan_") || combinedHint.contains("xifanacg") -> {
+                val animeId = XifanacgService.extractAnimeId(if (ep.id.startsWith("xfan_")) ep.id else ep.url)
+                onOpenXifanacgDetail(
+                    XifanacgVodItem(
+                        id = animeId,
+                        title = ep.title,
+                        detailUrl = XifanacgService.detailUrl(animeId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "kazumi" || ep.id.startsWith("kzmi_") || combinedHint.contains("kazumi") || combinedHint.contains("bgm.tv") -> {
+                val subjectId = KazumiService.extractSubjectId(if (ep.id.startsWith("kzmi_")) ep.id else ep.url)
+                onOpenKazumiDetail(
+                    KazumiVodItem(
+                        id = subjectId,
+                        title = ep.title,
+                        detailUrl = KazumiService.detailUrl(subjectId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "girigiri" || ep.id.startsWith("giri_") || combinedHint.contains("girigiri") -> {
+                val vodId = GirigiriService.extractVodId(if (ep.id.startsWith("giri_")) ep.id else ep.url)
+                onOpenGirigiriDetail(
+                    GirigiriVodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = GirigiriService.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "kkys20" || ep.id.startsWith("kkys_") || combinedHint.contains("kkys20") || combinedHint.contains("kkys_") -> {
+                val vodId = Kkys20Service.extractVodId(if (ep.id.startsWith("kkys_")) ep.id else ep.url)
+                onOpenKkys20Detail(
+                    Kkys20VodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = Kkys20Service.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
+            ep.showId == "huarenok" || ep.id.startsWith("hrok_") || combinedHint.contains("huarenok") || combinedHint.contains("huavod") -> {
+                val vodId = HuarenokService.extractVodId(if (ep.id.startsWith("hrok_")) ep.id else ep.url)
+                onOpenHuarenokDetail(
+                    HuarenokVodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = HuarenokService.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
             ep.showId == "nunuyy" || ep.id.startsWith("nnvod_") || combinedHint.contains("nunuyy") -> {
                 val vodId = NunuyyService.extractVodId(if (ep.id.startsWith("nnvod_")) ep.id else ep.url)
                 onOpenNunuyyDetail(

@@ -511,7 +511,12 @@ object Dialogs {
         onSelectDuboku: () -> Unit,
         onSelectKubb: () -> Unit,
         onSelectXiaobao: () -> Unit,
-        onSelectNunuyy: () -> Unit = {}
+        onSelectNunuyy: () -> Unit = {},
+        onSelectHuarenok: () -> Unit = {},
+        onSelectKkys20: () -> Unit = {},
+        onSelectGirigiri: () -> Unit = {},
+        onSelectKazumi: () -> Unit = {},
+        onSelectXifanacg: () -> Unit = {}
     ) {
         val t = SettingsManager.activeTheme
         showThemedDialog(activity, "切換節目頻道 (Channels)", "選擇想觀賞的綜藝節目或影劇專區") { container, dlg ->
@@ -519,52 +524,59 @@ object Dialogs {
                 Triple("🎬 獨播庫", "Duboku · 港劇 / 陸劇", "duboku" to onSelectDuboku),
                 Triple("🎥 酷播", "Kubb TV · 港劇 / 影劇", "kubb" to onSelectKubb),
                 Triple("🍿 小寶影院", "Xiaobao TV · 港劇 / 影劇", "xiaobao" to onSelectXiaobao),
-                Triple("🎞️ 努努影院", "Nunuyy · 電影 / 劇集", "nunuyy" to onSelectNunuyy)
+                Triple("🎞️ 努努影院", "Nunuyy · 電影 / 劇集", "nunuyy" to onSelectNunuyy),
+                Triple("🏮 華人影院", "HuarenOK · 4K 電影 / 劇集", "huarenok" to onSelectHuarenok),
+                Triple("🍫 可可影視", "Kkys20 · 多線路影劇", "kkys20" to onSelectKkys20),
+                Triple("🌸 GiriGiri愛", "GiriGiri · 日番 / 劇場版", "girigiri" to onSelectGirigiri),
+                Triple("🍙 Kazumi", "Bangumi · 多源番劇聚合", "kazumi" to onSelectKazumi),
+                Triple("🍜 稀飯動漫", "XifanACG · 新番 / 舊番", "xifanacg" to onSelectXifanacg)
             )
-            val portalRow = LinearLayout(activity).apply {
-                orientation = LinearLayout.HORIZONTAL
-                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                    bottomMargin = dp(activity, 12)
-                }
-            }
-            portals.forEachIndexed { idx, (label, sub, pair) ->
-                val isSelected = activeId == pair.first
-                val card = LinearLayout(activity).apply {
-                    orientation = LinearLayout.VERTICAL
-                    setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
-                    background = TvDrawables.focusableButton(
-                        bgColor = if (isSelected) t.accent else t.surfacePrimary,
-                        borderColor = if (isSelected) t.accent else t.borderDefault,
-                        focusBgColor = t.accent,
-                        focusBorderColor = Color.WHITE,
-                        radiusPx = dpf(activity, 12f)
-                    )
-                    isFocusable = true
-                    isClickable = true
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (idx > 0) marginStart = dp(activity, 8)
-                    }
-                    addView(TextView(activity).apply {
-                        text = label
-                        textSize = 15f
-                        setTypeface(null, Typeface.BOLD)
-                        isDuplicateParentStateEnabled = true
-                        setTextColor(TvDrawables.textColorSelector(if (isSelected) t.onAccent else t.textPrimary, t.onAccent))
-                    })
-                    addView(TextView(activity).apply {
-                        text = sub
-                        textSize = 11f
-                        isDuplicateParentStateEnabled = true
-                        setTextColor(TvDrawables.textColorSelector(if (isSelected) t.onAccent else t.textSecondary, t.onAccent))
-                    })
-                    setOnClickListener {
-                        dlg.dismiss()
-                        pair.second()
+            for (chunk in portals.chunked(3)) {
+                val portalRow = LinearLayout(activity).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                        bottomMargin = dp(activity, 8)
                     }
                 }
-                portalRow.addView(card)
+                chunk.forEachIndexed { idx, (label, sub, pair) ->
+                    val isSelected = activeId == pair.first
+                    val card = LinearLayout(activity).apply {
+                        orientation = LinearLayout.VERTICAL
+                        setPadding(dp(activity, 12), dp(activity, 10), dp(activity, 12), dp(activity, 10))
+                        background = TvDrawables.focusableButton(
+                            bgColor = if (isSelected) t.accent else t.surfacePrimary,
+                            borderColor = if (isSelected) t.accent else t.borderDefault,
+                            focusBgColor = t.accent,
+                            focusBorderColor = Color.WHITE,
+                            radiusPx = dpf(activity, 12f)
+                        )
+                        isFocusable = true
+                        isClickable = true
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (idx > 0) marginStart = dp(activity, 8)
+                        }
+                        addView(TextView(activity).apply {
+                            text = label
+                            textSize = 15f
+                            setTypeface(null, Typeface.BOLD)
+                            isDuplicateParentStateEnabled = true
+                            setTextColor(TvDrawables.textColorSelector(if (isSelected) t.onAccent else t.textPrimary, t.onAccent))
+                        })
+                        addView(TextView(activity).apply {
+                            text = sub
+                            textSize = 11f
+                            isDuplicateParentStateEnabled = true
+                            setTextColor(TvDrawables.textColorSelector(if (isSelected) t.onAccent else t.textSecondary, t.onAccent))
+                        })
+                        setOnClickListener {
+                            dlg.dismiss()
+                            pair.second()
+                        }
+                    }
+                    portalRow.addView(card)
+                }
+                container.addView(portalRow)
             }
-            container.addView(portalRow)
 
             container.addView(TextView(activity).apply {
                 text = "台灣綜藝節目頻道"

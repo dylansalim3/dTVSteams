@@ -60,6 +60,25 @@ object HttpClientProvider {
         }
     }
 
+    suspend fun postJson(
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String> = emptyMap(),
+        timeoutSec: Long = 12L
+    ): Pair<Int, String> = withContext(Dispatchers.IO) {
+        val c = if (timeoutSec == 15L) client else client.newBuilder()
+            .readTimeout(timeoutSec, TimeUnit.SECONDS)
+            .build()
+        val body = jsonBody.toRequestBody("application/json; charset=utf-8".toMediaType())
+        val req = Request.Builder().url(url).post(body).apply {
+            headers.forEach { (k, v) -> header(k, v) }
+        }.build()
+        c.newCall(req).execute().use { resp ->
+            val text = resp.body?.string() ?: ""
+            resp.code to text
+        }
+    }
+
     fun getBytesBlocking(
         url: String,
         headers: Map<String, String> = emptyMap(),

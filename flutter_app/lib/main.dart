@@ -17,10 +17,15 @@ import 'ui/channel_switcher.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
+import 'ui/girigiri_screen.dart';
+import 'ui/huarenok_screen.dart';
+import 'ui/kazumi_screen.dart';
+import 'ui/kkys20_screen.dart';
 import 'ui/kubb_screen.dart';
 import 'ui/nunuyy_screen.dart';
 import 'ui/player_screen.dart';
 import 'ui/xiaobao_screen.dart';
+import 'ui/xifanacg_screen.dart';
 
 export 'ui/episode_card.dart';
 
@@ -182,6 +187,11 @@ class _HomeScreenState extends State<HomeScreen> {
         DefaultHomePage.kubb => const KubbScreen(),
         DefaultHomePage.xiaobao => const XiaobaoScreen(),
         DefaultHomePage.nunuyy => const NunuyyScreen(),
+        DefaultHomePage.huarenok => const HuarenokScreen(),
+        DefaultHomePage.kkys20 => const Kkys20Screen(),
+        DefaultHomePage.girigiri => const GirigiriScreen(),
+        DefaultHomePage.kazumi => const KazumiScreen(),
+        DefaultHomePage.xifanacg => const XifanacgScreen(),
         DefaultHomePage.tvShows => const SizedBox.shrink(),
       };
       Navigator.of(context).push(
@@ -362,6 +372,11 @@ class _HomeScreenState extends State<HomeScreen> {
       onSelectKubb: _openKubb,
       onSelectXiaobao: _openXiaobao,
       onSelectNunuyy: _openNunuyy,
+      onSelectHuarenok: _openHuarenok,
+      onSelectKkys20: _openKkys20,
+      onSelectGirigiri: _openGirigiri,
+      onSelectKazumi: _openKazumi,
+      onSelectXifanacg: _openXifanacg,
     );
   }
 
@@ -503,6 +518,46 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const NunuyyScreen(),
+      ),
+    );
+  }
+
+  void _openHuarenok() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const HuarenokScreen(),
+      ),
+    );
+  }
+
+  void _openKkys20() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const Kkys20Screen(),
+      ),
+    );
+  }
+
+  void _openGirigiri() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const GirigiriScreen(),
+      ),
+    );
+  }
+
+  void _openKazumi() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const KazumiScreen(),
+      ),
+    );
+  }
+
+  void _openXifanacg() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const XifanacgScreen(),
       ),
     );
   }

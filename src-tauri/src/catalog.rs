@@ -8,10 +8,45 @@ use serde::{Deserialize, Serialize};
 
 const USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 const KNOWN_LOCATIONS: &[&str] = &[
-    "台北", "新北", "基隆", "桃園", "新竹", "苗栗", "台中", "彰化", "南投", "雲林",
-    "嘉義", "台南", "高雄", "屏東", "宜蘭", "花蓮", "台東", "澎湖", "金門", "馬祖",
-    "綠島", "蘭嶼", "小琉球", "日本", "韓國", "泰國", "越南", "馬來西亞", "新加坡",
-    "峇里島", "沖繩", "北海道", "東京", "大阪", "京都", "首爾", "曼谷", "關西", "紐西蘭",
+    "台北",
+    "新北",
+    "基隆",
+    "桃園",
+    "新竹",
+    "苗栗",
+    "台中",
+    "彰化",
+    "南投",
+    "雲林",
+    "嘉義",
+    "台南",
+    "高雄",
+    "屏東",
+    "宜蘭",
+    "花蓮",
+    "台東",
+    "澎湖",
+    "金門",
+    "馬祖",
+    "綠島",
+    "蘭嶼",
+    "小琉球",
+    "日本",
+    "韓國",
+    "泰國",
+    "越南",
+    "馬來西亞",
+    "新加坡",
+    "峇里島",
+    "沖繩",
+    "北海道",
+    "東京",
+    "大阪",
+    "京都",
+    "首爾",
+    "曼谷",
+    "關西",
+    "紐西蘭",
 ];
 
 static DATE_REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{4}-\d{2}-\d{2}").unwrap());
@@ -331,7 +366,10 @@ pub fn http_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("Failed to build HTTP client: {}", e))
 }
 
-pub async fn resolve_stream_url_cached(page_url: &str, force_refresh: bool) -> Result<String, String> {
+pub async fn resolve_stream_url_cached(
+    page_url: &str,
+    force_refresh: bool,
+) -> Result<String, String> {
     let key = page_url.trim().to_string();
     if key.is_empty() {
         return Err("Missing pageUrl".to_string());
@@ -408,7 +446,10 @@ pub async fn fetch_channel_page(show_id: String, page: u32) -> Result<ChannelPag
 }
 
 #[tauri::command]
-pub async fn resolve_part_stream(page_url: String, force_refresh: Option<bool>) -> Result<String, String> {
+pub async fn resolve_part_stream(
+    page_url: String,
+    force_refresh: Option<bool>,
+) -> Result<String, String> {
     resolve_stream_url_cached(&page_url, force_refresh.unwrap_or(false)).await
 }
 
@@ -454,7 +495,10 @@ mod tests {
         assert_eq!(eps.len(), 1);
         assert_eq!(eps[0].date, "2026-11-08");
         assert_eq!(eps[0].parts.len(), 3);
-        assert_eq!(eps[0].parts[1].url, "https://srgoideas.com/mr-player-2026-11-08/2/");
+        assert_eq!(
+            eps[0].parts[1].url,
+            "https://srgoideas.com/mr-player-2026-11-08/2/"
+        );
         assert!(eps[0].tags.contains(&"台北".to_string()));
     }
 

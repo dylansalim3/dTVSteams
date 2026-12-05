@@ -127,6 +127,11 @@ Future<void> showUnifiedChannelPicker({
   required VoidCallback onSelectKubb,
   VoidCallback? onSelectXiaobao,
   VoidCallback? onSelectNunuyy,
+  VoidCallback? onSelectHuarenok,
+  VoidCallback? onSelectKkys20,
+  VoidCallback? onSelectGirigiri,
+  VoidCallback? onSelectKazumi,
+  VoidCallback? onSelectXifanacg,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -210,189 +215,175 @@ Future<void> showUnifiedChannelPicker({
                       ),
                     ],
                   ),
-                  const SizedBox(height: AppSpacing.xs + 2),
-                  Text(
-                    '選擇您想觀賞的綜藝節目或影劇專區，各頻道具備獨立清單與快取',
-                    style: AppType.bodyRegular.copyWith(fontSize: 13),
-                  ),
-                  const SizedBox(height: AppSpacing.lg),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _PortalChannelCard(
-                          key: const Key('duboku_entry_button'),
-                          emoji: '🎬',
-                          title: '獨播庫',
-                          subtitle: 'Duboku · 港劇 / 陸劇',
-                          isSelected: activeId == 'duboku',
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            onSelectDuboku();
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: _PortalChannelCard(
-                          key: const Key('kubb_entry_button'),
-                          emoji: '🎥',
-                          title: '酷播',
-                          subtitle: 'Kubb TV · 港劇 / 影劇',
-                          isSelected: activeId == 'kubb',
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            onSelectKubb();
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (onSelectXiaobao != null || onSelectNunuyy != null) ...[
-                    const SizedBox(height: AppSpacing.sm),
-                    Row(
-                      children: [
-                        if (onSelectXiaobao != null)
-                          Expanded(
-                            child: _PortalChannelCard(
-                              key: const Key('xiaobao_entry_button'),
-                              emoji: '🍿',
-                              title: '小寶影院',
-                              subtitle: 'Xiaobao TV · 多線路免廣告',
-                              isSelected: activeId == 'xiaobao',
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                onSelectXiaobao();
-                              },
-                            ),
-                          ),
-                        if (onSelectXiaobao != null && onSelectNunuyy != null)
-                          const SizedBox(width: AppSpacing.sm),
-                        if (onSelectNunuyy != null)
-                          Expanded(
-                            child: _PortalChannelCard(
-                              key: const Key('nunuyy_entry_button'),
-                              emoji: '🎞️',
-                              title: '努努影院',
-                              subtitle: 'Nunuyy · 電影劇集動漫',
-                              isSelected: activeId == 'nunuyy',
-                              onTap: () {
-                                Navigator.pop(ctx);
-                                onSelectNunuyy();
-                              },
-                            ),
-                          ),
-                      ],
-                    ),
-                  ],
-                  const SizedBox(height: AppSpacing.md),
                   Flexible(
                     child: SingleChildScrollView(
                       child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
-                        children: ShowChannels.all.map((ch) {
-                          final isSelected = ch.id == activeId;
-                          return Padding(
-                            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                            child: TvFocusableButton(
-                              key: ValueKey('channel_picker_item_${ch.id}'),
-                              autofocus: isSelected,
-                              focusScale: 1.0,
-                              borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                              onPressed: () {
-                                Navigator.pop(ctx);
-                                onSelectShow(ch);
-                              },
-                              child: Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.lg,
-                                    vertical: AppSpacing.md,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
-                                    borderRadius: BorderRadius.circular(AppRadius.control + 2),
-                                    border: Border.all(
-                                      color: isSelected ? AppColors.accent : AppColors.borderSubtle,
-                                      width: 1,
+                        children: [
+                          const SizedBox(height: AppSpacing.xs + 2),
+                          Text(
+                            '選擇您想觀賞的綜藝節目或影劇專區，各頻道具備獨立清單與快取',
+                            style: AppType.bodyRegular.copyWith(fontSize: 13),
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          ...ShowChannels.all.map((ch) {
+                            final isSelected = ch.id == activeId;
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: AppSpacing.xs + 2),
+                              child: TvFocusableButton(
+                                key: ValueKey('channel_picker_item_${ch.id}'),
+                                autofocus: isSelected,
+                                focusScale: 1.0,
+                                borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                                onPressed: () {
+                                  Navigator.pop(ctx);
+                                  onSelectShow(ch);
+                                },
+                                child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.lg,
+                                      vertical: AppSpacing.sm,
                                     ),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      Container(
-                                        width: 38,
-                                        height: 38,
-                                        clipBehavior: Clip.antiAlias,
-                                        decoration: BoxDecoration(
-                                          color: AppColors.surfacePrimary,
-                                          borderRadius: BorderRadius.circular(AppRadius.control),
-                                          border: Border.all(
-                                            color: isSelected
-                                                ? AppColors.accent.withValues(alpha: 0.55)
-                                                : AppColors.borderSubtle,
-                                          ),
-                                        ),
-                                        child: Image.asset(
-                                          ch.iconAsset,
+                                    decoration: BoxDecoration(
+                                      color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
+                                      borderRadius: BorderRadius.circular(AppRadius.control + 2),
+                                      border: Border.all(
+                                        color: isSelected ? AppColors.accent : AppColors.borderSubtle,
+                                        width: 1,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
                                           width: 38,
                                           height: 38,
-                                          fit: BoxFit.cover,
-                                          errorBuilder: (_, _, _) => Image.asset(
-                                            ShowChannels.defaultThumbAsset,
+                                          clipBehavior: Clip.antiAlias,
+                                          decoration: BoxDecoration(
+                                            color: AppColors.surfacePrimary,
+                                            borderRadius: BorderRadius.circular(AppRadius.control),
+                                            border: Border.all(
+                                              color: isSelected
+                                                  ? AppColors.accent.withValues(alpha: 0.55)
+                                                  : AppColors.borderSubtle,
+                                            ),
+                                          ),
+                                          child: Image.asset(
+                                            ch.iconAsset,
                                             width: 38,
                                             height: 38,
                                             fit: BoxFit.cover,
+                                            errorBuilder: (_, _, _) => Image.asset(
+                                              ShowChannels.defaultThumbAsset,
+                                              width: 38,
+                                              height: 38,
+                                              fit: BoxFit.cover,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(width: AppSpacing.md + 2),
-                                      Expanded(
-                                        child: Column(
-                                          crossAxisAlignment: CrossAxisAlignment.start,
-                                          children: [
-                                            Row(
-                                              children: [
-                                                Flexible(
-                                                  child: Text(
-                                                    ch.name,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: AppType.headlineMedium.copyWith(
-                                                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                                        const SizedBox(width: AppSpacing.md + 2),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      ch.name,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: AppType.headlineMedium.copyWith(
+                                                        fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                                const SizedBox(width: AppSpacing.sm),
-                                                Flexible(
-                                                  child: Text(
-                                                    ch.englishName,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: AppType.caption1Regular.copyWith(
-                                                      color: AppColors.textSecondary,
+                                                  const SizedBox(width: AppSpacing.sm),
+                                                  Flexible(
+                                                    child: Text(
+                                                      ch.englishName,
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: AppType.caption1Regular.copyWith(
+                                                        color: AppColors.textSecondary,
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
-                                              ],
-                                            ),
-                                            const SizedBox(height: 2),
-                                            Text(
-                                              ch.tagline,
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: AppType.caption1Regular.copyWith(
-                                                color: AppColors.textSecondary,
+                                                ],
                                               ),
-                                            ),
-                                          ],
+                                              const SizedBox(height: 2),
+                                              Text(
+                                                ch.tagline,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: AppType.caption1Regular.copyWith(
+                                                  color: AppColors.textSecondary,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
                                         ),
-                                      ),
-                                      if (isSelected)
-                                        Icon(Icons.check_circle_rounded, color: AppColors.accent, size: 20),
+                                        if (isSelected)
+                                          Icon(Icons.check_circle_rounded, color: AppColors.accent, size: 20),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                          }),
+                          const SizedBox(height: AppSpacing.sm),
+                          ...() {
+                            final portals = <(Key, String, String, String, String, VoidCallback)>[
+                              (const Key('duboku_entry_button'), 'duboku', '🎬', '獨播庫', 'Duboku · 港劇 / 陸劇', onSelectDuboku),
+                              (const Key('kubb_entry_button'), 'kubb', '🎥', '酷播', 'Kubb TV · 港劇 / 影劇', onSelectKubb),
+                              if (onSelectXiaobao != null)
+                                (const Key('xiaobao_entry_button'), 'xiaobao', '🍿', '小寶影院', 'Xiaobao TV · 多線路免廣告', onSelectXiaobao),
+                              if (onSelectNunuyy != null)
+                                (const Key('nunuyy_entry_button'), 'nunuyy', '🎞️', '努努影院', 'Nunuyy · 電影劇集動漫', onSelectNunuyy),
+                              if (onSelectHuarenok != null)
+                                (const Key('huarenok_entry_button'), 'huarenok', '🏮', '華人影院', 'HuarenOK · 4K 電影劇集動漫', onSelectHuarenok),
+                              if (onSelectKkys20 != null)
+                                (const Key('kkys20_entry_button'), 'kkys20', '🍫', '可可影視', 'Kkys20 · 電影劇集動漫短劇', onSelectKkys20),
+                              if (onSelectGirigiri != null)
+                                (const Key('girigiri_entry_button'), 'girigiri', '🌸', 'GiriGiri愛', 'GiriGiri · 日番美番劇場版', onSelectGirigiri),
+                              if (onSelectKazumi != null)
+                                (const Key('kazumi_entry_button'), 'kazumi', '🍙', 'Kazumi', 'Bangumi · KazumiRules 多源番劇', onSelectKazumi),
+                              if (onSelectXifanacg != null)
+                                (const Key('xifanacg_entry_button'), 'xifanacg', '🍜', '稀飯動漫', 'XifanACG · 新番舊番劇場版', onSelectXifanacg),
+                            ];
+                            final cols = MediaQuery.of(ctx).size.width >= 390 ? 3 : 2;
+                            final rows = <Widget>[];
+                            for (var i = 0; i < portals.length; i += cols) {
+                              final chunk = portals.skip(i).take(cols).toList();
+                              rows.add(
+                                Padding(
+                                  padding: EdgeInsets.only(bottom: i + cols < portals.length ? AppSpacing.sm : 0),
+                                  child: Row(
+                                    children: [
+                                      for (var c = 0; c < chunk.length; c++) ...[
+                                        if (c > 0) const SizedBox(width: AppSpacing.sm),
+                                        Expanded(
+                                          child: _PortalChannelCard(
+                                            key: chunk[c].$1,
+                                            emoji: chunk[c].$3,
+                                            title: chunk[c].$4,
+                                            subtitle: chunk[c].$5,
+                                            isSelected: activeId == chunk[c].$2,
+                                            onTap: () {
+                                              Navigator.pop(ctx);
+                                              chunk[c].$6();
+                                            },
+                                          ),
+                                        ),
+                                      ],
                                     ],
                                   ),
                                 ),
-                              ),
-                            );
-                        }).toList(),
+                              );
+                            }
+                            return rows;
+                          }(),
+                        ],
                       ),
                     ),
                   ),
@@ -431,8 +422,8 @@ class _PortalChannelCard extends StatelessWidget {
       onPressed: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.md,
-          vertical: AppSpacing.sm + 2,
+          horizontal: AppSpacing.sm + 2,
+          vertical: AppSpacing.sm,
         ),
         decoration: BoxDecoration(
           color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,

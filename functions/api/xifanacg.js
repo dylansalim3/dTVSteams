@@ -1,0 +1,476 @@
+import { handleHlsProxy } from "./duboku.js";
+
+export const XIFANACG_WEB_BASE = "https://next.xifanacg.com";
+export const XIFANACG_API_BASE = "https://api.xifanacg.com";
+export const XIFANACG_ANON_KEY = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA";
+
+const playbackCache = new Map();
+
+const XIFAN_TAGS = [
+  "奇幻",
+  "科幻",
+  "恋爱",
+  "喜剧",
+  "动作",
+  "日常",
+  "校园",
+  "悬疑",
+  "热血",
+  "冒险",
+  "治愈",
+  "异世界",
+  "漫画改",
+  "轻小说改",
+  "原创",
+  "百合",
+  "催泪",
+];
+
+const JSON_CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Range",
+  "Cache-Control": "no-store",
+};
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...JSON_CORS_HEADERS,
+    },
+  });
+}
+
+function errorResponse(message, status = 400) {
+  return jsonResponse({ ok: false, error: String(message || "Unknown error") }, status);
+}
+
+function corsResponse() {
+  return new Response(null, { status: 204, headers: JSON_CORS_HEADERS });
+}
+
+function xifanHeaders(extra = {}) {
+  return {
+    apikey: XIFANACG_ANON_KEY,
+    Authorization: `Bearer ${XIFANACG_ANON_KEY}`,
+    "Content-Type": "application/json",
+    Accept: "application/json",
+    Referer: `${XIFANACG_WEB_BASE}/`,
+    Origin: XIFANACG_WEB_BASE,
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+    ...extra,
+  };
+}
+
+export function extractXifanId(raw) {
+  const clean = String(raw || "").replace(/^xfan_/, "").trim();
+  const match = clean.match(/\/anime\/(\d+)/);
+  if (match) return match[1];
+  const digits = clean.match(/^(\d+)$/);
+  return digits ? digits[1] : clean;
+}
+
+function buildFilterGroups() {
+  const currentYear = new Date().getFullYear();
+  const years = [];
+  for (let y = currentYear; y >= 2010; y -= 1) {
+    years.push({ label: String(y), value: String(y) });
+  }
+  return [
+    {
+      title: "標籤",
+      key: "tag",
+      options: [{ label: "全部", value: "" }].concat(
+        XIFAN_TAGS.map((t) => ({ label: t, value: t })),
+      ),
+    },
+    {
+      title: "形式",
+      key: "format",
+      options: [
+        { label: "全部", value: "" },
+        { label: "TV", value: "tv" },
+        { label: "劇場版", value: "movie" },
+        { label: "OVA", value: "ova" },
+        { label: "其他", value: "other" },
+      ],
+    },
+    {
+      title: "年份",
+      key: "year",
+      options: [{ label: "全部", value: "" }].concat(years),
+    },
+  ];
+}
+
+export function mapXifanAnimeRow(row, fallbackCategory = "") {
+  const id = String(row?.id ?? "").trim();
+  if (!id) return null;
+  const title = String(row?.title || row?.title_original || "").trim();
+  if (!title) return null;
+  const scoreVal = Number(row?.bangumi_score || 0);
+  const currentEp = Number(row?.current_episodes || 0);
+  const totalEp = Number(row?.total_episodes || 0);
+  const status = row?.is_finished
+    ? totalEp > 0
+      ? `全${totalEp}話`
+      : "已完結"
+    : currentEp > 0
+      ? `更新至第${currentEp}話`
+      : totalEp > 0
+        ? `共${totalEp}話`
+        : "";
+  const categoryName =
+    String(row?.anime_type?.name || "").trim() ||
+    fallbackCategory ||
+    String(row?.format || "").toUpperCase();
+  const actors = Array.isArray(row?.actors)
+    ? row.actors.map((a) => String(a || "").trim()).filter(Boolean).join(" / ")
+    : String(row?.actors || "").trim();
+  return {
+    id,
+    title,
+    detailUrl: `${XIFANACG_WEB_BASE}/anime/${id}`,
+    posterUrl: String(row?.cover_url || "").trim(),
+    score: scoreVal > 0 ? scoreVal.toFixed(1) : "",
+    status,
+    actors,
+    director: String(row?.director || "").trim(),
+    categoryName,
+    region: "日本",
+    year: row?.release_year ? String(row.release_year) : "",
+    lang: "",
+    cid: "",
+    overview: String(row?.description || "").trim(),
+  };
+}
+
+async function rpcPost(fnName, body) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+  try {
+    const res = await fetch(`${XIFANACG_API_BASE}/rest/v1/rpc/${fnName}`, {
+      method: "POST",
+      headers: xifanHeaders(),
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      throw new Error(`XifanACG HTTP ${res.status}`);
+    }
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function handleHome() {
+  const [ongoing, hot, movies, finished, usAnime] = await Promise.allSettled([
+    rpcPost("search_animes", {
+      filter_type_id: 1,
+      page_number: 1,
+      items_per_page: 12,
+      sort_by: "updated_at",
+      sort_order: "desc",
+    }),
+    rpcPost("search_animes", {
+      page_number: 1,
+      items_per_page: 12,
+      sort_by: "view_count",
+      sort_order: "desc",
+    }),
+    rpcPost("search_animes", {
+      filter_type_id: 3,
+      page_number: 1,
+      items_per_page: 12,
+      sort_by: "updated_at",
+      sort_order: "desc",
+    }),
+    rpcPost("search_animes", {
+      filter_type_id: 2,
+      page_number: 1,
+      items_per_page: 12,
+      sort_by: "bangumi_score",
+      sort_order: "desc",
+    }),
+    rpcPost("search_animes", {
+      filter_type_id: 4,
+      page_number: 1,
+      items_per_page: 12,
+      sort_by: "updated_at",
+      sort_order: "desc",
+    }),
+  ]);
+
+  const toItems = (res, catName) => {
+    if (res.status !== "fulfilled" || !Array.isArray(res.value)) return [];
+    return res.value.map((r) => mapXifanAnimeRow(r, catName)).filter(Boolean);
+  };
+
+  const sections = [
+    { title: "連載新番", typeId: "1", items: toItems(ongoing, "連載新番") },
+    { title: "熱門排行榜", typeId: "2", items: toItems(hot, "動漫") },
+    { title: "劇場版", typeId: "3", items: toItems(movies, "劇場版") },
+    { title: "高分完結舊番", typeId: "2", items: toItems(finished, "完結舊番") },
+    { title: "美漫精選", typeId: "4", items: toItems(usAnime, "美漫") },
+  ].filter((sec) => sec.items.length > 0);
+
+  return jsonResponse({ ok: true, sections });
+}
+
+async function handleCategory(url) {
+  const rawTypeId = String(url.searchParams.get("typeId") || url.searchParams.get("id") || "1").trim();
+  const page = Math.max(1, Number(url.searchParams.get("page") || "1") || 1);
+  const limit = 24;
+  const sort =
+    String(
+      url.searchParams.get("by") || url.searchParams.get("sort") || "updated_at",
+    ).trim() || "updated_at";
+  const tag = String(url.searchParams.get("tag") || "").trim();
+  const format = String(url.searchParams.get("format") || "").trim();
+  const year = String(url.searchParams.get("year") || "").trim();
+
+  const body = {
+    page_number: page,
+    items_per_page: limit,
+    sort_by: sort,
+    sort_order: "desc",
+  };
+  const numericType = Number(rawTypeId);
+  if (Number.isInteger(numericType) && numericType > 0) {
+    body.filter_type_id = numericType;
+  }
+  if (tag) body.filter_meta_tags = [tag];
+  if (format) body.filter_format = format;
+  if (/^\d{4}$/.test(year)) body.filter_release_year = Number(year);
+
+  const rows = await rpcPost("search_animes", body);
+  const list = Array.isArray(rows) ? rows : [];
+  const items = list.map((r) => mapXifanAnimeRow(r)).filter(Boolean);
+  const totalCount = Number(list[0]?.total_count ?? items.length) || items.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+
+  return jsonResponse({
+    ok: true,
+    items,
+    currentPage: page,
+    totalPages,
+    totalCount,
+    filterGroups: buildFilterGroups(),
+  });
+}
+
+async function handleSearch(url) {
+  const q = String(url.searchParams.get("q") || "").trim();
+  const page = Math.max(1, Number(url.searchParams.get("page") || "1") || 1);
+  if (!q) {
+    return jsonResponse({
+      ok: true,
+      items: [],
+      currentPage: 1,
+      totalPages: 1,
+      totalCount: 0,
+      filterGroups: [],
+    });
+  }
+  const limit = 24;
+  const rows = await rpcPost("search_animes", {
+    search_term: q,
+    page_number: page,
+    items_per_page: limit,
+    sort_by: "view_count",
+    sort_order: "desc",
+  });
+  const list = Array.isArray(rows) ? rows : [];
+  const items = list.map((r) => mapXifanAnimeRow(r)).filter(Boolean);
+  const totalCount = Number(list[0]?.total_count ?? items.length) || items.length;
+  const totalPages = Math.max(1, Math.ceil(totalCount / limit));
+  return jsonResponse({
+    ok: true,
+    items,
+    currentPage: page,
+    totalPages,
+    totalCount,
+    filterGroups: [],
+  });
+}
+
+async function handleDetail(url) {
+  const rawId = String(url.searchParams.get("id") || "").trim();
+  const cleanId = extractXifanId(rawId);
+  if (!cleanId || !/^\d+$/.test(cleanId)) {
+    return errorResponse("Invalid xifanacg id", 400);
+  }
+  const data = await rpcPost("get_anime_detail", { p_id: Number(cleanId) });
+  const anime = data?.anime;
+  if (!anime) {
+    return errorResponse("Anime not found", 404);
+  }
+
+  const mapped = mapXifanAnimeRow(anime);
+  const tags = Array.isArray(anime?.meta_tags)
+    ? anime.meta_tags.slice(0, 5).map((t) => String(t || "").trim()).filter(Boolean).join(" / ")
+    : "";
+
+  const sources = Array.isArray(data?.sources) ? data.sources : [];
+  const sourceGroups = [];
+  for (const src of sources) {
+    const srcId = src?.id;
+    if (!srcId) continue;
+    const name = String(src?.name || src?.code || `線路 ${sourceGroups.length + 1}`).trim();
+    const episodes = [];
+    for (const ep of Array.isArray(src?.episodes) ? src.episodes : []) {
+      if (!ep?.id) continue;
+      const label =
+        String(ep?.title || "").trim() ||
+        (ep?.episode_number ? `第${ep.episode_number}話` : `第${episodes.length + 1}話`);
+      episodes.push({
+        label,
+        playPath: `${ep.id}:${srcId}`,
+        sid: String(srcId),
+        nid: String(ep.id),
+      });
+    }
+    if (episodes.length > 0) {
+      sourceGroups.push({ name, episodes });
+    }
+  }
+
+  const relatedItems = [];
+  const seenRel = new Set([cleanId]);
+  const rawRelated = [
+    ...(Array.isArray(data?.series_seasons) ? data.series_seasons : []),
+    ...(Array.isArray(data?.related) ? data.related : []),
+  ];
+  for (const rel of rawRelated) {
+    const item = mapXifanAnimeRow(rel);
+    if (item && seenRel.add(item.id)) {
+      relatedItems.push(item);
+    }
+  }
+
+  return jsonResponse({
+    ok: true,
+    detail: {
+      id: cleanId,
+      title: mapped?.title || String(anime?.title || cleanId),
+      posterUrl: mapped?.posterUrl || String(anime?.cover_url || ""),
+      score: mapped?.score || "",
+      categoryName: tags || mapped?.categoryName || "動漫",
+      region: "日本",
+      year: mapped?.year || "",
+      updatedAt: String(anime?.release_date || mapped?.status || ""),
+      actors: mapped?.actors || "",
+      director: mapped?.director || "",
+      overview: mapped?.overview || "",
+      sourceGroups,
+      relatedTitle: "系列與相關推薦",
+      relatedItems: relatedItems.slice(0, 12),
+    },
+  });
+}
+
+async function handlePlay(url) {
+  const rawPath = String(url.searchParams.get("path") || "").trim();
+  if (!rawPath) return errorResponse("Missing path parameter", 400);
+  const cleanPath = rawPath.startsWith("xifan:") ? rawPath.slice(6) : rawPath;
+  const [epStr, srcStr] = cleanPath.split(":");
+  const episodeId = Number(epStr);
+  const sourceId = Number(srcStr);
+  if (!Number.isInteger(episodeId) || !Number.isInteger(sourceId) || episodeId <= 0 || sourceId <= 0) {
+    return errorResponse("Invalid xifanacg play path", 400);
+  }
+
+  const cacheKey = `${episodeId}:${sourceId}`;
+  const cached = playbackCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return jsonResponse(cached.payload);
+  }
+
+  const res = await fetch(`${XIFANACG_API_BASE}/functions/v1/issue-web-playback`, {
+    method: "POST",
+    headers: xifanHeaders(),
+    body: JSON.stringify({
+      action: "fallback",
+      episode_id: episodeId,
+      source_id: sourceId,
+    }),
+  });
+  if (res.status === 429) {
+    let retrySec = 60;
+    try {
+      const errJson = await res.json();
+      if (errJson?.retry_after) retrySec = Number(errJson.retry_after) || 60;
+    } catch {}
+    const waitMin = Math.max(1, Math.ceil(retrySec / 60));
+    return errorResponse(
+      `稀飯動漫暫時限流（請約 ${waitMin} 分鐘後再試，或改用 Kazumi / GiriGiri愛）`,
+      429,
+    );
+  }
+  if (!res.ok) {
+    return errorResponse(`XifanACG playback HTTP ${res.status}`, 502);
+  }
+  const data = await res.json();
+  const streamUrl = String(data?.url || "").trim();
+  if (!streamUrl) {
+    return errorResponse("無法取得稀飯動漫播放地址", 404);
+  }
+  const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
+  const referer = `${XIFANACG_WEB_BASE}/`;
+  const proxyAction = isHls ? "hls" : "stream";
+  const lines = Array.isArray(data?.candidates)
+    ? data.candidates
+        .filter((c) => c?.url)
+        .map((c) => {
+          const candUrl = String(c.url).trim();
+          const candIsHls = /\.m3u8(\?|$)/i.test(candUrl);
+          return {
+            site: String(c.source_code || "xifan"),
+            label: String(c.source_name || "稀飯路線"),
+            streamUrl: candUrl,
+            proxyUrl: `/api/xifanacg?action=${candIsHls ? "hls" : "stream"}&url=${encodeURIComponent(candUrl)}&ref=${encodeURIComponent(referer)}`,
+          };
+        })
+    : [];
+
+  const payload = {
+    ok: true,
+    streamUrl,
+    proxyUrl: `/api/xifanacg?action=${proxyAction}&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`,
+    referer,
+    isHls,
+    lines,
+  };
+  const expMs = data?.expires_at ? Date.parse(data.expires_at) : 0;
+  playbackCache.set(cacheKey, {
+    payload,
+    expiresAt: expMs > Date.now() + 30_000 ? expMs - 30_000 : Date.now() + 10 * 60 * 1000,
+  });
+  return jsonResponse(payload);
+}
+
+export async function onRequestOptions() {
+  return corsResponse();
+}
+
+export async function onRequestGet({ request }) {
+  try {
+    const url = new URL(request.url);
+    const action = url.searchParams.get("action") || "home";
+    if (action === "hls" || action === "stream") {
+      return await handleHlsProxy(request, "/api/xifanacg", `${XIFANACG_WEB_BASE}/`);
+    }
+    if (action === "home") return await handleHome();
+    if (action === "category") return await handleCategory(url);
+    if (action === "search") return await handleSearch(url);
+    if (action === "detail") return await handleDetail(url);
+    if (action === "play") return await handlePlay(url);
+    return errorResponse("Invalid action parameter", 400);
+  } catch (error) {
+    return errorResponse(error?.message || "XifanACG proxy error", 502);
+  }
+}

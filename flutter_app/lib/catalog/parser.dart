@@ -261,6 +261,11 @@ class CatalogParser {
     if (lower.contains('kubb') || s.contains('酷播')) return 'kubb';
     if (lower.contains('xbtv') || lower.contains('xiaobao') || s.contains('小寶影院')) return 'xiaobao';
     if (lower.contains('nnvod') || lower.contains('nunuyy') || s.contains('努努影院')) return 'nunuyy';
+    if (lower.contains('hrok_') || lower.contains('huarenok') || lower.contains('huavod') || s.contains('華人影院') || s.contains('华人影院')) return 'huarenok';
+    if (lower.contains('kkys_') || lower.contains('kkys20') || lower.contains('kekys') || s.contains('可可影視') || s.contains('可可影视')) return 'kkys20';
+    if (lower.contains('giri_') || lower.contains('girigiri') || s.contains('ギリギリ')) return 'girigiri';
+    if (lower.contains('kzmi_') || lower.contains('kazumi') || lower.contains('bgm.tv')) return 'kazumi';
+    if (lower.contains('xfan_') || lower.contains('xifanacg') || s.contains('稀飯') || s.contains('稀饭')) return 'xifanacg';
     return '';
   }
 
@@ -280,6 +285,11 @@ class CatalogParser {
     if (lower.contains('kubb') || s.contains('酷播')) return '酷播';
     if (lower.contains('xbtv') || lower.contains('xiaobao') || s.contains('小寶影院')) return '小寶影院';
     if (lower.contains('nnvod') || lower.contains('nunuyy') || s.contains('努努影院')) return '努努影院';
+    if (lower.contains('hrok_') || lower.contains('huarenok') || lower.contains('huavod') || s.contains('華人影院') || s.contains('华人影院')) return '華人影院';
+    if (lower.contains('kkys_') || lower.contains('kkys20') || lower.contains('kekys') || s.contains('可可影視') || s.contains('可可影视')) return '可可影視';
+    if (lower.contains('giri_') || lower.contains('girigiri') || s.contains('ギリギリ')) return 'GiriGiri愛';
+    if (lower.contains('kzmi_') || lower.contains('kazumi') || lower.contains('bgm.tv')) return 'Kazumi';
+    if (lower.contains('xfan_') || lower.contains('xifanacg') || s.contains('稀飯') || s.contains('稀饭')) return '稀飯動漫';
     return '';
   }
 

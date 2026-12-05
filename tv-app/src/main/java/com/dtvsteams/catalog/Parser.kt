@@ -71,6 +71,11 @@ object Parser {
             lower.contains("kubb") || s.contains("酷播") -> "kubb"
             lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "xiaobao"
             lower.contains("nnvod") || lower.contains("nunuyy") || s.contains("努努影院") -> "nunuyy"
+            lower.contains("hrok_") || lower.contains("huarenok") || lower.contains("huavod") || s.contains("華人影院") || s.contains("华人影院") -> "huarenok"
+            lower.contains("kkys_") || lower.contains("kkys20") || s.contains("可可影院") || s.contains("可可影視") || s.contains("可可影视") -> "kkys20"
+            lower.contains("giri_") || lower.contains("girigiri") || s.contains("ギリギリ") -> "girigiri"
+            lower.contains("kzmi_") || lower.contains("kazumi") || lower.contains("bgm.tv") -> "kazumi"
+            lower.contains("xfan_") || lower.contains("xifanacg") || s.contains("稀飯") || s.contains("稀饭") -> "xifanacg"
             else -> ""
         }
     }
@@ -88,6 +93,11 @@ object Parser {
             lower.contains("kubb") || s.contains("酷播") -> "酷播"
             lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "小寶影院"
             lower.contains("nnvod") || lower.contains("nunuyy") || s.contains("努努影院") -> "努努影院"
+            lower.contains("hrok_") || lower.contains("huarenok") || lower.contains("huavod") || s.contains("華人影院") || s.contains("华人影院") -> "華人影院"
+            lower.contains("kkys_") || lower.contains("kkys20") || s.contains("可可影院") || s.contains("可可影視") || s.contains("可可影视") -> "可可影視"
+            lower.contains("giri_") || lower.contains("girigiri") || s.contains("ギリギリ") -> "GiriGiri愛"
+            lower.contains("kzmi_") || lower.contains("kazumi") || lower.contains("bgm.tv") -> "Kazumi"
+            lower.contains("xfan_") || lower.contains("xifanacg") || s.contains("稀飯") || s.contains("稀饭") -> "稀飯動漫"
             else -> ""
         }
     }

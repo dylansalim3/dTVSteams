@@ -43,6 +43,7 @@ import {
   PortalVodItem,
   buildDesktopHlsProxyUrl,
   buildDesktopMediaUrl,
+  buildDesktopStreamProxyUrl,
   desktopCancelDownload,
   desktopDeleteDownload,
   desktopEnqueueDownloads,
@@ -50,6 +51,18 @@ import {
   desktopFetchDubokuDetail,
   desktopFetchDubokuHome,
   desktopFetchDubokuUpdates,
+  desktopFetchGirigiriCategory,
+  desktopFetchGirigiriDetail,
+  desktopFetchGirigiriHome,
+  desktopFetchHuarenokCategory,
+  desktopFetchHuarenokDetail,
+  desktopFetchHuarenokHome,
+  desktopFetchKazumiCategory,
+  desktopFetchKazumiDetail,
+  desktopFetchKazumiHome,
+  desktopFetchKkys20Category,
+  desktopFetchKkys20Detail,
+  desktopFetchKkys20Home,
   desktopFetchKubbCategory,
   desktopFetchKubbConditions,
   desktopFetchKubbDetail,
@@ -61,14 +74,27 @@ import {
   desktopFetchXiaobaoDetail,
   desktopFetchXiaobaoHome,
   desktopFetchXiaobaoUpdates,
+  desktopFetchXifanacgCategory,
+  desktopFetchXifanacgDetail,
+  desktopFetchXifanacgHome,
   desktopResolveDubokuPlay,
+  desktopResolveGirigiriPlay,
+  desktopResolveHuarenokPlay,
+  desktopResolveKazumiPlay,
+  desktopResolveKkys20Play,
   desktopResolveKubbPlay,
   desktopResolveNunuyyPlay,
   desktopResolveXiaobaoPlay,
+  desktopResolveXifanacgPlay,
   desktopSearchDuboku,
+  desktopSearchGirigiri,
+  desktopSearchHuarenok,
+  desktopSearchKazumi,
+  desktopSearchKkys20,
   desktopSearchKubb,
   desktopSearchNunuyy,
   desktopSearchXiaobao,
+  desktopSearchXifanacg,
   desktopUpsertHistory,
 } from "./platform.js";
 import {
@@ -162,6 +188,79 @@ const NUNUYY_SORT_OPTIONS = [
   { label: "評分", value: "rating" },
 ];
 
+const HUARENOK_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "精選" },
+  { id: "1", label: "電影" },
+  { id: "2", label: "電視劇" },
+  { id: "3", label: "綜藝" },
+  { id: "4", label: "動漫" },
+  { id: "5", label: "短劇" },
+  { id: "42", label: "紀錄片" },
+];
+
+const KKYS20_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "首頁" },
+  { id: "1", label: "電影" },
+  { id: "2", label: "連續劇" },
+  { id: "3", label: "動漫" },
+  { id: "4", label: "綜藝紀錄" },
+  { id: "6", label: "短劇" },
+  { id: "new", label: "今日更新" },
+];
+
+const KKYS20_SORT_OPTIONS = [{ label: "最新", value: "" }];
+
+const GIRIGIRI_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "精選" },
+  { id: "2", label: "日番" },
+  { id: "3", label: "美番" },
+  { id: "21", label: "劇場版" },
+  { id: "20", label: "真人番劇" },
+  { id: "24", label: "BD副音軌" },
+  { id: "26", label: "演唱會及其他" },
+];
+
+const GIRIGIRI_SORT_OPTIONS = [
+  { label: "最新", value: "" },
+  { label: "最熱", value: "hits" },
+  { label: "評分", value: "score" },
+];
+
+const KAZUMI_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "精選" },
+  { id: "calendar", label: "新番時間表" },
+  { id: "tv", label: "TV 動畫" },
+  { id: "movie", label: "劇場版" },
+  { id: "ova", label: "OVA" },
+];
+
+const KAZUMI_SORT_OPTIONS = [
+  { label: "最熱", value: "heat" },
+  { label: "評分", value: "rank" },
+  { label: "最新", value: "match" },
+];
+
+const XIFANACG_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "精選" },
+  { id: "1", label: "連載新番" },
+  { id: "2", label: "完結舊番" },
+  { id: "3", label: "劇場版" },
+  { id: "4", label: "美漫" },
+];
+
+const XIFANACG_SORT_OPTIONS = [
+  { label: "最新", value: "updated_at" },
+  { label: "最熱", value: "view_count" },
+  { label: "評分", value: "bangumi_score" },
+  { label: "首播", value: "release_date" },
+];
+
+const HUARENOK_SORT_OPTIONS = [
+  { label: "最新", value: "time" },
+  { label: "最熱", value: "hits" },
+  { label: "評分", value: "score" },
+];
+
 export interface PortalVodNavigationTarget {
   vodId: string;
   partIndex?: number;
@@ -250,6 +349,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const isKubb = mode === "kubb";
   const isXiaobao = mode === "xiaobao";
   const isNunuyy = mode === "nunuyy";
+  const isHuarenok = mode === "huarenok";
+  const isKkys20 = mode === "kkys20";
+  const isGirigiri = mode === "girigiri";
+  const isKazumi = mode === "kazumi";
+  const isXifanacg = mode === "xifanacg";
   const portalName = PORTAL_STORAGE_KEYS[mode].label;
 
   const categories = isDuboku
@@ -258,14 +362,34 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       ? KUBB_CATEGORIES
       : isXiaobao
         ? XIAOBAO_CATEGORIES
-        : NUNUYY_CATEGORIES;
+        : isNunuyy
+          ? NUNUYY_CATEGORIES
+          : isKkys20
+            ? KKYS20_CATEGORIES
+            : isGirigiri
+              ? GIRIGIRI_CATEGORIES
+              : isKazumi
+                ? KAZUMI_CATEGORIES
+                : isXifanacg
+                  ? XIFANACG_CATEGORIES
+                  : HUARENOK_CATEGORIES;
   const sortOptions = isDuboku
     ? DUBOKU_SORT_OPTIONS
     : isKubb
       ? KUBB_SORT_OPTIONS
       : isXiaobao
         ? XIAOBAO_SORT_OPTIONS
-        : NUNUYY_SORT_OPTIONS;
+        : isNunuyy
+          ? NUNUYY_SORT_OPTIONS
+          : isKkys20
+            ? KKYS20_SORT_OPTIONS
+            : isGirigiri
+              ? GIRIGIRI_SORT_OPTIONS
+              : isKazumi
+                ? KAZUMI_SORT_OPTIONS
+                : isXifanacg
+                  ? XIFANACG_SORT_OPTIONS
+                  : HUARENOK_SORT_OPTIONS;
 
   const searchStorageKey = PORTAL_STORAGE_KEYS[mode].search;
   const favStorageKey = PORTAL_STORAGE_KEYS[mode].fav;
@@ -311,10 +435,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>("");
   const [resolvedAlternateUrl, setResolvedAlternateUrl] = useState<string>("");
   const [nunuyyLines, setNunuyyLines] = useState<
-    Array<{ site: string; label: string; streamUrl: string; proxyUrl: string }>
+    Array<{ site: string; label: string; streamUrl?: string; proxyUrl?: string; playPath?: string }>
   >([]);
   const [activeNunuyyLineIdx, setActiveNunuyyLineIdx] = useState<number>(0);
   const [isResolvingStream, setIsResolvingStream] = useState<boolean>(false);
+  const [huarenokCountdownSec, setHuarenokCountdownSec] = useState<number>(0);
   const [streamError, setStreamError] = useState<string | null>(null);
 
   // Favorites & Batch Download / Delete Sheets
@@ -340,6 +465,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const showToast = useCallback((msg: string) => {
     setStatusBanner(msg);
   }, []);
+
 
   useEffect(() => {
     if (!statusBanner) return;
@@ -381,7 +507,17 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 ? await desktopSearchKubb(query, page)
                 : isXiaobao
                   ? await desktopSearchXiaobao(query, page)
-                  : await desktopSearchNunuyy(query, page)
+                  : isNunuyy
+                    ? await desktopSearchNunuyy(query, page)
+                    : isKkys20
+                      ? await desktopSearchKkys20(query, page)
+                      : isGirigiri
+                        ? await desktopSearchGirigiri(query, page)
+                        : isKazumi
+                          ? await desktopSearchKazumi(query, page)
+                          : isXifanacg
+                            ? await desktopSearchXifanacg(query, page)
+                            : await desktopSearchHuarenok(query, page)
             : await fetchJson(
                 `/api/${mode}?action=search&q=${encodeURIComponent(query)}&page=${page}`,
               );
@@ -421,6 +557,36 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           const secs = desktopRuntime
             ? await desktopFetchNunuyyHome()
             : (await fetchJson("/api/nunuyy?action=home")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isKkys20 && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchKkys20Home()
+            : (await fetchJson("/api/kkys20?action=home")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isGirigiri && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchGirigiriHome()
+            : (await fetchJson("/api/girigiri?action=home")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isKazumi && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchKazumiHome()
+            : (await fetchJson("/api/kazumi?action=home")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isXifanacg && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchXifanacgHome()
+            : (await fetchJson("/api/xifanacg?action=home")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isHuarenok && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchHuarenokHome()
+            : (await fetchJson("/api/huarenok?action=home")).sections || [];
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isDuboku) {
@@ -510,6 +676,135 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
             setFilterGroups(res.filterGroups);
           }
+        } else if (isKkys20) {
+          const res = desktopRuntime
+            ? await desktopFetchKkys20Category({ typeId: catId, page })
+            : await fetchJson(
+                `/api/kkys20?${new URLSearchParams({
+                  action: "category",
+                  typeId: catId,
+                  page: String(page),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
+        } else if (isGirigiri) {
+          const typeId = catId && catId !== "home" ? catId : "2";
+          const res = desktopRuntime
+            ? await desktopFetchGirigiriCategory({
+                typeId,
+                page,
+                vodClass: f.class || "",
+                area: f.area || "",
+                year: f.year || "",
+                lang: f.lang || "",
+                version: f.version || "",
+                state: f.state || "",
+                by: sort || "",
+              })
+            : await fetchJson(
+                `/api/girigiri?${new URLSearchParams({
+                  action: "category",
+                  typeId,
+                  page: String(page),
+                  ...(sort ? { by: sort } : {}),
+                  ...(f.class ? { class: f.class } : {}),
+                  ...(f.area ? { area: f.area } : {}),
+                  ...(f.year ? { year: f.year } : {}),
+                  ...(f.lang ? { lang: f.lang } : {}),
+                  ...(f.version ? { version: f.version } : {}),
+                  ...(f.state ? { state: f.state } : {}),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
+        } else if (isKazumi) {
+          const typeId = catId && catId !== "home" ? catId : "tv";
+          const res = desktopRuntime
+            ? await desktopFetchKazumiCategory({
+                typeId,
+                page,
+                tag: f.tag || "",
+                year: f.year || "",
+                by: sort || "heat",
+              })
+            : await fetchJson(
+                `/api/kazumi?${new URLSearchParams({
+                  action: "category",
+                  typeId,
+                  page: String(page),
+                  ...(sort ? { by: sort } : {}),
+                  ...(f.tag ? { tag: f.tag } : {}),
+                  ...(f.year ? { year: f.year } : {}),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
+        } else if (isXifanacg) {
+          const typeId = catId && catId !== "home" ? catId : "1";
+          const res = desktopRuntime
+            ? await desktopFetchXifanacgCategory({
+                typeId,
+                page,
+                tag: f.tag || "",
+                format: f.format || "",
+                year: f.year || "",
+                by: sort || "updated_at",
+              })
+            : await fetchJson(
+                `/api/xifanacg?${new URLSearchParams({
+                  action: "category",
+                  typeId,
+                  page: String(page),
+                  ...(sort ? { by: sort } : {}),
+                  ...(f.tag ? { tag: f.tag } : {}),
+                  ...(f.format ? { format: f.format } : {}),
+                  ...(f.year ? { year: f.year } : {}),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
+        } else if (isHuarenok) {
+          const typeId = catId && catId !== "home" ? catId : "1";
+          const res = desktopRuntime
+            ? await desktopFetchHuarenokCategory({
+                typeId,
+                page,
+                subtype: f.subtype || "",
+                area: f.area || "",
+                year: f.year || "",
+                lang: f.lang || "",
+                by: sort || "time",
+              })
+            : await fetchJson(
+                `/api/huarenok?${new URLSearchParams({
+                  action: "category",
+                  type: typeId,
+                  page: String(page),
+                  by: sort || "time",
+                  ...(f.subtype ? { subtype: f.subtype } : {}),
+                  ...(f.area ? { area: f.area } : {}),
+                  ...(f.year ? { year: f.year } : {}),
+                  ...(f.lang ? { lang: f.lang } : {}),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
         } else {
           // Kubb category
           const [res, conds] = await Promise.all([
@@ -570,9 +865,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       filterGroups,
       filters,
       isDuboku,
+      isGirigiri,
+      isHuarenok,
+      isKazumi,
+      isKkys20,
       isKubb,
       isNunuyy,
       isXiaobao,
+      isXifanacg,
       mode,
       sortBy,
     ],
@@ -674,16 +974,36 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     }
   }, [mode, navigate, routerLocation.state]);
 
+  useEffect(() => {
+    if (!isResolvingStream || !isHuarenok) {
+      setHuarenokCountdownSec(0);
+      return;
+    }
+    setHuarenokCountdownSec(20);
+    const id = setInterval(() => {
+      setHuarenokCountdownSec((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [isResolvingStream, isHuarenok]);
+
   const resolveAndPlayEpisode = useCallback(
     async (
       detail: PortalVodDetail,
       groupIdx: number,
       epIdx: number,
       preferredLineSite?: string,
+      overridePlayPath?: string,
+      autoSkip = 0,
     ) => {
       const group = detail.sourceGroups[groupIdx] || detail.sourceGroups[0];
       const ep = group?.episodes[epIdx];
       if (!ep) return;
+
+      const effectiveEpPath =
+        overridePlayPath ||
+        (isHuarenok && preferredLineSite && preferredLineSite.startsWith("sid_")
+          ? ep.playPath.replace(/^(\d+)-\d+(-\d+)$/, `$1-${preferredLineSite.slice(4)}$2`)
+          : ep.playPath);
 
       const reqId = ++playRequestSeqRef.current;
       setSelectedGroupIdx(groupIdx);
@@ -720,32 +1040,72 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       try {
         if (desktopRuntime) {
           const playRes = isDuboku
-            ? await desktopResolveDubokuPlay(ep.playPath)
+            ? await desktopResolveDubokuPlay(effectiveEpPath)
             : isKubb
-              ? await desktopResolveKubbPlay(ep.playPath)
+              ? await desktopResolveKubbPlay(effectiveEpPath)
               : isXiaobao
-                ? await desktopResolveXiaobaoPlay(ep.playPath)
-                : await desktopResolveNunuyyPlay(ep.playPath);
+                ? await desktopResolveXiaobaoPlay(effectiveEpPath)
+                : isNunuyy
+                  ? await desktopResolveNunuyyPlay(effectiveEpPath)
+                  : isKkys20
+                    ? await desktopResolveKkys20Play(effectiveEpPath)
+                    : isGirigiri
+                      ? await desktopResolveGirigiriPlay(effectiveEpPath)
+                      : isKazumi
+                        ? await desktopResolveKazumiPlay(effectiveEpPath)
+                        : isXifanacg
+                          ? await desktopResolveXifanacgPlay(effectiveEpPath)
+                          : await desktopResolveHuarenokPlay(effectiveEpPath);
           if (playRequestSeqRef.current !== reqId) return;
+          const rawDesktopLines = Array.isArray(playRes.lines) ? playRes.lines : [];
+          setNunuyyLines(isHuarenok ? rawDesktopLines : []);
+          if (isHuarenok && rawDesktopLines.length > 0) {
+            const idx = preferredLineSite
+              ? Math.max(0, rawDesktopLines.findIndex((l) => l.site === preferredLineSite))
+              : 0;
+            setActiveNunuyyLineIdx(idx);
+          }
           const url = playRes.isHls
             ? buildDesktopHlsProxyUrl(desktopMediaPort, playRes.streamUrl, playRes.referer)
-            : playRes.streamUrl;
+            : (isKazumi || isXifanacg) && desktopMediaPort > 0
+              ? buildDesktopStreamProxyUrl(desktopMediaPort, playRes.streamUrl, playRes.referer)
+              : playRes.streamUrl;
           setResolvedStreamUrl(url);
         } else {
           const data = await fetchJson(
-            `/api/${mode}?action=play&path=${encodeURIComponent(ep.playPath)}`,
+            `/api/${mode}?action=play&path=${encodeURIComponent(effectiveEpPath)}`,
           );
           if (playRequestSeqRef.current !== reqId) return;
-          // Xiaobao & Nunuyy CDNs support direct browser CORS (ACAO=*) while blocking Cloudflare Worker IPs;
-          // Kubb CDN rejects non-kubb.tv browser Origins (HTTP 520) and Duboku CDN lacks ACAO directly,
-          // so Kubb & Duboku route through the same-origin /api/<mode>?action=hls proxy first.
-          const rawLines: Array<{ site: string; label: string; streamUrl: string; proxyUrl: string }> =
-            Array.isArray(data.lines) ? data.lines : [];
-          setNunuyyLines(isNunuyy ? rawLines : []);
+          // kkys20's default 4K line is APP-only (no stream). Auto-advance to the
+          // next source group so playback starts fast instead of stalling. The
+          // `autoSkip` counter is threaded through the recursion so it stops
+          // after trying every line exactly once.
+          if (isKkys20 && (!data.ok || !data.streamUrl)) {
+            const nextGroupIdx = groupIdx + 1;
+            const nextSkip = autoSkip + 1;
+            if (nextGroupIdx < detail.sourceGroups.length && nextSkip < detail.sourceGroups.length) {
+              const nextGroup = detail.sourceGroups[nextGroupIdx];
+              const nextEpIdx = Math.min(epIdx, Math.max(0, (nextGroup?.episodes.length || 1) - 1));
+              showToast(`此線路僅限 APP，已自動切換：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`);
+              void resolveAndPlayEpisode(detail, nextGroupIdx, nextEpIdx, undefined, undefined, nextSkip);
+              return;
+            }
+            throw new Error(data.error || "此影片所有線路目前無法播放");
+          }
+          // Xiaobao, Nunuyy, HuarenOK and KKYS20 CDNs support direct browser CORS (ACAO=*) while keeping
+          // same-origin /api/<mode>?action=hls proxy as fallback; Kubb & Duboku proxy first.
+          const rawLines: Array<{
+            site: string;
+            label: string;
+            streamUrl?: string;
+            proxyUrl?: string;
+            playPath?: string;
+          }> = Array.isArray(data.lines) ? data.lines : [];
+          setNunuyyLines(isNunuyy || isHuarenok ? rawLines : []);
 
           let chosenIdx = 0;
           const forcedIdx =
-            isNunuyy && preferredLineSite
+            (isNunuyy || isHuarenok) && preferredLineSite
               ? rawLines.findIndex((l) => l.site === preferredLineSite)
               : -1;
           if (forcedIdx >= 0) {
@@ -757,7 +1117,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             try {
               const raceWin = Promise.any(
                 topCandidates.map(async (line, idx) => {
-                  const res = await fetch(line.streamUrl, { signal: ctrl?.signal });
+                  const res = await fetch(line.streamUrl || "", { signal: ctrl?.signal });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   const txt = await res.text();
                   if (!txt.includes("#EXTM3U")) throw new Error("Not M3U8");
@@ -783,9 +1143,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               : null;
 
           const effectiveStreamUrl = chosenLine?.streamUrl || data.streamUrl || "";
-          const effectiveProxyUrl = chosenLine?.proxyUrl || data.proxyUrl || "";
+          const effectiveProxyUrl = chosenLine?.proxyUrl || data.proxyUrl || data.fallbackStreamUrl || "";
           const preferDirect =
-            (isXiaobao || isNunuyy) &&
+            (isXiaobao || isNunuyy || isHuarenok || isKkys20 || isGirigiri || ((isKazumi || isXifanacg) && data.isHls !== false)) &&
             typeof effectiveStreamUrl === "string" &&
             effectiveStreamUrl.startsWith("http");
           const primary = preferDirect
@@ -809,7 +1169,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         }
       }
     },
-    [desktopDownloads, desktopMediaPort, desktopRuntime, fetchJson, isDuboku, isKubb, isNunuyy, isXiaobao, mode],
+    [desktopDownloads, desktopMediaPort, desktopRuntime, fetchJson, isDuboku, isGirigiri, isHuarenok, isKazumi, isKkys20, isKubb, isNunuyy, isXiaobao, isXifanacg, mode],
   );
 
   const fetchVodDetail = useCallback(
@@ -834,7 +1194,17 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               ? await desktopFetchKubbDetail(vodId)
               : isXiaobao
                 ? await desktopFetchXiaobaoDetail(vodId)
-                : await desktopFetchNunuyyDetail(vodId)
+                : isNunuyy
+                  ? await desktopFetchNunuyyDetail(vodId)
+                  : isKkys20
+                    ? await desktopFetchKkys20Detail(vodId)
+                    : isGirigiri
+                      ? await desktopFetchGirigiriDetail(vodId)
+                      : isKazumi
+                        ? await desktopFetchKazumiDetail(vodId)
+                        : isXifanacg
+                          ? await desktopFetchXifanacgDetail(vodId)
+                          : await desktopFetchHuarenokDetail(vodId)
           : (
               await fetchJson(
                 `/api/${mode}?action=detail&id=${encodeURIComponent(vodId)}`,
@@ -867,7 +1237,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         setIsLoadingDetail(false);
       }
     },
-    [desktopRuntime, fetchJson, isDuboku, isKubb, isXiaobao, mode, resolveAndPlayEpisode, resumeStorageKey],
+    [desktopRuntime, fetchJson, isDuboku, isGirigiri, isHuarenok, isKazumi, isKkys20, isKubb, isNunuyy, isXiaobao, isXifanacg, mode, resolveAndPlayEpisode, resumeStorageKey],
   );
 
   const detailRouteKey = isDetailRoute ? `${mode}:${routeVodId}` : "";
@@ -1106,7 +1476,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                   return;
                 }
                 const fKey = isKubb ? "region" : "area";
-                const catId = isDuboku ? "2" : isKubb ? "0,1,4" : "2";
+                const catId = isDuboku ? "2" : isKubb ? "0,1,4" : isHuarenok ? "1" : "2";
                 navigate(
                   buildPortalCategoryPath(mode, catId, {
                     filters: { [fKey]: detail.region },
@@ -1300,7 +1670,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                   {isResolvingStream ? (
                     <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 text-text-secondary">
                       <span className="text-body-2-medium">
-                        正在解析串流與略過片頭廣告...
+                        {isHuarenok && huarenokCountdownSec > 0
+                          ? `正在解析華人影院片源（伺服器緩衝約 ${huarenokCountdownSec} 秒）...`
+                          : "正在解析串流與略過片頭廣告..."}
                       </span>
                     </div>
                   ) : resolvedStreamUrl ? (
@@ -1394,12 +1766,30 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           : undefined
                       }
                       onSwitchFallbackStream={() => {
-                        if (isNunuyy && nunuyyLines.length > 1) {
+                        if (isHuarenok && nunuyyLines.length > 1) {
+                          const nextIdx = (activeNunuyyLineIdx + 1) % nunuyyLines.length;
+                          const nextLine = nunuyyLines[nextIdx];
+                          setActiveNunuyyLineIdx(nextIdx);
+                          navigateToDetail(selectedDetail.id, {
+                            groupIdx: selectedGroupIdx,
+                            epIdx: selectedEpisodeIdx,
+                            line: nextLine.site,
+                            replace: true,
+                          });
+                          showToast(`正在切換線路：${nextLine.label}`);
+                          void resolveAndPlayEpisode(
+                            selectedDetail,
+                            selectedGroupIdx,
+                            selectedEpisodeIdx,
+                            nextLine.site,
+                            nextLine.playPath,
+                          );
+                        } else if (isNunuyy && nunuyyLines.length > 1) {
                           const nextIdx = (activeNunuyyLineIdx + 1) % nunuyyLines.length;
                           const nextLine = nunuyyLines[nextIdx];
                           setActiveNunuyyLineIdx(nextIdx);
                           setResolvedAlternateUrl(nextLine.proxyUrl || "");
-                          setResolvedStreamUrl(nextLine.streamUrl);
+                          setResolvedStreamUrl(nextLine.streamUrl || "");
                           navigateToDetail(selectedDetail.id, {
                             groupIdx: selectedGroupIdx,
                             epIdx: selectedEpisodeIdx,
@@ -1469,7 +1859,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             groupIdx: selectedGroupIdx,
                             epIdx: nextEpIdx,
                             line:
-                              isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                              (isNunuyy || isHuarenok) && nunuyyLines[activeNunuyyLineIdx]?.site
                                 ? nunuyyLines[activeNunuyyLineIdx].site
                                 : undefined,
                             replace: true,
@@ -1478,7 +1868,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             selectedDetail,
                             selectedGroupIdx,
                             nextEpIdx,
-                            isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                            (isNunuyy || isHuarenok) && nunuyyLines[activeNunuyyLineIdx]?.site
                               ? nunuyyLines[activeNunuyyLineIdx].site
                               : undefined,
                           );
@@ -1546,22 +1936,39 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         {grp.name} ({grp.episodes.length})
                       </button>
                     ))}
-                    {isNunuyy && nunuyyLines.length > 1 &&
+                    {(isNunuyy || isHuarenok) && nunuyyLines.length > 1 &&
                       nunuyyLines.map((line, lIdx) => (
                         <button
                           key={`${line.site}-${lIdx}`}
                           type="button"
                           onClick={() => {
                             setActiveNunuyyLineIdx(lIdx);
-                            setResolvedAlternateUrl(line.proxyUrl || "");
-                            setResolvedStreamUrl(line.streamUrl);
-                            navigateToDetail(selectedDetail.id, {
-                              groupIdx: selectedGroupIdx,
-                              epIdx: selectedEpisodeIdx,
-                              line: line.site,
-                              replace: true,
-                            });
-                            showToast(`已切換播放線路：${line.label}`);
+                            if (isHuarenok) {
+                              navigateToDetail(selectedDetail.id, {
+                                groupIdx: selectedGroupIdx,
+                                epIdx: selectedEpisodeIdx,
+                                line: line.site,
+                                replace: true,
+                              });
+                              showToast(`正在切換線路：${line.label}`);
+                              void resolveAndPlayEpisode(
+                                selectedDetail,
+                                selectedGroupIdx,
+                                selectedEpisodeIdx,
+                                line.site,
+                                line.playPath,
+                              );
+                            } else {
+                              setResolvedAlternateUrl(line.proxyUrl || "");
+                              setResolvedStreamUrl(line.streamUrl || "");
+                              navigateToDetail(selectedDetail.id, {
+                                groupIdx: selectedGroupIdx,
+                                epIdx: selectedEpisodeIdx,
+                                line: line.site,
+                                replace: true,
+                              });
+                              showToast(`已切換播放線路：${line.label}`);
+                            }
                           }}
                           className={cx(
                             "cursor-pointer rounded-full border px-2.5 py-1 text-caption-1-medium transition-colors",
@@ -1612,7 +2019,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           type="button"
                           onClick={() => {
                             const lineSite =
-                              isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                              (isNunuyy || isHuarenok) && nunuyyLines[activeNunuyyLineIdx]?.site
                                 ? nunuyyLines[activeNunuyyLineIdx].site
                                 : undefined;
                             navigateToDetail(selectedDetail.id, {
@@ -1918,7 +2325,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         variant="secondary"
                         size="xs"
                         onClick={() => {
-                          if (isDuboku || isXiaobao || isNunuyy) {
+                          if (isDuboku || isXiaobao || isNunuyy || isHuarenok || isKkys20 || isGirigiri || isKazumi || isXifanacg) {
                             handleSelectCategory(String(sec.typeId));
                           } else {
                             const mapCat: Record<string, string> = {

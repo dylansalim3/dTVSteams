@@ -6,6 +6,9 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:video_player/video_player.dart';
 import '../catalog/parser.dart';
+import '../huarenok/huarenok_service.dart';
+import '../kazumi/kazumi_service.dart';
+import '../kkys20/kkys20_service.dart';
 import '../kubb/kubb_service.dart';
 import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_service.dart';
@@ -1045,6 +1048,26 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           if (nnStream != null && nnStream.isNotEmpty) {
             targetStreamUrl = nnStream;
           }
+        } else if ((part.url.contains('huarenok') || part.url.contains('huavod')) &&
+            part.url.contains('/vodplay/')) {
+          final hrokStream = await HuarenokService().fetchPlayStreamUrl(part.url);
+          if (hrokStream != null && hrokStream.isNotEmpty) {
+            targetStreamUrl = hrokStream;
+          }
+        } else if (part.url.contains('kkys20.com') && part.url.contains('/play/')) {
+          final kkysStream = await Kkys20Service().fetchPlayStreamUrl(part.url);
+          if (kkysStream != null && kkysStream.isNotEmpty) {
+            targetStreamUrl = kkysStream;
+          }
+        } else if (KazumiService.isKazumiPlayUrl(part.url)) {
+          final kzStream = await KazumiService().resolvePlayStreamUrl(part.url);
+          if (kzStream != null && kzStream.isNotEmpty) {
+            targetStreamUrl = kzStream;
+          }
+        } else if (part.url.toLowerCase().contains('.m3u8') ||
+            part.url.toLowerCase().contains('.mp4') ||
+            part.url.contains('girigirilove')) {
+          targetStreamUrl = part.url;
         } else {
           final res = await http.get(
             Uri.parse(part.url),
@@ -1097,6 +1120,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final isNunuyy = (part?.url.contains('nunuyy') ?? false) ||
           targetStreamUrl.contains('nunuyy') ||
           widget.episode.showId == 'nunuyy';
+      final isHuarenok = (part?.url.contains('huarenok') ?? false) ||
+          (part?.url.contains('huavod') ?? false) ||
+          targetStreamUrl.contains('huavod') ||
+          targetStreamUrl.contains('okhuaren') ||
+          widget.episode.showId == 'huarenok';
+      final isKkys20 = (part?.url.contains('kkys20') ?? false) ||
+          targetStreamUrl.contains('kkys20') ||
+          widget.episode.showId == 'kkys20';
+      final isGirigiri = (part?.url.contains('girigirilove') ?? false) ||
+          targetStreamUrl.contains('girigirilove') ||
+          widget.episode.showId == 'girigiri';
+      final isXifan = widget.episode.showId == 'xifanacg' ||
+          (part?.url.startsWith('xifan:') ?? false) ||
+          targetStreamUrl.contains('xifanacg') ||
+          targetStreamUrl.contains('moedot.net') ||
+          targetStreamUrl.contains('xfvod.pro');
       final isDbkk = (part?.url.contains('dbkk.cc') ?? false) ||
           targetStreamUrl.contains('dbkk.cc');
       final isDuboku = isDbkk ||
@@ -1109,14 +1148,27 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               ? 'https://www.xiaobaotv.tv/'
               : (isNunuyy
                   ? 'https://www.nunuyy5.com/'
-                  : (isDbkk
-                      ? 'https://www.dbkk.cc/'
-                      : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))));
+                  : (isHuarenok
+                      ? 'https://huavod.com/'
+                      : (isKkys20
+                          ? Kkys20Service.detailUrl(
+                              Kkys20Service.extractVodId(part?.url ?? widget.episode.url),
+                            )
+                          : (isXifan
+                              ? 'https://next.xifanacg.com/'
+                              : (isGirigiri
+                                  ? 'https://ani.girigirilove.com/'
+                                  : (isDbkk
+                                      ? 'https://www.dbkk.cc/'
+                                      : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))))))));
       final controller = VideoPlayerController.networkUrl(
         uri,
         httpHeaders: {
           'Referer': referer,
           if (isKubb) 'Origin': 'https://www.kubb.tv',
+          if (isKkys20) 'Origin': 'https://www.kkys20.com',
+          if (isGirigiri && !isXifan) 'Origin': 'https://ani.girigirilove.com',
+          if (isXifan) 'Origin': 'https://next.xifanacg.com',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
         videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),

@@ -13,6 +13,11 @@ import 'app_tokens.dart';
 import 'channel_switcher.dart';
 import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
+import 'girigiri_screen.dart';
+import 'huarenok_screen.dart';
+import 'kazumi_screen.dart';
+import 'xifanacg_screen.dart';
+import 'kkys20_screen.dart';
 import 'kubb_screen.dart';
 import 'nunuyy_screen.dart';
 import 'player_screen.dart';
@@ -592,6 +597,31 @@ class _DubokuScreenState extends State<DubokuScreen> {
       onSelectNunuyy: () {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const NunuyyScreen()),
+        );
+      },
+      onSelectHuarenok: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const HuarenokScreen()),
+        );
+      },
+      onSelectKkys20: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const Kkys20Screen()),
+        );
+      },
+      onSelectGirigiri: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const GirigiriScreen()),
+        );
+      },
+      onSelectKazumi: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const KazumiScreen()),
+        );
+      },
+      onSelectXifanacg: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const XifanacgScreen()),
         );
       },
     );

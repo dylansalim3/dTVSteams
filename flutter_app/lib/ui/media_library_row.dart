@@ -9,7 +9,12 @@ enum MediaSourceKind {
   duboku('🎬', '獨播庫'),
   kubb('🎯', '酷播'),
   xiaobao('🍿', '小寶影院'),
-  nunuyy('🎞️', '努努影院');
+  nunuyy('🎞️', '努努影院'),
+  huarenok('🏮', '華人影院'),
+  kkys20('🍫', '可可影視'),
+  girigiri('🌸', 'GiriGiri愛'),
+  kazumi('🍙', 'Kazumi'),
+  xifanacg('🍜', '稀飯動漫');
 
   final String emoji;
   final String label;
@@ -26,6 +31,42 @@ MediaSourceKind detectMediaSource({
   final eid = episodeId.toLowerCase();
   final sname = showName.toLowerCase();
   final lowerUrl = url.toLowerCase();
+  if (sid == 'xifanacg' ||
+      eid.startsWith('xfan_') ||
+      sname.contains('稀飯') ||
+      sname.contains('稀饭') ||
+      lowerUrl.contains('xifanacg')) {
+    return MediaSourceKind.xifanacg;
+  }
+  if (sid == 'kazumi' ||
+      eid.startsWith('kzmi_') ||
+      sname.contains('kazumi') ||
+      lowerUrl.contains('bgm.tv')) {
+    return MediaSourceKind.kazumi;
+  }
+  if (sid == 'girigiri' ||
+      eid.startsWith('giri_') ||
+      sname.contains('girigiri') ||
+      sname.contains('ギリギリ') ||
+      lowerUrl.contains('girigirilove')) {
+    return MediaSourceKind.girigiri;
+  }
+  if (sid == 'kkys20' ||
+      eid.startsWith('kkys_') ||
+      sname.contains('可可') ||
+      lowerUrl.contains('kkys20') ||
+      lowerUrl.contains('kekys')) {
+    return MediaSourceKind.kkys20;
+  }
+  if (sid == 'huarenok' ||
+      eid.startsWith('hrok_') ||
+      sname.contains('華人') ||
+      sname.contains('华人') ||
+      lowerUrl.contains('huarenok') ||
+      lowerUrl.contains('huavod') ||
+      lowerUrl.contains('okhuaren')) {
+    return MediaSourceKind.huarenok;
+  }
   if (sid == 'nunuyy' ||
       eid.startsWith('nnvod_') ||
       sname.contains('努努') ||

@@ -8,6 +8,8 @@ import {
   useNavigate,
 } from "react-router-dom";
 import {
+  RiAddCircleLine,
+  RiAppleLine,
   RiArrowDownLine,
   RiArrowDownSLine,
   RiArrowLeftSLine,
@@ -32,6 +34,7 @@ import {
   RiPauseFill,
   RiPlayFill,
   RiRefreshLine,
+  RiShareForwardLine,
   RiSunLine,
   RiTimerLine,
   RiTv2Line,
@@ -75,6 +78,7 @@ import {
 } from "./download.js";
 import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
 import { AppDownloadPage, PlatformSetupTab } from "./AppDownloadPage.js";
+import { usePwaInstall } from "./usePwaInstall.js";
 import { PortalBrowser, PortalVodNavigationTarget } from "./PortalBrowser.js";
 import {
   APPS_PATH,
@@ -373,6 +377,8 @@ function AppRouterInner() {
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
+  const [showIosInstallGuide, setShowIosInstallGuide] = useState(false);
+  const pwa = usePwaInstall();
   const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>("off");
   const [sleepRemainingSeconds, setSleepRemainingSeconds] = useState<number>(0);
   const [isSleepTimerModalOpen, setIsSleepTimerModalOpen] = useState(false);
@@ -569,6 +575,29 @@ function AppRouterInner() {
     }
   };
 
+  /**
+   * Primary "下載 App" action: install the web app as a PWA where possible.
+   * - Android / desktop Chromium: fire the native one-click install prompt.
+   * - iOS Safari: no programmatic install exists, so show Share → Add to Home
+   *   Screen instructions.
+   * - Anything else / prompt unavailable: fall back to the full download center.
+   */
+  const handleDownloadAppAction = async () => {
+    if (pwa.canPrompt) {
+      const accepted = await pwa.promptInstall();
+      if (accepted) {
+        setDownloadToastNotice("已開始安裝 dTVSteams 網頁 App");
+        return;
+      }
+      // User dismissed the native prompt — still offer the download center.
+    }
+    if (pwa.isIosManual) {
+      setShowIosInstallGuide(true);
+      return;
+    }
+    openDownloadCenterPage();
+  };
+
   const closeDownloadCenterPage = () => {
     navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
   };
@@ -734,7 +763,12 @@ function AppRouterInner() {
             s.defaultHomePage === "duboku" ||
             s.defaultHomePage === "kubb" ||
             s.defaultHomePage === "xiaobao" ||
-            s.defaultHomePage === "nunuyy"
+            s.defaultHomePage === "nunuyy" ||
+            s.defaultHomePage === "huarenok" ||
+            s.defaultHomePage === "kkys20" ||
+            s.defaultHomePage === "girigiri" ||
+            s.defaultHomePage === "kazumi" ||
+            s.defaultHomePage === "xifanacg"
               ? s.defaultHomePage
               : "tv";
           setWebSettings((prev) => ({
@@ -1207,7 +1241,7 @@ function AppRouterInner() {
         map.set(fav.id, fav.poster);
       }
     }
-    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"] as const) {
       try {
         const cfg = PORTAL_STORAGE_KEYS[portal];
         const rawFav = localStorage.getItem(cfg.fav);
@@ -1261,7 +1295,7 @@ function AppRouterInner() {
 
   const handleClearAllUnifiedFavorites = () => {
     handleClearAllFavorites();
-    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"] as const) {
       try {
         localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].fav);
       } catch {}
@@ -1294,7 +1328,7 @@ function AppRouterInner() {
     if (desktopRuntime) {
       void desktopClearHistory().catch(() => {});
     }
-    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"] as const) {
       try {
         localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].resume);
       } catch {}
@@ -1789,7 +1823,17 @@ function AppRouterInner() {
                         ? "🎥"
                         : activePortal === "xiaobao"
                           ? "🍿"
-                          : "🎞️"}
+                          : activePortal === "nunuyy"
+                            ? "🎞️"
+                            : activePortal === "kkys20"
+                              ? "🍫"
+                              : activePortal === "girigiri"
+                                ? "🌸"
+                                : activePortal === "kazumi"
+                                  ? "🍙"
+                                  : activePortal === "xifanacg"
+                                    ? "🍜"
+                                    : "🏮"}
                   </span>
                 )}
                 <span className="truncate text-caption-1-semibold text-text-primary">
@@ -1801,7 +1845,17 @@ function AppRouterInner() {
                         ? "小寶影院"
                         : activePortal === "nunuyy"
                           ? "努努影院"
-                          : currentChannel.name}
+                          : activePortal === "huarenok"
+                            ? "華人影院"
+                            : activePortal === "kkys20"
+                              ? "可可影視"
+                              : activePortal === "girigiri"
+                                ? "GiriGiri愛"
+                                : activePortal === "kazumi"
+                                  ? "Kazumi"
+                                  : activePortal === "xifanacg"
+                                    ? "稀飯動漫"
+                                    : currentChannel.name}
                 </span>
                 <RiArrowDownSLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden="true" />
               </button>
@@ -1866,18 +1920,24 @@ function AppRouterInner() {
                       variant="secondary"
                       size="small"
                       leadingIcon={RiDownloadCloud2Line}
-                      aria-label="下載各平台 App 與安裝教學"
-                      onClick={openDownloadCenterPage}
+                      aria-label={pwa.isStandalone ? "下載各平台 App 與安裝教學" : "安裝或下載 dTVSteams App"}
+                      onClick={handleDownloadAppAction}
                     >
-                      下載 App
+                      {pwa.isStandalone ? "下載 App" : "安裝 App"}
                     </Button>
                   ) : (
                     <IconButton
                       size="small"
                       icon={RiDownloadCloud2Line}
-                      aria-label="下載各平台 App 與安裝教學"
-                      title="下載 App（iOS SideStore / Android TV / 桌面版）"
-                      onClick={openDownloadCenterPage}
+                      aria-label={pwa.isStandalone ? "下載各平台 App 與安裝教學" : "安裝或下載 dTVSteams App"}
+                      title={
+                        pwa.isStandalone
+                          ? "下載 App（iOS SideStore / Android TV / 桌面版）"
+                          : pwa.isIosManual
+                            ? "安裝網頁 App（Safari 分享 → 加入主畫面）"
+                            : "安裝網頁 App 或下載各平台版本"
+                      }
+                      onClick={handleDownloadAppAction}
                     />
                   )}
                   <IconButton
@@ -1911,7 +1971,12 @@ function AppRouterInner() {
         ) : activePortal === "duboku" ||
           activePortal === "kubb" ||
           activePortal === "xiaobao" ||
-          activePortal === "nunuyy" ? (
+          activePortal === "nunuyy" ||
+          activePortal === "huarenok" ||
+          activePortal === "kkys20" ||
+          activePortal === "girigiri" ||
+          activePortal === "kazumi" ||
+          activePortal === "xifanacg" ? (
           <main className="min-h-[60vh]">
             <PortalBrowser
               key={activePortal}
@@ -2582,6 +2647,41 @@ function AppRouterInner() {
                       englishName: "Nunuyy",
                       tagline: "電影 / 劇集 / 綜藝 / 動漫全庫精選",
                     },
+                    {
+                      id: "huarenok" as const,
+                      emoji: "🏮",
+                      name: "華人影院",
+                      englishName: "HuarenOK",
+                      tagline: "4K 超清華語電影 / 劇集 / 短劇 / 綜藝 / 動漫",
+                    },
+                    {
+                      id: "kkys20" as const,
+                      emoji: "🍫",
+                      name: "可可影視",
+                      englishName: "KKYS20",
+                      tagline: "電影 / 劇集 / 綜藝 / 動漫 · 19 條線路秒播",
+                    },
+                    {
+                      id: "girigiri" as const,
+                      emoji: "🌸",
+                      name: "GiriGiri愛",
+                      englishName: "GiriGiri",
+                      tagline: "日番 / 美番 / 劇場版 / 真人番劇高清直連",
+                    },
+                    {
+                      id: "kazumi" as const,
+                      emoji: "🍙",
+                      name: "Kazumi",
+                      englishName: "Kazumi",
+                      tagline: "Bangumi 番劇目錄 + KazumiRules 多源聚合",
+                    },
+                    {
+                      id: "xifanacg" as const,
+                      emoji: "🍜",
+                      name: "稀飯動漫",
+                      englishName: "XifanACG",
+                      tagline: "連載新番 / 完結舊番 / 劇場版高畫質直連",
+                    },
                   ] as const
                 ).map((portal) => {
                   const isSelected = activePortal === portal.id;
@@ -3087,6 +3187,86 @@ function AppRouterInner() {
               onClick={() => setDownloadToastNotice(null)}
             />
           </div>
+        ) : null}
+
+        {/* iOS Safari PWA Install Guide (no programmatic install on iOS) */}
+        {showIosInstallGuide ? (
+          <dialog
+            open
+            aria-modal="true"
+            aria-label="安裝網頁 App 到主畫面"
+            className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
+            onClick={() => setShowIosInstallGuide(false)}
+          >
+            <div
+              className="w-full max-w-sm rounded-3xl border border-border-button-default bg-background-secondary-default p-5 text-text-primary shadow-xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-3 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <RiAppleLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                  <h2 className="text-title-3-semibold text-text-primary">安裝到主畫面</h2>
+                </div>
+                <IconButton
+                  size="small"
+                  icon={RiCloseLine}
+                  aria-label="關閉"
+                  onClick={() => setShowIosInstallGuide(false)}
+                />
+              </div>
+              <p className="text-body-2-regular text-text-secondary">
+                iPhone / iPad 的 Safari 無法一鍵安裝，請依下列步驟加入主畫面後即可像 App 一樣使用（免每 7 天重簽）：
+              </p>
+              <ol className="mt-3 flex flex-col gap-2.5">
+                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
+                    1
+                  </span>
+                  <span className="flex-1">
+                    使用 <b>Safari</b> 開啟本網站（請勿使用 App 內建瀏覽器）。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
+                    2
+                  </span>
+                  <span className="flex-1">
+                    點擊底部工具列的 <b>分享</b> 按鈕{" "}
+                    <RiShareForwardLine className="inline size-4 align-text-bottom" aria-hidden="true" />
+                    。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
+                    3
+                  </span>
+                  <span className="flex-1">
+                    往下捲動並選擇{" "}
+                    <b>
+                      加入主畫面{" "}
+                      <RiAddCircleLine className="inline size-4 align-text-bottom" aria-hidden="true" />
+                    </b>
+                    ，再點右上角「新增」即可。
+                  </span>
+                </li>
+              </ol>
+              <div className="mt-4 flex justify-end gap-2">
+                <Button
+                  variant="secondary"
+                  size="small"
+                  onClick={() => {
+                    setShowIosInstallGuide(false);
+                    openDownloadCenterPage();
+                  }}
+                >
+                  其他安裝方式
+                </Button>
+                <Button variant="primary" size="small" onClick={() => setShowIosInstallGuide(false)}>
+                  知道了
+                </Button>
+              </div>
+            </div>
+          </dialog>
         ) : null}
 
         {/* Shared Destructive Confirmation Dialog (Mobile AlertDialog parity) */}

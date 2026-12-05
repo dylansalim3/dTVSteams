@@ -4,6 +4,14 @@ import '../catalog/parser.dart';
 import '../catalog/show_channel.dart';
 import '../duboku/duboku_models.dart';
 import '../duboku/duboku_service.dart';
+import '../girigiri/girigiri_models.dart';
+import '../girigiri/girigiri_service.dart';
+import '../huarenok/huarenok_models.dart';
+import '../huarenok/huarenok_service.dart';
+import '../kazumi/kazumi_models.dart';
+import '../kazumi/kazumi_service.dart';
+import '../kkys20/kkys20_models.dart';
+import '../kkys20/kkys20_service.dart';
 import '../kubb/kubb_models.dart';
 import '../kubb/kubb_service.dart';
 import '../main.dart';
@@ -11,6 +19,8 @@ import '../nunuyy/nunuyy_models.dart';
 import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_models.dart';
 import '../xiaobao/xiaobao_service.dart';
+import '../xifanacg/xifanacg_models.dart';
+import '../xifanacg/xifanacg_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
 import '../services/playback_history_manager.dart';
@@ -19,7 +29,11 @@ import 'app_tokens.dart';
 import 'delete_selection_sheet.dart';
 import 'duboku_screen.dart';
 import 'favorites_screen.dart';
+import 'girigiri_screen.dart';
 import 'history_screen.dart';
+import 'huarenok_screen.dart';
+import 'kazumi_screen.dart';
+import 'kkys20_screen.dart';
 import 'kubb_screen.dart';
 import 'media_library_row.dart';
 import 'nunuyy_screen.dart';
@@ -27,6 +41,7 @@ import 'player_screen.dart';
 import 'show_channel_icon.dart';
 import 'storage_location_sheet.dart';
 import 'xiaobao_screen.dart';
+import 'xifanacg_screen.dart';
 
 class DownloadsScreen extends StatefulWidget {
   final int initialTabIndex;
@@ -38,6 +53,16 @@ class DownloadsScreen extends StatefulWidget {
   final XiaobaoService? xiaobaoService;
   final bool nunuyyOnly;
   final NunuyyService? nunuyyService;
+  final bool huarenokOnly;
+  final HuarenokService? huarenokService;
+  final bool kkys20Only;
+  final Kkys20Service? kkys20Service;
+  final bool girigiriOnly;
+  final GirigiriService? girigiriService;
+  final bool kazumiOnly;
+  final KazumiService? kazumiService;
+  final bool xifanacgOnly;
+  final XifanacgService? xifanacgService;
 
   const DownloadsScreen({
     super.key,
@@ -50,10 +75,20 @@ class DownloadsScreen extends StatefulWidget {
     this.xiaobaoService,
     this.nunuyyOnly = false,
     this.nunuyyService,
+    this.huarenokOnly = false,
+    this.huarenokService,
+    this.kkys20Only = false,
+    this.kkys20Service,
+    this.girigiriOnly = false,
+    this.girigiriService,
+    this.kazumiOnly = false,
+    this.kazumiService,
+    this.xifanacgOnly = false,
+    this.xifanacgService,
   });
 
   /// Navigates from any unified library item (Downloads, Bookmarks, History) to its
-  /// respective source page (Nunuyy, Xiaobao, Kubb, Duboku, or Normal TV Show).
+  /// respective source page (HuarenOK, Nunuyy, Xiaobao, Kubb, Duboku, or Normal TV Show).
   static void openSourceDetailFromEpisode(
     BuildContext context,
     CatalogEpisode ep, {
@@ -61,9 +96,112 @@ class DownloadsScreen extends StatefulWidget {
     KubbService? kubbService,
     XiaobaoService? xiaobaoService,
     NunuyyService? nunuyyService,
+    HuarenokService? huarenokService,
+    Kkys20Service? kkys20Service,
+    GirigiriService? girigiriService,
+    KazumiService? kazumiService,
+    XifanacgService? xifanacgService,
   }) {
     final combinedHint =
         '${ep.showId} ${ep.id} ${ep.url} ${ep.parts.isNotEmpty ? ep.parts.first.url : ""} ${ep.showName}';
+    if (ep.showId == 'xifanacg' ||
+        ep.id.startsWith('xfan_') ||
+        combinedHint.contains('xifanacg')) {
+      final animeId = XifanacgService.extractAnimeId(ep.id.startsWith('xfan_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XifanacgDetailScreen(
+            service: xifanacgService,
+            item: XifanacgVodItem(
+              id: animeId,
+              title: ep.title,
+              detailUrl: XifanacgService.detailUrl(animeId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'kazumi' ||
+        ep.id.startsWith('kzmi_') ||
+        combinedHint.contains('kazumi') ||
+        combinedHint.contains('bgm.tv')) {
+      final subjectId = KazumiService.extractSubjectId(ep.id.startsWith('kzmi_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => KazumiDetailScreen(
+            service: kazumiService,
+            item: KazumiVodItem(
+              id: subjectId,
+              title: ep.title,
+              detailUrl: KazumiService.detailUrl(subjectId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'girigiri' ||
+        ep.id.startsWith('giri_') ||
+        combinedHint.contains('girigiri')) {
+      final vodId = GirigiriService.extractVodId(ep.id.startsWith('giri_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => GirigiriDetailScreen(
+            service: girigiriService,
+            item: GirigiriVodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: GirigiriService.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'kkys20' ||
+        ep.id.startsWith('kkys_') ||
+        combinedHint.contains('kkys20') ||
+        combinedHint.contains('kekys')) {
+      final vodId = Kkys20Service.extractVodId(ep.id.startsWith('kkys_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => Kkys20DetailScreen(
+            service: kkys20Service,
+            item: Kkys20VodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: Kkys20Service.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (ep.showId == 'huarenok' ||
+        ep.id.startsWith('hrok_') ||
+        combinedHint.contains('huarenok') ||
+        combinedHint.contains('huavod')) {
+      final vodId = HuarenokService.extractVodId(ep.id.startsWith('hrok_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => HuarenokDetailScreen(
+            service: huarenokService,
+            item: HuarenokVodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: HuarenokService.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (ep.showId == 'nunuyy' ||
         ep.id.startsWith('nnvod_') ||
         combinedHint.contains('nunuyy')) {
@@ -160,6 +298,11 @@ class DownloadsScreen extends StatefulWidget {
     KubbService? kubbService,
     XiaobaoService? xiaobaoService,
     NunuyyService? nunuyyService,
+    HuarenokService? huarenokService,
+    Kkys20Service? kkys20Service,
+    GirigiriService? girigiriService,
+    KazumiService? kazumiService,
+    XifanacgService? xifanacgService,
   }) {
     if (rec.episode != null) {
       openSourceDetailFromEpisode(
@@ -169,6 +312,96 @@ class DownloadsScreen extends StatefulWidget {
         kubbService: kubbService,
         xiaobaoService: xiaobaoService,
         nunuyyService: nunuyyService,
+        huarenokService: huarenokService,
+        kkys20Service: kkys20Service,
+        girigiriService: girigiriService,
+        kazumiService: kazumiService,
+        xifanacgService: xifanacgService,
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('xfan_') || rec.showName == '稀飯動漫') {
+      final animeId = XifanacgService.extractAnimeId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => XifanacgDetailScreen(
+            service: xifanacgService,
+            item: XifanacgVodItem(
+              id: animeId,
+              title: rec.effectiveTitle,
+              detailUrl: XifanacgService.detailUrl(animeId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('kzmi_') || rec.showName == 'Kazumi') {
+      final subjectId = KazumiService.extractSubjectId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => KazumiDetailScreen(
+            service: kazumiService,
+            item: KazumiVodItem(
+              id: subjectId,
+              title: rec.effectiveTitle,
+              detailUrl: KazumiService.detailUrl(subjectId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('giri_') || rec.showName == 'GiriGiri愛') {
+      final vodId = GirigiriService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => GirigiriDetailScreen(
+            service: girigiriService,
+            item: GirigiriVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: GirigiriService.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('kkys_') || rec.showName == '可可影視') {
+      final vodId = Kkys20Service.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => Kkys20DetailScreen(
+            service: kkys20Service,
+            item: Kkys20VodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: Kkys20Service.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('hrok_') || rec.showName == '華人影院') {
+      final vodId = HuarenokService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => HuarenokDetailScreen(
+            service: huarenokService,
+            item: HuarenokVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: HuarenokService.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
       );
       return;
     }
@@ -340,6 +573,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       kubbService: widget.kubbService,
       xiaobaoService: widget.xiaobaoService,
       nunuyyService: widget.nunuyyService,
+      huarenokService: widget.huarenokService,
+      kkys20Service: widget.kkys20Service,
     );
   }
 
@@ -351,6 +586,8 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       kubbService: widget.kubbService,
       xiaobaoService: widget.xiaobaoService,
       nunuyyService: widget.nunuyyService,
+      huarenokService: widget.huarenokService,
+      kkys20Service: widget.kkys20Service,
     );
   }
 
@@ -366,7 +603,27 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
   bool _isNunuyyDownload(DownloadItem item) =>
       item.showId == 'nunuyy' || item.episodeId.startsWith('nnvod_');
 
+  bool _isHuarenokDownload(DownloadItem item) =>
+      item.showId == 'huarenok' || item.episodeId.startsWith('hrok_');
+
+  bool _isKkys20Download(DownloadItem item) =>
+      item.showId == 'kkys20' || item.episodeId.startsWith('kkys_');
+
+  bool _isGirigiriDownload(DownloadItem item) =>
+      item.showId == 'girigiri' || item.episodeId.startsWith('giri_');
+
+  bool _isKazumiDownload(DownloadItem item) =>
+      item.showId == 'kazumi' || item.episodeId.startsWith('kzmi_');
+
+  bool _isXifanacgDownload(DownloadItem item) =>
+      item.showId == 'xifanacg' || item.episodeId.startsWith('xfan_');
+
   bool _matchesScope(DownloadItem item) {
+    if (widget.xifanacgOnly) return _isXifanacgDownload(item);
+    if (widget.kazumiOnly) return _isKazumiDownload(item);
+    if (widget.girigiriOnly) return _isGirigiriDownload(item);
+    if (widget.kkys20Only) return _isKkys20Download(item);
+    if (widget.huarenokOnly) return _isHuarenokDownload(item);
     if (widget.nunuyyOnly) return _isNunuyyDownload(item);
     if (widget.xiaobaoOnly) return _isXiaobaoDownload(item);
     if (widget.kubbOnly) return _isKubbDownload(item);
@@ -572,6 +829,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
             kubbService: widget.kubbService,
             xiaobaoService: widget.xiaobaoService,
             nunuyyService: widget.nunuyyService,
+            huarenokService: widget.huarenokService,
+            kkys20Service: widget.kkys20Service,
+            girigiriService: widget.girigiriService,
+            kazumiService: widget.kazumiService,
+            xifanacgService: widget.xifanacgService,
           ),
         ),
       ),
@@ -588,23 +850,43 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
     final failedList = _manager.failedDownloads.where(_matchesScope).toList();
     final allScopeItems = [...activeList, ...queuedList, ...completedList, ...failedList];
     final totalItemCount = allScopeItems.length;
-    final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly || widget.nunuyyOnly;
-    final scopedName = widget.nunuyyOnly
-        ? '努努影院'
-        : (widget.xiaobaoOnly
-            ? '小寶影院'
-            : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : '')));
+    final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly || widget.nunuyyOnly || widget.huarenokOnly || widget.kkys20Only || widget.girigiriOnly || widget.kazumiOnly || widget.xifanacgOnly;
+    final scopedName = widget.xifanacgOnly
+        ? '稀飯動漫'
+        : (widget.kazumiOnly
+            ? 'Kazumi'
+            : (widget.girigiriOnly
+                ? 'GiriGiri愛'
+                : (widget.kkys20Only
+                    ? '可可影視'
+                    : (widget.huarenokOnly
+                        ? '華人影院'
+                        : (widget.nunuyyOnly
+                            ? '努努影院'
+                            : (widget.xiaobaoOnly
+                                ? '小寶影院'
+                                : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : ''))))))));
     final int scopedBytes = isScoped
         ? allScopeItems.fold<int>(0, (sum, item) => sum + item.downloadedBytes)
         : _manager.totalDownloadedBytes;
     final totalSize = _manager.formatBytes(scopedBytes);
     final folderPath = _manager.downloadDirectoryPath;
     final episodes = downloadedEpisodes;
-    final String? showScope = widget.nunuyyOnly
-        ? 'nunuyy'
-        : (widget.xiaobaoOnly
-            ? 'xiaobao'
-            : (widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null)));
+    final String? showScope = widget.xifanacgOnly
+        ? 'xifanacg'
+        : (widget.kazumiOnly
+            ? 'kazumi'
+            : (widget.girigiriOnly
+                ? 'girigiri'
+                : (widget.kkys20Only
+                    ? 'kkys20'
+                    : (widget.huarenokOnly
+                        ? 'huarenok'
+                        : (widget.nunuyyOnly
+                            ? 'nunuyy'
+                            : (widget.xiaobaoOnly
+                                ? 'xiaobao'
+                                : (widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null))))))));
     final favoritesCount = _favoritesManager.favoriteEpisodes
         .where((ep) => FavoritesBody.matchesShowFilter(ep, showScope))
         .length;
@@ -1242,6 +1524,11 @@ class DownloadShowEpisodesScreen extends StatefulWidget {
   final KubbService? kubbService;
   final XiaobaoService? xiaobaoService;
   final NunuyyService? nunuyyService;
+  final HuarenokService? huarenokService;
+  final Kkys20Service? kkys20Service;
+  final GirigiriService? girigiriService;
+  final KazumiService? kazumiService;
+  final XifanacgService? xifanacgService;
 
   const DownloadShowEpisodesScreen({
     super.key,
@@ -1250,6 +1537,11 @@ class DownloadShowEpisodesScreen extends StatefulWidget {
     this.kubbService,
     this.xiaobaoService,
     this.nunuyyService,
+    this.huarenokService,
+    this.kkys20Service,
+    this.girigiriService,
+    this.kazumiService,
+    this.xifanacgService,
   });
 
   @override
@@ -1484,6 +1776,11 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                             kubbService: widget.kubbService,
                             xiaobaoService: widget.xiaobaoService,
                             nunuyyService: widget.nunuyyService,
+                            huarenokService: widget.huarenokService,
+                            kkys20Service: widget.kkys20Service,
+                            girigiriService: widget.girigiriService,
+                            kazumiService: widget.kazumiService,
+                            xifanacgService: widget.xifanacgService,
                           ),
                           child: const Text('查看詳情與更多集數'),
                         ),
@@ -1709,6 +2006,11 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                           kubbService: widget.kubbService,
                           xiaobaoService: widget.xiaobaoService,
                           nunuyyService: widget.nunuyyService,
+                          huarenokService: widget.huarenokService,
+                          kkys20Service: widget.kkys20Service,
+                          girigiriService: widget.girigiriService,
+                          kazumiService: widget.kazumiService,
+                          xifanacgService: widget.xifanacgService,
                         ),
                         child: Text(
                           '查看詳情與更多集數',

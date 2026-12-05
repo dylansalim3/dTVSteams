@@ -11,7 +11,12 @@ enum DefaultHomePage {
   duboku('duboku', '獨播庫', '🎬'),
   kubb('kubb', '酷播', '🎥'),
   xiaobao('xiaobao', '小寶影院', '🍿'),
-  nunuyy('nunuyy', '努努影院', '🎞️');
+  nunuyy('nunuyy', '努努影院', '🎞️'),
+  huarenok('huarenok', '華人影院', '🏮'),
+  kkys20('kkys20', '可可影視', '🍫'),
+  girigiri('girigiri', 'GiriGiri愛', '🌸'),
+  kazumi('kazumi', 'Kazumi', '🍙'),
+  xifanacg('xifanacg', '稀飯動漫', '🍜');
 
   final String key;
   final String label;

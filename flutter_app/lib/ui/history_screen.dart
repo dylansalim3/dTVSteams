@@ -131,6 +131,31 @@ class HistoryBody extends StatefulWidget {
           r.episode?.showId == 'nunuyy' ||
           r.showName == '努努影院';
     }
+    if (showIdFilter == 'kkys20') {
+      return r.episodeId.startsWith('kkys_') ||
+          r.episode?.showId == 'kkys20' ||
+          r.showName == '可可影視';
+    }
+    if (showIdFilter == 'girigiri') {
+      return r.episodeId.startsWith('giri_') ||
+          r.episode?.showId == 'girigiri' ||
+          r.showName == 'GiriGiri愛';
+    }
+    if (showIdFilter == 'kazumi') {
+      return r.episodeId.startsWith('kzmi_') ||
+          r.episode?.showId == 'kazumi' ||
+          r.showName == 'Kazumi';
+    }
+    if (showIdFilter == 'xifanacg') {
+      return r.episodeId.startsWith('xfan_') ||
+          r.episode?.showId == 'xifanacg' ||
+          r.showName == '稀飯動漫';
+    }
+    if (showIdFilter == 'huarenok') {
+      return r.episodeId.startsWith('hrok_') ||
+          r.episode?.showId == 'huarenok' ||
+          r.showName == '華人影院';
+    }
     return r.episode?.showId == showIdFilter;
   }
 
@@ -143,12 +168,27 @@ class HistoryBody extends StatefulWidget {
     final isScopedKubb = showIdFilter == 'kubb';
     final isScopedXiaobao = showIdFilter == 'xiaobao';
     final isScopedNunuyy = showIdFilter == 'nunuyy';
-    final scopedName = isScopedNunuyy
-        ? '努努影院'
-        : (isScopedXiaobao
-            ? '小寶影院'
-            : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '')));
-    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao || isScopedNunuyy;
+    final isScopedHuarenok = showIdFilter == 'huarenok';
+    final isScopedKkys20 = showIdFilter == 'kkys20';
+    final isScopedGirigiri = showIdFilter == 'girigiri';
+    final isScopedKazumi = showIdFilter == 'kazumi';
+    final isScopedXifanacg = showIdFilter == 'xifanacg';
+    final scopedName = isScopedXifanacg
+        ? '稀飯動漫'
+        : (isScopedKazumi
+            ? 'Kazumi'
+            : (isScopedGirigiri
+                ? 'GiriGiri愛'
+                : (isScopedKkys20
+                    ? '可可影視'
+                    : (isScopedHuarenok
+                        ? '華人影院'
+                        : (isScopedNunuyy
+                            ? '努努影院'
+                            : (isScopedXiaobao
+                                ? '小寶影院'
+                                : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : ''))))))));
+    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao || isScopedNunuyy || isScopedHuarenok || isScopedKkys20 || isScopedGirigiri || isScopedKazumi || isScopedXifanacg;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(

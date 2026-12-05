@@ -54,6 +54,11 @@ class MainActivity : AppCompatActivity() {
             DefaultHomePage.KUBB -> pushRoot(createPortalEntry(VodPortalType.KUBB))
             DefaultHomePage.XIAOBAO -> pushRoot(createPortalEntry(VodPortalType.XIAOBAO))
             DefaultHomePage.NUNUYY -> pushRoot(createPortalEntry(VodPortalType.NUNUYY))
+            DefaultHomePage.HUARENOK -> pushRoot(createPortalEntry(VodPortalType.HUARENOK))
+            DefaultHomePage.KKYS20 -> pushRoot(createPortalEntry(VodPortalType.KKYS20))
+            DefaultHomePage.GIRIGIRI -> pushRoot(createPortalEntry(VodPortalType.GIRIGIRI))
+            DefaultHomePage.KAZUMI -> pushRoot(createPortalEntry(VodPortalType.KAZUMI))
+            DefaultHomePage.XIFANACG -> pushRoot(createPortalEntry(VodPortalType.XIFANACG))
         }
     }
 
@@ -140,7 +145,12 @@ class MainActivity : AppCompatActivity() {
             onSelectDuboku = { pushRoot(createPortalEntry(VodPortalType.DUBOKU)) },
             onSelectKubb = { pushRoot(createPortalEntry(VodPortalType.KUBB)) },
             onSelectXiaobao = { pushRoot(createPortalEntry(VodPortalType.XIAOBAO)) },
-            onSelectNunuyy = { pushRoot(createPortalEntry(VodPortalType.NUNUYY)) }
+            onSelectNunuyy = { pushRoot(createPortalEntry(VodPortalType.NUNUYY)) },
+            onSelectHuarenok = { pushRoot(createPortalEntry(VodPortalType.HUARENOK)) },
+            onSelectKkys20 = { pushRoot(createPortalEntry(VodPortalType.KKYS20)) },
+            onSelectGirigiri = { pushRoot(createPortalEntry(VodPortalType.GIRIGIRI)) },
+            onSelectKazumi = { pushRoot(createPortalEntry(VodPortalType.KAZUMI)) },
+            onSelectXifanacg = { pushRoot(createPortalEntry(VodPortalType.XIFANACG)) }
         )
     }
 
@@ -226,6 +236,21 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenNunuyyDetail = { n ->
                 pushScreen(createVodDetailEntry(VodPortalType.NUNUYY, UnifiedVodCard(n.id, n.title, n.detailUrl, n.posterUrl)))
+            },
+            onOpenHuarenokDetail = { h ->
+                pushScreen(createVodDetailEntry(VodPortalType.HUARENOK, UnifiedVodCard(h.id, h.title, h.detailUrl, h.posterUrl)))
+            },
+            onOpenKkys20Detail = { k ->
+                pushScreen(createVodDetailEntry(VodPortalType.KKYS20, UnifiedVodCard(k.id, k.title, k.detailUrl, k.posterUrl)))
+            },
+            onOpenGirigiriDetail = { g ->
+                pushScreen(createVodDetailEntry(VodPortalType.GIRIGIRI, UnifiedVodCard(g.id, g.title, g.detailUrl, g.posterUrl)))
+            },
+            onOpenKazumiDetail = { k ->
+                pushScreen(createVodDetailEntry(VodPortalType.KAZUMI, UnifiedVodCard(k.id, k.title, k.detailUrl, k.posterUrl)))
+            },
+            onOpenXifanacgDetail = { x ->
+                pushScreen(createVodDetailEntry(VodPortalType.XIFANACG, UnifiedVodCard(x.id, x.title, x.detailUrl, x.posterUrl)))
             }
         )
     }

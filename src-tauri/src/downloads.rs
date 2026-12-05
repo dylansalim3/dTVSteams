@@ -13,8 +13,9 @@ use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{http_client, resolve_stream_url_cached, show_meta, CatalogEpisode};
 use crate::portals::{
-    parse_hls_playlist, resolve_duboku_play, resolve_kubb_play, resolve_nunuyy_play,
-    resolve_xiaobao_play,
+    parse_hls_playlist, resolve_duboku_play, resolve_girigiri_play, resolve_huarenok_play,
+    resolve_kazumi_play, resolve_kkys20_play, resolve_kubb_play, resolve_nunuyy_play,
+    resolve_xiaobao_play, resolve_xifanacg_play,
 };
 use crate::settings::SettingsState;
 
@@ -446,6 +447,11 @@ async fn run_download_loop(
     let is_kubb = item.show_id == "kubb" || item.episode_id.starts_with("kubb_");
     let is_xiaobao = item.show_id == "xiaobao" || item.episode_id.starts_with("xbtv_");
     let is_nunuyy = item.show_id == "nunuyy" || item.episode_id.starts_with("nnvod_");
+    let is_huarenok = item.show_id == "huarenok" || item.episode_id.starts_with("hrok_");
+    let is_kkys20 = item.show_id == "kkys20" || item.episode_id.starts_with("kkys_");
+    let is_girigiri = item.show_id == "girigiri" || item.episode_id.starts_with("giri_");
+    let is_kazumi = item.show_id == "kazumi" || item.episode_id.starts_with("kzmi_");
+    let is_xifanacg = item.show_id == "xifanacg" || item.episode_id.starts_with("xfan_");
 
     let (stream_url, referer, is_hls) = if is_duboku {
         let resolved = resolve_duboku_play(item.part_url.clone()).await?;
@@ -458,6 +464,24 @@ async fn run_download_loop(
         (resolved.stream_url, resolved.referer, resolved.is_hls)
     } else if is_nunuyy {
         let resolved = resolve_nunuyy_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_huarenok {
+        let resolved = resolve_huarenok_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_kkys20 {
+        let resolved = resolve_kkys20_play(item.part_url.clone()).await?;
+        if resolved.stream_url.trim().is_empty() {
+            return Err("此線路僅限 APP 觀看，請切換線路".to_string());
+        }
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_girigiri {
+        let resolved = resolve_girigiri_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_kazumi {
+        let resolved = resolve_kazumi_play(item.part_url.clone()).await?;
+        (resolved.stream_url, resolved.referer, resolved.is_hls)
+    } else if is_xifanacg {
+        let resolved = resolve_xifanacg_play(item.part_url.clone()).await?;
         (resolved.stream_url, resolved.referer, resolved.is_hls)
     } else {
         let resolved = resolve_stream_url_cached(&item.part_url, false).await?;
@@ -509,6 +533,18 @@ async fn run_download_loop(
             resolve_xiaobao_play(item.part_url.clone()).await?.stream_url
         } else if is_nunuyy {
             resolve_nunuyy_play(item.part_url.clone()).await?.stream_url
+        } else if is_huarenok {
+            resolve_huarenok_play(item.part_url.clone())
+                .await?
+                .stream_url
+        } else if is_kkys20 {
+            resolve_kkys20_play(item.part_url.clone()).await?.stream_url
+        } else if is_girigiri {
+            resolve_girigiri_play(item.part_url.clone()).await?.stream_url
+        } else if is_kazumi {
+            resolve_kazumi_play(item.part_url.clone()).await?.stream_url
+        } else if is_xifanacg {
+            resolve_xifanacg_play(item.part_url.clone()).await?.stream_url
         } else {
             resolve_stream_url_cached(&item.part_url, true).await?
         };
@@ -685,10 +721,16 @@ pub fn enqueue_episode_downloads(
                 || episode.show_id == "kubb"
                 || episode.show_id == "xiaobao"
                 || episode.show_id == "nunuyy"
+                || episode.show_id == "huarenok"
+                || episode.show_id == "kkys20"
+                || episode.show_id == "girigiri"
                 || episode.id.starts_with("dbku_")
                 || episode.id.starts_with("kubb_")
                 || episode.id.starts_with("xbtv_")
                 || episode.id.starts_with("nnvod_")
+                || episode.id.starts_with("hrok_")
+                || episode.id.starts_with("kkys_")
+                || episode.id.starts_with("giri_")
             {
                 raw_filename
                     .strip_suffix(".mp4")

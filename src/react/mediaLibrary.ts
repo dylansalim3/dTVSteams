@@ -3,7 +3,7 @@ import { EpisodeItem, detectShowChannel, stripShowNameFromTitle } from "./channe
 import { DesktopDownloadItem, PortalVodItem } from "./platform.js";
 import { VideoJs10ResumeRecord } from "./VideoJs10Player.js";
 
-export type MediaSourceKind = "tv" | "duboku" | "kubb" | "xiaobao" | "nunuyy";
+export type MediaSourceKind = "tv" | "duboku" | "kubb" | "xiaobao" | "nunuyy" | "huarenok" | "kkys20" | "girigiri" | "kazumi" | "xifanacg";
 
 export const MEDIA_SOURCE_ORDER: MediaSourceKind[] = [
   "tv",
@@ -11,6 +11,11 @@ export const MEDIA_SOURCE_ORDER: MediaSourceKind[] = [
   "kubb",
   "xiaobao",
   "nunuyy",
+  "huarenok",
+  "kkys20",
+  "girigiri",
+  "kazumi",
+  "xifanacg",
 ];
 
 export const MEDIA_SOURCE_META: Record<
@@ -22,6 +27,11 @@ export const MEDIA_SOURCE_META: Record<
   kubb: { id: "kubb", emoji: "🎯", label: "酷播", prefix: "kubb_" },
   xiaobao: { id: "xiaobao", emoji: "🍿", label: "小寶影院", prefix: "xbtv_" },
   nunuyy: { id: "nunuyy", emoji: "🎞️", label: "努努影院", prefix: "nnvod_" },
+  huarenok: { id: "huarenok", emoji: "🏮", label: "華人影院", prefix: "hrok_" },
+  kkys20: { id: "kkys20", emoji: "🍫", label: "可可影視", prefix: "kkys_" },
+  girigiri: { id: "girigiri", emoji: "🌸", label: "GiriGiri愛", prefix: "giri_" },
+  kazumi: { id: "kazumi", emoji: "🍙", label: "Kazumi", prefix: "kzmi_" },
+  xifanacg: { id: "xifanacg", emoji: "🍜", label: "稀飯動漫", prefix: "xfan_" },
 };
 
 export function detectMediaSource(opts: {
@@ -35,6 +45,56 @@ export function detectMediaSource(opts: {
   const sname = (opts.showName || "").toLowerCase();
   const lowerUrl = (opts.url || "").toLowerCase();
 
+  if (
+    sid === "xifanacg" ||
+    eid.startsWith("xfan_") ||
+    sname.includes("稀飯") ||
+    sname.includes("稀饭") ||
+    lowerUrl.includes("xifanacg")
+  ) {
+    return "xifanacg";
+  }
+
+  if (
+    sid === "kazumi" ||
+    eid.startsWith("kzmi_") ||
+    sname.includes("kazumi") ||
+    lowerUrl.includes("bgm.tv") ||
+    lowerUrl.includes("kazumi")
+  ) {
+    return "kazumi";
+  }
+
+  if (
+    sid === "girigiri" ||
+    eid.startsWith("giri_") ||
+    sname.includes("girigiri") ||
+    sname.includes("ギリギリ") ||
+    lowerUrl.includes("girigirilove")
+  ) {
+    return "girigiri";
+  }
+
+  if (
+    sid === "kkys20" ||
+    eid.startsWith("kkys_") ||
+    sname.includes("可可") ||
+    lowerUrl.includes("kkys20") ||
+    lowerUrl.includes("kekys")
+  ) {
+    return "kkys20";
+  }
+  if (
+    sid === "huarenok" ||
+    eid.startsWith("hrok_") ||
+    sname.includes("華人") ||
+    sname.includes("华人") ||
+    lowerUrl.includes("huarenok") ||
+    lowerUrl.includes("huavod") ||
+    lowerUrl.includes("okhuaren")
+  ) {
+    return "huarenok";
+  }
   if (
     sid === "nunuyy" ||
     eid.startsWith("nnvod_") ||
@@ -75,7 +135,7 @@ export function detectMediaSource(opts: {
 }
 
 export function extractPortalIdFromEpisodeId(episodeId: string): string {
-  return String(episodeId || "").replace(/^(dbku_|kubb_|xbtv_|nnvod_)/, "");
+  return String(episodeId || "").replace(/^(dbku_|kubb_|xbtv_|nnvod_|hrok_|kkys_|giri_|kzmi_|xfan_)/, "");
 }
 
 export function stripSourcePrefixFromTitle(
@@ -326,6 +386,41 @@ export const PORTAL_STORAGE_KEYS: Record<
     label: "努努影院",
     prefix: "nnvod_",
   },
+  huarenok: {
+    fav: "dtv_huarenok_favorites",
+    resume: "dtv_huarenok_resume",
+    search: "dtv_huarenok_search_history",
+    label: "華人影院",
+    prefix: "hrok_",
+  },
+  kkys20: {
+    fav: "dtv_kkys20_favorites",
+    resume: "dtv_kkys20_resume",
+    search: "dtv_kkys20_search_history",
+    label: "可可影視",
+    prefix: "kkys_",
+  },
+  girigiri: {
+    fav: "dtv_girigiri_favorites",
+    resume: "dtv_girigiri_resume",
+    search: "dtv_girigiri_search_history",
+    label: "GiriGiri愛",
+    prefix: "giri_",
+  },
+  kazumi: {
+    fav: "dtv_kazumi_favorites",
+    resume: "dtv_kazumi_resume",
+    search: "dtv_kazumi_search_history",
+    label: "Kazumi",
+    prefix: "kzmi_",
+  },
+  xifanacg: {
+    fav: "dtv_xifanacg_favorites",
+    resume: "dtv_xifanacg_resume",
+    search: "dtv_xifanacg_search_history",
+    label: "稀飯動漫",
+    prefix: "xfan_",
+  },
 };
 
 export function collectUnifiedFavorites(
@@ -364,7 +459,7 @@ export function collectUnifiedFavorites(
     });
   }
 
-  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
+  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"] as const) {
     const cfg = PORTAL_STORAGE_KEYS[portal];
     const items = readJsonSafe<PortalVodItem[]>(cfg.fav, []);
     if (!Array.isArray(items)) continue;
@@ -470,7 +565,7 @@ export function collectUnifiedHistory(
     pushRec(null, rec);
   }
 
-  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
+  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"] as const) {
     const cfg = PORTAL_STORAGE_KEYS[portal];
     const map = readJsonSafe<Record<string, VideoJs10ResumeRecord & { posterUrl?: string }>>(
       cfg.resume,

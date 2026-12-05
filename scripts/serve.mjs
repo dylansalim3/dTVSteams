@@ -6,9 +6,14 @@ import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
 import { onRequestGet as dubokuGet } from "../functions/api/duboku.js";
+import { onRequestGet as girigiriGet } from "../functions/api/girigiri.js";
+import { onRequestGet as huarenokGet } from "../functions/api/huarenok.js";
+import { onRequestGet as kazumiGet } from "../functions/api/kazumi.js";
+import { onRequestGet as kkys20Get } from "../functions/api/kkys20.js";
 import { onRequestGet as kubbGet } from "../functions/api/kubb.js";
 import { onRequestGet as nunuyyGet } from "../functions/api/nunuyy.js";
 import { onRequestGet as xiaobaoGet } from "../functions/api/xiaobao.js";
+import { onRequestGet as xifanacgGet } from "../functions/api/xifanacg.js";
 
 process.on("uncaughtException", (err) => {
   if (err?.code === "ECONNRESET" || err?.message?.includes("terminated") || err?.code === "EPIPE") {
@@ -44,6 +49,7 @@ const MIME = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".woff": "font/woff",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
 };
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
@@ -182,9 +188,14 @@ const server = http.createServer(async (req, res) => {
 
   const PORTAL_HANDLERS = {
     "/api/duboku": dubokuGet,
+    "/api/girigiri": girigiriGet,
+    "/api/huarenok": huarenokGet,
+    "/api/kazumi": kazumiGet,
+    "/api/kkys20": kkys20Get,
     "/api/kubb": kubbGet,
     "/api/nunuyy": nunuyyGet,
     "/api/xiaobao": xiaobaoGet,
+    "/api/xifanacg": xifanacgGet,
   };
   if (PORTAL_HANDLERS[urlPath] && req.method !== "OPTIONS") {
     try {
@@ -416,7 +427,13 @@ const server = http.createServer(async (req, res) => {
         res.end("not found");
         return;
       }
-      res.writeHead(200, { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" });
+      const headers = { "Content-Type": MIME[path.extname(file)] || "application/octet-stream" };
+      // Service workers must never be cached, or updates never reach clients.
+      if (path.basename(file) === "sw.js") {
+        headers["Cache-Control"] = "no-cache, no-store, must-revalidate";
+        headers["Service-Worker-Allowed"] = "/";
+      }
+      res.writeHead(200, headers);
       res.end(data);
     });
   });

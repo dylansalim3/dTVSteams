@@ -116,10 +116,20 @@ export interface PortalVodDetail {
   relatedItems: PortalVodItem[];
 }
 
+export interface PortalPlayLineOption {
+  site: string;
+  label: string;
+  streamUrl?: string;
+  proxyUrl?: string;
+  playPath?: string;
+}
+
 export interface PortalPlayResult {
   streamUrl: string;
   referer: string;
   isHls: boolean;
+  lines?: PortalPlayLineOption[];
+  playPath?: string;
 }
 
 export interface DesktopHistoryEntry {
@@ -225,6 +235,14 @@ export function buildDesktopHlsProxyUrl(
   referer: string,
 ): string {
   return `http://127.0.0.1:${port}/hls?url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`;
+}
+
+export function buildDesktopStreamProxyUrl(
+  port: number,
+  streamUrl: string,
+  referer: string,
+): string {
+  return `http://127.0.0.1:${port}/stream?url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`;
 }
 
 export async function desktopFetchDubokuHome(): Promise<PortalHomeSection[]> {
@@ -360,6 +378,155 @@ export async function desktopFetchNunuyyDetail(id: string): Promise<PortalVodDet
 
 export async function desktopResolveNunuyyPlay(path: string): Promise<PortalPlayResult> {
   return invoke<PortalPlayResult>("resolve_nunuyy_play", { path });
+}
+
+export async function desktopFetchHuarenokHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_huarenok_home");
+}
+
+export async function desktopFetchHuarenokCategory(params: {
+  typeId: string;
+  page?: number;
+  subtype?: string;
+  area?: string;
+  year?: string;
+  lang?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_huarenok_category", params);
+}
+
+export async function desktopSearchHuarenok(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_huarenok", { query, page });
+}
+
+export async function desktopFetchHuarenokDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_huarenok_detail", { id });
+}
+
+export async function desktopResolveHuarenokPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_huarenok_play", { path });
+}
+
+export async function desktopFetchKkys20Home(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_kkys20_home");
+}
+
+export async function desktopFetchKkys20Category(params: {
+  typeId: string;
+  page?: number;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_kkys20_category", params);
+}
+
+export async function desktopSearchKkys20(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_kkys20", { query, page });
+}
+
+export async function desktopFetchKkys20Detail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_kkys20_detail", { id });
+}
+
+export async function desktopResolveKkys20Play(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_kkys20_play", { path });
+}
+
+export async function desktopFetchGirigiriHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_girigiri_home");
+}
+
+export async function desktopFetchGirigiriCategory(params: {
+  typeId: string;
+  page?: number;
+  vodClass?: string;
+  area?: string;
+  year?: string;
+  lang?: string;
+  version?: string;
+  state?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_girigiri_category", params);
+}
+
+export async function desktopSearchGirigiri(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_girigiri", { query, page });
+}
+
+export async function desktopFetchGirigiriDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_girigiri_detail", { id });
+}
+
+export async function desktopResolveGirigiriPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_girigiri_play", { path });
+}
+
+export async function desktopFetchKazumiHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_kazumi_home");
+}
+
+export async function desktopFetchKazumiCategory(params: {
+  typeId: string;
+  page?: number;
+  tag?: string;
+  year?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_kazumi_category", params);
+}
+
+export async function desktopSearchKazumi(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_kazumi", { query, page });
+}
+
+export async function desktopFetchKazumiDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_kazumi_detail", { id });
+}
+
+export async function desktopResolveKazumiPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_kazumi_play", { path });
+}
+
+export async function desktopFetchXifanacgHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_xifanacg_home");
+}
+
+export async function desktopFetchXifanacgCategory(params: {
+  typeId: string;
+  page?: number;
+  tag?: string;
+  format?: string;
+  year?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_xifanacg_category", params);
+}
+
+export async function desktopSearchXifanacg(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_xifanacg", { query, page });
+}
+
+export async function desktopFetchXifanacgDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_xifanacg_detail", { id });
+}
+
+export async function desktopResolveXifanacgPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_xifanacg_play", { path });
 }
 
 export async function desktopFetchChannelPage(

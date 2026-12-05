@@ -4,15 +4,20 @@ import type { DefaultHomePage } from "./themes.js";
 import type { UnifiedLibraryTab } from "./UnifiedLibraryModal.js";
 import type { PlatformSetupTab } from "./AppDownloadPage.js";
 
-export type PortalMode = "duboku" | "kubb" | "xiaobao" | "nunuyy";
+export type PortalMode = "duboku" | "kubb" | "xiaobao" | "nunuyy" | "huarenok" | "kkys20" | "girigiri" | "kazumi" | "xifanacg";
 
-export const VOD_PORTALS: PortalMode[] = ["duboku", "kubb", "xiaobao", "nunuyy"];
+export const VOD_PORTALS: PortalMode[] = ["duboku", "kubb", "xiaobao", "nunuyy", "huarenok", "kkys20", "girigiri", "kazumi", "xifanacg"];
 
 export const PORTAL_HOME_CAT_ID: Record<PortalMode, string> = {
   duboku: "-1",
   kubb: "home",
   xiaobao: "home",
   nunuyy: "home",
+  huarenok: "home",
+  kkys20: "home",
+  girigiri: "home",
+  kazumi: "home",
+  xifanacg: "home",
 };
 
 export const PORTAL_DEFAULT_SORT: Record<PortalMode, string> = {
@@ -20,6 +25,11 @@ export const PORTAL_DEFAULT_SORT: Record<PortalMode, string> = {
   kubb: "4",
   xiaobao: "time",
   nunuyy: "",
+  huarenok: "time",
+  kkys20: "",
+  girigiri: "",
+  kazumi: "heat",
+  xifanacg: "updated_at",
 };
 
 const PORTAL_FILTER_KEYS = [
@@ -33,6 +43,11 @@ const PORTAL_FILTER_KEYS = [
   "lang",
   "letter",
   "type",
+  "subtype",
+  "version",
+  "state",
+  "tag",
+  "format",
 ] as const;
 
 export const APPS_PATH = "/apps";
@@ -47,7 +62,17 @@ function safeDecode(raw: string): string {
 }
 
 export function isPortalMode(value: string | undefined | null): value is PortalMode {
-  return value === "duboku" || value === "kubb" || value === "xiaobao" || value === "nunuyy";
+  return (
+    value === "duboku" ||
+    value === "kubb" ||
+    value === "xiaobao" ||
+    value === "nunuyy" ||
+    value === "huarenok" ||
+    value === "kkys20" ||
+    value === "girigiri" ||
+    value === "kazumi" ||
+    value === "xifanacg"
+  );
 }
 
 export function defaultHomeToPath(portal: DefaultHomePage | undefined): string {

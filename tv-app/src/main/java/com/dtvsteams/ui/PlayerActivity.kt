@@ -60,6 +60,7 @@ import com.dtvsteams.catalog.Parser
 import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.duboku.DubokuService
+import com.dtvsteams.kazumi.KazumiService
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.services.BackgroundAudioService
 import com.dtvsteams.services.DownloadManager
@@ -74,6 +75,8 @@ import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.SleepTimerManager
 import com.dtvsteams.services.TvDownloadStatus
 import com.dtvsteams.services.TvDrawables
+import com.dtvsteams.huarenok.HuarenokService
+import com.dtvsteams.kkys20.Kkys20Service
 import com.dtvsteams.nunuyy.NunuyyService
 import com.dtvsteams.xiaobao.XiaobaoService
 import com.dtvsteams.ui.UiHelpers.dp
@@ -875,6 +878,12 @@ class PlayerActivity : AppCompatActivity() {
                     url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)?.let { return it }
                     url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)?.let { return it }
                     url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)?.let { return it }
+                    (url.contains("huarenok") || url.contains("huavod")) && url.contains("/vodplay/") -> HuarenokService().fetchPlayStreamUrl(url)?.let { return it }
+                    // kkys20: the default "4K" line is APP-only (src:"") — auto-advance
+                    // to the next line that actually embeds an m3u8.
+                    url.contains("kkys20") && url.contains("/play/") -> Kkys20Service().resolvePlayableStream(url)?.let { return it }
+                    KazumiService.isKazumiPlayUrl(url) -> KazumiService.resolvePlayStreamUrl(url)?.let { return it }
+                    url.lowercase().contains(".m3u8") || url.lowercase().contains(".mp4") || url.contains("girigirilove") -> return url
                     url.contains("dbku.tv") || url.contains("dbkk.cc") || url.contains("/vodplay/") || url.contains("/dbkp/") -> {
                         DubokuService().fetchPlayStreamUrl(url)?.let { return it }
                     }
@@ -897,12 +906,28 @@ class PlayerActivity : AppCompatActivity() {
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || currentEpisode.showId == "kubb"
         val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || currentEpisode.showId == "xiaobao"
         val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || currentEpisode.showId == "nunuyy"
+        val isHuarenok = partUrl.contains("huarenok") || partUrl.contains("huavod") || streamUrl.contains("huavod") || streamUrl.contains("okhuaren") || currentEpisode.showId == "huarenok"
+        val isKkys20 = partUrl.contains("kkys20") || streamUrl.contains("kkys20") || currentEpisode.showId == "kkys20"
+        val isGirigiri = partUrl.contains("girigirilove") || streamUrl.contains("girigirilove") || currentEpisode.showId == "girigiri"
+        val isXifan = currentEpisode.showId == "xifanacg" || partUrl.startsWith("xifan:") || streamUrl.contains("xifanacg") || streamUrl.contains("moedot.net") || streamUrl.contains("xfvod.pro")
         val isDbkk = partUrl.contains("dbkk.cc") || streamUrl.contains("dbkk.cc")
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
             isXiaobao -> "https://www.xiaobaotv.tv/"
             isNunuyy -> "https://www.nunuyy5.com/"
+            isHuarenok -> "https://huavod.com/"
+            isKkys20 -> {
+                // kkys20 playback referer must be the vod detail page.
+                val kkysId = Kkys20Service.extractVodId(partUrl.ifEmpty { currentEpisode.url })
+                if (kkysId.isNotEmpty()) {
+                    "https://www.kkys20.com/detail/$kkysId.html"
+                } else {
+                    "https://www.kkys20.com/"
+                }
+            }
+            isXifan -> "https://next.xifanacg.com/"
+            isGirigiri -> "https://ani.girigirilove.com/"
             isDbkk -> "https://www.dbkk.cc/"
             isDuboku -> "https://www.dbku.tv/"
             else -> "https://srgoideas.com/"
@@ -910,6 +935,8 @@ class PlayerActivity : AppCompatActivity() {
         return buildMap {
             put("Referer", referer)
             if (isKubb) put("Origin", "https://www.kubb.tv")
+            if (isGirigiri && !isXifan) put("Origin", "https://ani.girigirilove.com")
+            if (isXifan) put("Origin", "https://next.xifanacg.com")
             put("User-Agent", HttpClientProvider.DEFAULT_MOBILE_UA)
         }
     }

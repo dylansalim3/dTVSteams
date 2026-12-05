@@ -27,7 +27,17 @@ export interface WebThemePair {
   dark: WebThemePalette;
 }
 
-export type DefaultHomePage = "tv" | "duboku" | "kubb" | "xiaobao" | "nunuyy";
+export type DefaultHomePage =
+  | "tv"
+  | "duboku"
+  | "kubb"
+  | "xiaobao"
+  | "nunuyy"
+  | "huarenok"
+  | "kkys20"
+  | "girigiri"
+  | "kazumi"
+  | "xifanacg";
 
 export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   id: DefaultHomePage;
@@ -39,6 +49,11 @@ export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   { id: "kubb", label: "酷播", description: "Kubb TV 全能影視庫" },
   { id: "xiaobao", label: "小寶影院", description: "Xiaobao 多線路免廣告影劇" },
   { id: "nunuyy", label: "努努影院", description: "Nunuyy 電影劇集綜藝動漫" },
+  { id: "huarenok", label: "華人影院", description: "HuarenOK 4K超清電影劇集綜藝動漫" },
+  { id: "kkys20", label: "可可影視", description: "KKYS20 電影劇集綜藝動漫多線路" },
+  { id: "girigiri", label: "GiriGiri愛", description: "GiriGiri愛 日番美番劇場版專區" },
+  { id: "kazumi", label: "Kazumi", description: "Kazumi Bangumi 番劇聚合多源直連" },
+  { id: "xifanacg", label: "稀飯動漫", description: "XifanACG 新番舊番劇場版高畫質直連" },
 ];
 
 export interface WebSettingsState {
@@ -1011,7 +1026,12 @@ export function readWebSettings(): WebSettingsState {
       parsed.defaultHomePage === "duboku" ||
       parsed.defaultHomePage === "kubb" ||
       parsed.defaultHomePage === "xiaobao" ||
-      parsed.defaultHomePage === "nunuyy"
+      parsed.defaultHomePage === "nunuyy" ||
+      parsed.defaultHomePage === "huarenok" ||
+      parsed.defaultHomePage === "kkys20" ||
+      parsed.defaultHomePage === "girigiri" ||
+      parsed.defaultHomePage === "kazumi" ||
+      parsed.defaultHomePage === "xifanacg"
         ? parsed.defaultHomePage
         : "tv";
     const legacyPrecache = (parsed as { precachePercent?: unknown }).precachePercent;

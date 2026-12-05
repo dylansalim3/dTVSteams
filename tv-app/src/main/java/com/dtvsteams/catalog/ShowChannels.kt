@@ -216,6 +216,11 @@ object ShowChannels {
         "kubb" -> "🎥"
         "xiaobao" -> "🍿"
         "nunuyy" -> "🎞️"
+        "huarenok" -> "🏮"
+        "kkys20" -> "🍫"
+        "girigiri" -> "🌸"
+        "kazumi" -> "🍙"
+        "xifanacg" -> "🍜"
         else -> all.firstOrNull { it.id == showId }?.iconEmoji ?: "📺"
     }
 
@@ -224,6 +229,11 @@ object ShowChannels {
         "kubb" -> "酷播"
         "xiaobao" -> "小寶影院"
         "nunuyy" -> "努努影院"
+        "huarenok" -> "華人影院"
+        "kkys20" -> "可可影視"
+        "girigiri" -> "GiriGiri愛"
+        "kazumi" -> "Kazumi"
+        "xifanacg" -> "稀飯動漫"
         else -> all.firstOrNull { it.id == showId }?.name ?: ""
     }
 

@@ -282,6 +282,11 @@ class ShowChannels {
     if (showId == 'kubb') return '🎥';
     if (showId == 'xiaobao') return '🍿';
     if (showId == 'nunuyy') return '🎞️';
+    if (showId == 'huarenok') return '🏮';
+    if (showId == 'kkys20') return '🍫';
+    if (showId == 'girigiri') return '🌸';
+    if (showId == 'kazumi') return '🍙';
+    if (showId == 'xifanacg') return '🍜';
     for (final c in all) {
       if (c.id == showId) return c.iconEmoji;
     }
@@ -293,6 +298,11 @@ class ShowChannels {
     if (showId == 'kubb') return '酷播';
     if (showId == 'xiaobao') return '小寶影院';
     if (showId == 'nunuyy') return '努努影院';
+    if (showId == 'huarenok') return '華人影院';
+    if (showId == 'kkys20') return '可可影視';
+    if (showId == 'girigiri') return 'GiriGiri愛';
+    if (showId == 'kazumi') return 'Kazumi';
+    if (showId == 'xifanacg') return '稀飯動漫';
     for (final c in all) {
       if (c.id == showId) return c.name;
     }

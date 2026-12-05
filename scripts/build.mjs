@@ -31,16 +31,25 @@ fs.mkdirSync(dist, { recursive: true });
 // 1. Build unified React + Video.js 10 Web App -> dist/
 execSync("node scripts/build-videojs10.mjs", { stdio: "inherit", cwd: root });
 
-// 2. Hydrate dist/ with public assets (catalog.json, media/, favicons)
+// 2. Hydrate dist/ with public assets (catalog.json, media/, favicons, PWA)
 const publicDir = path.join(root, "public");
-for (const asset of ["catalog.json", "favicon.ico", "favicon.png"]) {
+for (const asset of [
+  "catalog.json",
+  "favicon.ico",
+  "favicon.png",
+  "manifest.webmanifest",
+  "sw.js",
+  "pwa-icon-192.png",
+  "pwa-icon-512.png",
+  "pwa-icon-maskable-512.png",
+]) {
   const srcAsset = path.join(publicDir, asset);
   if (fs.existsSync(srcAsset)) {
     fs.copyFileSync(srcAsset, path.join(dist, asset));
   }
 }
 copyDirSync(path.join(publicDir, "media"), path.join(dist, "media"));
-console.log("✓ Hydrated dist/ with public catalog, media, and favicons");
+console.log("✓ Hydrated dist/ with public catalog, media, favicons, and PWA assets");
 
 // 3. Copy Cloudflare Pages Functions once into dist/functions
 const functionsDir = path.join(root, "functions");
