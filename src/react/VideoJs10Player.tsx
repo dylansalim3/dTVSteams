@@ -1279,7 +1279,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
           : formatPlayerClock(sleepRemainingSeconds);
 
   return (
-    <div className={cx("vjs10-player-container flex w-full max-w-full flex-col overflow-hidden rounded-lg bg-black", className)} style={style}>
+    <div className={cx("vjs10-player-container flex w-full max-w-full flex-col overflow-hidden rounded-2xl bg-black", className)} style={style}>
       {/* Mobile-Mirrored Theater Top Action Bar */}
       {theaterMode ? (
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-separator-border bg-background-secondary-default px-3 py-2 text-text-primary">
@@ -1422,6 +1422,16 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
         onFocus={() => scheduleOverlayControlsHide(isPlaying)}
         onDoubleClick={handleViewportDoubleClick}
         className="relative aspect-video w-full overflow-hidden bg-black"
+        style={
+          theaterMode
+            ? {
+                borderTopLeftRadius: 0,
+                borderTopRightRadius: 0,
+                borderBottomLeftRadius: "inherit",
+                borderBottomRightRadius: "inherit",
+              }
+            : { borderRadius: "inherit" }
+        }
       >
         <VideoPlayer title={title} poster={poster}>
           <VideoSkin
@@ -1430,6 +1440,9 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
                 width: "100%",
                 height: "100%",
                 aspectRatio: "16 / 9",
+                borderRadius: "inherit",
+                "--media-border-radius": "inherit",
+                "--media-video-border-radius": "inherit",
                 "--media-accent": "var(--color-accent-500)",
                 "--media-accent-foreground": "var(--color-text-on-accent)",
                 "--media-primary": "var(--color-accent-500)",

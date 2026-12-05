@@ -41,9 +41,13 @@ describe("Video.js v10 React Implementation (https://videojs.org/docs/guides/ins
       />
     );
 
-    // Verify container and elements exist
-    const playerWrapper = container.querySelector(".vjs10-player-container");
+    // Verify container and elements exist with matching border-radius inheritance
+    const playerWrapper = container.querySelector(".vjs10-player-container") as HTMLElement | null;
     expect(playerWrapper).not.toBeNull();
+    expect(playerWrapper?.className).toContain("rounded-2xl");
+    const skinEl = container.querySelector(".media-skin") as HTMLElement | null;
+    expect(skinEl?.style.getPropertyValue("--media-video-border-radius")).toBe("inherit");
+    expect(skinEl?.style.getPropertyValue("--media-border-radius")).toBe("inherit");
 
     // Verify Video component rendered with videojs.org fallback link
     const fallbackLinks = screen.getAllByText("Video player not working?");

@@ -153,11 +153,11 @@ const DUBOKU_CATEGORIES: PortalCategoryDef[] = [
 const KUBB_CATEGORIES: PortalCategoryDef[] = [
   { id: "home", label: "精選" },
   { id: "0,1,4", label: "電視劇" },
-  { id: "0,1,2", label: "電影" },
-  { id: "0,1,3", label: "綜藝" },
-  { id: "0,1,7", label: "動漫" },
-  { id: "0,1,67521024", label: "短劇" },
-  { id: "0,1,20144", label: "紀錄片" },
+  { id: "0,1,3", label: "電影" },
+  { id: "0,1,5", label: "綜藝" },
+  { id: "0,1,6", label: "動漫" },
+  { id: "0,1,8", label: "短劇" },
+  { id: "0,1,7", label: "紀錄片" },
 ];
 
 const XIAOBAO_CATEGORIES: PortalCategoryDef[] = [
@@ -1943,6 +1943,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     </div>
                   ) : resolvedStreamUrl ? (
                     <VideoJs10Player
+                      className="rounded-2xl"
                       src={
                         activeDetailOffline?.status === "completed" && desktopRuntime
                           ? buildDesktopMediaUrl(desktopMediaPort, undefined, {
@@ -2627,11 +2628,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           } else {
                             const mapCat: Record<string, string> = {
                               drama: "0,1,4",
-                              movie: "0,1,2",
-                              variety: "0,1,3",
-                              anime: "0,1,7",
-                              short: "0,1,67521024",
-                              documentary: "0,1,20144",
+                              movie: "0,1,3",
+                              variety: "0,1,5",
+                              anime: "0,1,6",
+                              short: "0,1,8",
+                              documentary: "0,1,7",
                             };
                             handleSelectCategory(mapCat[String(sec.typeId)] || "0,1,4");
                           }

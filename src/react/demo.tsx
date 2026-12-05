@@ -2107,6 +2107,7 @@ function AppRouterInner() {
                   <div className="flex flex-col gap-3">
                     <div className="overflow-hidden rounded-xl border border-separator-border bg-black">
                       <VideoJs10Player
+                        className="rounded-xl"
                         src={playerSrc}
                         poster={activeEp.poster || "./media/thumb-default.svg"}
                         title={`${activeEp.title} · ${activePart.label}`}

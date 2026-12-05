@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  convertMpdToHls,
   extractKubbVodKey,
   md5Hex,
   onRequestGet as kubbGet,
@@ -191,6 +192,77 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(xbRes.status).toBe(200);
     const xbText = await xbRes.text();
     expect(xbText).toContain('/api/xiaobao?action=hls&url=https%3A%2F%2Fcdn.xb.test%2Fvod%2Fseg-001.ts');
+  });
+
+  it("falls back from 403 chunklist.m3u8 to manifest.mpd and synthesizes HLS v7 fMP4 playlists for Kubb", async () => {
+    const sampleMpd = `<?xml version="1.0" encoding="UTF-8"?>
+<MPD type="static">
+  <Period id="0">
+    <AdaptationSet id="0" mimeType="video/mp4" width="1024" height="554">
+      <SegmentTemplate timescale="90000" media="https://cdn.example.vip/vod/v_$Time$.m4s?tok=1&amp;a=2" initialization="https://cdn.example.vip/vod/v_init.m4s?tok=1&amp;a=2">
+        <SegmentTimeline>
+          <S t="0" d="900000" r="1"/>
+          <S d="450000"/>
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation id="v0" codecs="avc1.64001f" bandwidth="499000"/>
+    </AdaptationSet>
+    <AdaptationSet id="1" mimeType="audio/mp4" lang="jpn">
+      <SegmentTemplate timescale="48000" media="https://cdn.example.vip/vod/a_$Time$.m4s?tok=1" initialization="https://cdn.example.vip/vod/a_init.m4s?tok=1">
+        <SegmentTimeline>
+          <S t="0" d="480000"/>
+        </SegmentTimeline>
+      </SegmentTemplate>
+      <Representation id="a0" codecs="mp4a.40.2" bandwidth="128000"/>
+    </AdaptationSet>
+  </Period>
+</MPD>`;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = String(input);
+        if (u.includes("chunklist.m3u8")) {
+          return new Response("Forbidden", { status: 403 });
+        }
+        if (u.includes("manifest.mpd")) {
+          return new Response(sampleMpd, {
+            status: 200,
+            headers: { "Content-Type": "application/dash+xml" },
+          });
+        }
+        return new Response("Not Found", { status: 404 });
+      }),
+    );
+
+    const masterReq = new Request(
+      "https://dtvsteams.pages.dev/api/kubb?action=hls&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fchunklist.m3u8%3Ftok%3D1&ref=https%3A%2F%2Fwww.kubb.tv%2F",
+    );
+    const masterRes = await kubbGet({ request: masterReq });
+    expect(masterRes.status).toBe(200);
+    const masterText = await masterRes.text();
+    expect(masterText).toContain("#EXT-X-VERSION:7");
+    expect(masterText).toContain('#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio"');
+    expect(masterText).toContain('track=audio&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fmanifest.mpd%3Ftok%3D1');
+    expect(masterText).toContain('/api/kubb?action=hls&track=video&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fmanifest.mpd%3Ftok%3D1');
+
+    const videoReq = new Request(
+      "https://dtvsteams.pages.dev/api/kubb?action=hls&track=video&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fmanifest.mpd%3Ftok%3D1&ref=https%3A%2F%2Fwww.kubb.tv%2F",
+    );
+    const videoRes = await kubbGet({ request: videoReq });
+    expect(videoRes.status).toBe(200);
+    const videoText = await videoRes.text();
+    expect(videoText).toContain('#EXT-X-MAP:URI="/api/kubb?action=hls&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fv_init.m4s%3Ftok%3D1%26a%3D2');
+    expect(videoText).toContain("/api/kubb?action=hls&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fv_0.m4s%3Ftok%3D1%26a%3D2");
+    expect(videoText).toContain("/api/kubb?action=hls&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fv_900000.m4s%3Ftok%3D1%26a%3D2");
+    expect(videoText).toContain("/api/kubb?action=hls&url=https%3A%2F%2Fcdn.example.vip%2Fvod%2Fv_1800000.m4s%3Ftok%3D1%26a%3D2");
+    expect(videoText).toContain("#EXTINF:10.000,");
+    expect(videoText).toContain("#EXTINF:5.000,");
+    expect(videoText).toContain("#EXT-X-ENDLIST");
+
+    expect(convertMpdToHls(sampleMpd, "https://cdn.example.vip/vod/manifest.mpd", "https://www.kubb.tv/", "audio")).toContain(
+      "a_init.m4s",
+    );
   });
 
   it("parses XiaobaoTV home sections, detail sources, and MacCMS encrypted playback streams", () => {

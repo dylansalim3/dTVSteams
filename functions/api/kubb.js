@@ -297,6 +297,191 @@ export function selectKubbStreamUrl(info) {
   return nonHlsFallback;
 }
 
+function hlsResponse(body) {
+  return new Response(body, {
+    status: 200,
+    headers: {
+      "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Methods": "GET, OPTIONS",
+      "Access-Control-Allow-Headers": "Range",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+function decodeXmlEntities(input) {
+  return String(input || "")
+    .replace(/&amp;/g, "&")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">");
+}
+
+function parseXmlAttrs(attrText) {
+  const attrs = {};
+  const re = /([a-zA-Z0-9_:-]+)\s*=\s*"([^"]*)"/g;
+  let m;
+  while ((m = re.exec(String(attrText || ""))) !== null) {
+    attrs[m[1]] = decodeXmlEntities(m[2]);
+  }
+  return attrs;
+}
+
+function parseMpdAdaptationSet(setXml, baseMpdUrl) {
+  const openMatch = setXml.match(/^<AdaptationSet\b([^>]*)>/i);
+  const setAttrs = parseXmlAttrs(openMatch?.[1] || "");
+  const repMatch = setXml.match(/<Representation\b([^>]*)>/i);
+  const repAttrs = parseXmlAttrs(repMatch?.[1] || "");
+  const tplMatch = setXml.match(/<SegmentTemplate\b([^>]*)>/i);
+  if (!tplMatch) return null;
+  const tplAttrs = parseXmlAttrs(tplMatch[1]);
+
+  const mimeType = (setAttrs.mimeType || repAttrs.mimeType || "").toLowerCase();
+  const isAudio = mimeType.startsWith("audio/");
+  const isVideo = mimeType.startsWith("video/");
+  if (!isAudio && !isVideo) return null;
+
+  const timescale = Math.max(1, Number(tplAttrs.timescale || "1") || 1);
+  const startNumber = Math.max(1, Number(tplAttrs.startNumber || "1") || 1);
+  const initRaw = tplAttrs.initialization || "";
+  const mediaTpl = tplAttrs.media || "";
+  if (!mediaTpl) return null;
+
+  const initUrl = initRaw ? new URL(initRaw, baseMpdUrl).toString() : "";
+  const timelineBody = setXml.match(/<SegmentTimeline\b[^>]*>([\s\S]*?)<\/SegmentTimeline>/i)?.[1] || "";
+  const segments = [];
+  let currentTime = 0;
+  let segNumber = startNumber;
+  const sRe = /<S\b([^>]*)\/?>(?:<\/S>)?/gi;
+  let sm;
+  while ((sm = sRe.exec(timelineBody)) !== null) {
+    const sAttrs = parseXmlAttrs(sm[1]);
+    if (sAttrs.t !== undefined && sAttrs.t !== "") {
+      currentTime = Number(sAttrs.t) || 0;
+    }
+    const dur = Number(sAttrs.d || "0");
+    if (!(dur > 0)) continue;
+    const repeat = Math.max(0, Number(sAttrs.r || "0") || 0);
+    for (let i = 0; i <= repeat; i += 1) {
+      const rendered = mediaTpl
+        .replace(/\$Time\$/g, String(currentTime))
+        .replace(/\$Number\$/g, String(segNumber));
+      segments.push({
+        url: new URL(rendered, baseMpdUrl).toString(),
+        duration: dur / timescale,
+      });
+      currentTime += dur;
+      segNumber += 1;
+    }
+  }
+  if (segments.length === 0) return null;
+
+  return {
+    kind: isAudio ? "audio" : "video",
+    codecs: repAttrs.codecs || setAttrs.codecs || (isAudio ? "mp4a.40.2" : "avc1.64001f"),
+    bandwidth: Math.max(1, Number(repAttrs.bandwidth || (isAudio ? "128000" : "500000")) || 500000),
+    width: repAttrs.width || setAttrs.width || "",
+    height: repAttrs.height || setAttrs.height || "",
+    lang: setAttrs.lang || repAttrs.lang || "",
+    initUrl,
+    segments,
+  };
+}
+
+function buildHlsMediaPlaylist(track, mkProxyUrl) {
+  let maxDur = 1;
+  for (const seg of track.segments) {
+    if (seg.duration > maxDur) maxDur = seg.duration;
+  }
+  const lines = [
+    "#EXTM3U",
+    "#EXT-X-VERSION:7",
+    `#EXT-X-TARGETDURATION:${Math.max(1, Math.ceil(maxDur))}`,
+    "#EXT-X-MEDIA-SEQUENCE:0",
+    "#EXT-X-PLAYLIST-TYPE:VOD",
+  ];
+  if (track.initUrl) {
+    lines.push(`#EXT-X-MAP:URI="${mkProxyUrl(track.initUrl)}"`);
+  }
+  for (const seg of track.segments) {
+    lines.push(`#EXTINF:${seg.duration.toFixed(3)},`);
+    lines.push(mkProxyUrl(seg.url));
+  }
+  lines.push("#EXT-X-ENDLIST");
+  return lines.join("\n");
+}
+
+/**
+ * Converts a Kubb DASH manifest.mpd into an HLS v7 fMP4 master or track playlist
+ * whose initialization and media segments route through `/api/kubb?action=hls`.
+ */
+export function convertMpdToHls(mpdXml, mpdUrl, referer, trackKind = "") {
+  const mkProxyUrl = (absUrl, extraTrack = "") => {
+    const t = extraTrack ? `&track=${encodeURIComponent(extraTrack)}` : "";
+    return `/api/kubb?action=hls${t}&url=${encodeURIComponent(absUrl)}&ref=${encodeURIComponent(referer)}`;
+  };
+  const sets = [...String(mpdXml || "").matchAll(/<AdaptationSet\b[\s\S]*?<\/AdaptationSet>/gi)].map((m) =>
+    parseMpdAdaptationSet(m[0], mpdUrl),
+  );
+  const parsed = sets.filter(Boolean);
+  const videoTrack = parsed.find((t) => t.kind === "video") || null;
+  const audioTrack = parsed.find((t) => t.kind === "audio") || null;
+
+  if (trackKind === "audio") {
+    if (!audioTrack) return null;
+    return buildHlsMediaPlaylist(audioTrack, mkProxyUrl);
+  }
+  if (trackKind === "video" || (videoTrack && !audioTrack)) {
+    if (!videoTrack) return null;
+    return buildHlsMediaPlaylist(videoTrack, mkProxyUrl);
+  }
+  if (!videoTrack && audioTrack) {
+    return buildHlsMediaPlaylist(audioTrack, mkProxyUrl);
+  }
+  if (!videoTrack || !audioTrack) return null;
+
+  const codecs = [videoTrack.codecs, audioTrack.codecs].filter(Boolean).join(",");
+  const totalBw = videoTrack.bandwidth + audioTrack.bandwidth;
+  const resAttr =
+    videoTrack.width && videoTrack.height ? `,RESOLUTION=${videoTrack.width}x${videoTrack.height}` : "";
+  const langAttr = audioTrack.lang ? `,LANGUAGE="${audioTrack.lang}"` : "";
+
+  return [
+    "#EXTM3U",
+    "#EXT-X-VERSION:7",
+    `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Default",DEFAULT=YES,AUTOSELECT=YES${langAttr},URI="${mkProxyUrl(mpdUrl, "audio")}"`,
+    `#EXT-X-STREAM-INF:BANDWIDTH=${totalBw},CODECS="${codecs}"${resAttr},AUDIO="audio"`,
+    mkProxyUrl(mpdUrl, "video"),
+  ].join("\n");
+}
+
+async function fetchKubbMpd(mpdUrl, referer) {
+  const attempts = referer ? ["with-origin", "no-origin", "bare"] : ["bare"];
+  for (const mode of attempts) {
+    const hdrs = new Headers({
+      "User-Agent": KUBB_HEADERS["User-Agent"],
+      Accept: "*/*",
+    });
+    if (mode !== "bare" && referer) {
+      hdrs.set("Referer", referer);
+      if (mode === "with-origin") {
+        try {
+          hdrs.set("Origin", new URL(referer).origin);
+        } catch {}
+      }
+    }
+    const res = await fetch(mpdUrl, { headers: hdrs, redirect: "follow" });
+    if (res.ok) {
+      const text = await res.text();
+      if (text.includes("<MPD")) {
+        return { ok: true, status: 200, xml: text, finalUrl: res.url || mpdUrl };
+      }
+    }
+  }
+  return { ok: false, status: 403, xml: "", finalUrl: mpdUrl };
+}
+
 export async function onRequestOptions() {
   return new Response(null, { status: 204, headers: JSON_CORS_HEADERS });
 }
@@ -307,7 +492,41 @@ export async function onRequestGet({ request }) {
     const action = (reqUrl.searchParams.get("action") || "home").trim();
 
     if (action === "hls") {
-      return await handleHlsProxy(request, "/api/kubb", `${KUBB_WEB_BASE}/`);
+      const targetRaw = reqUrl.searchParams.get("url") || "";
+      const referer = reqUrl.searchParams.has("ref")
+        ? reqUrl.searchParams.get("ref") || ""
+        : `${KUBB_WEB_BASE}/`;
+      const trackKind = (reqUrl.searchParams.get("track") || "").trim().toLowerCase();
+
+      if (targetRaw && (trackKind === "video" || trackKind === "audio" || /\.mpd(\?|$)/i.test(targetRaw))) {
+        const mpdFetch = await fetchKubbMpd(targetRaw, referer);
+        if (!mpdFetch.ok) {
+          return jsonResponse({ error: `Upstream MPD HTTP ${mpdFetch.status}` }, mpdFetch.status);
+        }
+        const m3u8 = convertMpdToHls(mpdFetch.xml, mpdFetch.finalUrl, referer, trackKind);
+        if (!m3u8) {
+          return jsonResponse({ error: "Unable to parse Kubb DASH manifest" }, 502);
+        }
+        return hlsResponse(m3u8);
+      }
+
+      const proxyRes = await handleHlsProxy(request, "/api/kubb", `${KUBB_WEB_BASE}/`);
+      // CDN hosts like dataphasore.vip / netvortex*.vip reject Worker fetches to chunklist.m3u8
+      // with HTTP 403 while serving manifest.mpd and .m4s segments normally; synthesize HLS v7.
+      if ((proxyRes.status === 403 || proxyRes.status === 520) && targetRaw) {
+        try {
+          const parsedTarget = new URL(targetRaw);
+          if (parsedTarget.pathname.toLowerCase().endsWith(".m3u8")) {
+            parsedTarget.pathname = parsedTarget.pathname.replace(/[^/]+\.m3u8$/i, "manifest.mpd");
+            const mpdFetch = await fetchKubbMpd(parsedTarget.toString(), referer);
+            if (mpdFetch.ok) {
+              const m3u8 = convertMpdToHls(mpdFetch.xml, mpdFetch.finalUrl, referer, trackKind);
+              if (m3u8) return hlsResponse(m3u8);
+            }
+          }
+        } catch {}
+      }
+      return proxyRes;
     }
 
     if (action === "home") {
