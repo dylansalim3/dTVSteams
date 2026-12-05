@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.22.0](https://github.com/dylansalim3/dTVSteams/compare/v1.21.0...v1.22.0) (2026-12-05)
+
+
+### Features
+
+* **web:** add lowercase /tv and /tv.apk short download redirects ([3eaebf4](https://github.com/dylansalim3/dTVSteams/commit/3eaebf495ac856eb66aa6622128ee51ddbfbf169))
+
+
+### Bug Fixes
+
+* **player,downloads:** sync system brightness/volume, pinch-to-fill zoom, and network-aware download resume ([992616f](https://github.com/dylansalim3/dTVSteams/commit/992616f325865a198b98a1e8ecac85b91bd51c76))
+
 ## [1.21.0](https://github.com/dylansalim3/dTVSteams/compare/v1.20.4...v1.21.0) (2026-12-03)
 
 
