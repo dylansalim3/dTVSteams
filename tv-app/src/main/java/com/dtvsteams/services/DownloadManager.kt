@@ -8,6 +8,7 @@ import com.dtvsteams.catalog.Parser
 import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.kubb.KubbService
+import com.dtvsteams.nunuyy.NunuyyService
 import com.dtvsteams.xiaobao.XiaobaoService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -365,6 +366,7 @@ object DownloadManager {
             when {
                 url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)
                 url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)
+                url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)
                 url.contains("dbku.tv") || url.contains("dbkk.cc") || url.contains("/vodplay/") || url.contains("/dbkp/") ->
                     DubokuService().fetchPlayStreamUrl(url)
                 else -> {
@@ -616,11 +618,13 @@ object DownloadManager {
     private fun buildHeaders(partUrl: String, streamUrl: String, showId: String): Map<String, String> {
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || showId == "kubb"
         val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || showId == "xiaobao"
+        val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || showId == "nunuyy"
         val isDbkk = partUrl.contains("dbkk.cc") || streamUrl.contains("dbkk.cc")
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
             isXiaobao -> "https://www.xiaobaotv.tv/"
+            isNunuyy -> "https://www.nunuyy5.com/"
             isDbkk -> "https://www.dbkk.cc/"
             isDuboku -> "https://www.dbku.tv/"
             else -> "https://srgoideas.com/"

@@ -260,6 +260,7 @@ class CatalogParser {
     if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return 'dbku';
     if (lower.contains('kubb') || s.contains('酷播')) return 'kubb';
     if (lower.contains('xbtv') || lower.contains('xiaobao') || s.contains('小寶影院')) return 'xiaobao';
+    if (lower.contains('nnvod') || lower.contains('nunuyy') || s.contains('努努影院')) return 'nunuyy';
     return '';
   }
 
@@ -278,6 +279,7 @@ class CatalogParser {
     if (lower.contains('dbku') || s.contains('獨播庫') || lower.contains('dbokutv')) return '獨播庫';
     if (lower.contains('kubb') || s.contains('酷播')) return '酷播';
     if (lower.contains('xbtv') || lower.contains('xiaobao') || s.contains('小寶影院')) return '小寶影院';
+    if (lower.contains('nnvod') || lower.contains('nunuyy') || s.contains('努努影院')) return '努努影院';
     return '';
   }
 

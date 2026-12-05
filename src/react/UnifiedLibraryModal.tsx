@@ -129,6 +129,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     duboku: true,
     kubb: true,
     xiaobao: true,
+    nunuyy: true,
   });
 
   const [selectedShowId, setSelectedShowId] = useState<string | null>(null);

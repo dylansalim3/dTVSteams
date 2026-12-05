@@ -18,6 +18,7 @@ import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
 import 'ui/kubb_screen.dart';
+import 'ui/nunuyy_screen.dart';
 import 'ui/player_screen.dart';
 import 'ui/xiaobao_screen.dart';
 
@@ -180,6 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
         DefaultHomePage.duboku => const DubokuScreen(),
         DefaultHomePage.kubb => const KubbScreen(),
         DefaultHomePage.xiaobao => const XiaobaoScreen(),
+        DefaultHomePage.nunuyy => const NunuyyScreen(),
         DefaultHomePage.tvShows => const SizedBox.shrink(),
       };
       Navigator.of(context).push(
@@ -359,6 +361,7 @@ class _HomeScreenState extends State<HomeScreen> {
       onSelectDuboku: _openDuboku,
       onSelectKubb: _openKubb,
       onSelectXiaobao: _openXiaobao,
+      onSelectNunuyy: _openNunuyy,
     );
   }
 
@@ -492,6 +495,14 @@ class _HomeScreenState extends State<HomeScreen> {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => const XiaobaoScreen(),
+      ),
+    );
+  }
+
+  void _openNunuyy() {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const NunuyyScreen(),
       ),
     );
   }

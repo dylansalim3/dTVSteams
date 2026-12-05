@@ -604,6 +604,25 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
         },
       ]),
     );
+    localStorage.setItem(
+      "dtv_nunuyy_favorites",
+      JSON.stringify([
+        {
+          id: "202620131",
+          title: "努努不夜港",
+          detailUrl: "https://www.nunuyy5.com/vod/202620131.html",
+          posterUrl: "https://www.nunuyy5.com/pic2/202620131.jpg",
+          score: "6.2",
+          status: "第14集",
+          actors: "",
+          director: "",
+          categoryName: "動作",
+          region: "大陸",
+          year: "2026",
+          overview: "",
+        },
+      ]),
+    );
 
     // 1. Desktop viewport (>= 768px): picture-first 16:9 thumbnail cards in grid
     const originalMatchMedia = window.matchMedia;
@@ -625,13 +644,14 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     // Desktop picture-first grid renders aspect-video <img> thumbnails (explicit height/aspect-video & grid container)
     expect(desktopContainer.querySelector("div.grid img")).toBeTruthy();
 
-    // Open Library -> Favorites tab -> verify all 4 collapsible source sections appear
+    // Open Library -> Favorites tab -> verify all 5 collapsible source sections appear
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /我的收藏/ }));
     expect(screen.getByText("電視節目")).toBeTruthy();
     expect(screen.getByText("獨播庫")).toBeTruthy();
     expect(screen.getByText("酷播")).toBeTruthy();
     expect(screen.getByText("小寶影院")).toBeTruthy();
+    expect(screen.getByText("努努影院")).toBeTruthy();
 
     // Click Duboku favorite -> navigates straight to Duboku source detail
     fireEvent.click(screen.getByText("港劇詳情測試"));

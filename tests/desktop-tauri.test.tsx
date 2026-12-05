@@ -215,6 +215,29 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
               ],
             },
           ];
+        case "fetch_nunuyy_home":
+          return [
+            {
+              title: "熱門電影",
+              typeId: "movie",
+              items: [
+                {
+                  id: "202620131",
+                  title: "不夜港",
+                  detailUrl: "https://www.nunuyy5.com/vod/202620131.html",
+                  posterUrl: "https://www.nunuyy5.com/pic2/202620131.jpg",
+                  score: "6.2",
+                  status: "第14集",
+                  actors: "",
+                  director: "",
+                  categoryName: "",
+                  region: "大陸",
+                  year: "2026",
+                  overview: "",
+                },
+              ],
+            },
+          ];
         case "delete_download":
         case "cancel_download":
           return [];
@@ -419,6 +442,7 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     expect(screen.getByText("獨播庫")).toBeTruthy();
     expect(screen.getByText("酷播")).toBeTruthy();
     expect(screen.getByText("小寶影院")).toBeTruthy();
+    expect(screen.getByText("努努影院")).toBeTruthy();
     fireEvent.click(screen.getByText("獨播庫"));
     await waitFor(() => {
       expect(screen.getByText("玫瑰战争")).toBeTruthy();
@@ -431,6 +455,13 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
       expect(screen.getByText("小寶測試強檔片")).toBeTruthy();
     });
     expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("小寶影院");
+
+    fireEvent.click(screen.getByRole("button", { name: "切換節目頻道" }));
+    fireEvent.click(screen.getByText("努努影院"));
+    await waitFor(() => {
+      expect(screen.getByText("不夜港")).toBeTruthy();
+    });
+    expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("努努影院");
   });
 
   it("migrates legacy localStorage favorites, history, and search history into native storage and confirms Clear All Favorites", async () => {

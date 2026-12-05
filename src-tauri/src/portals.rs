@@ -15,6 +15,7 @@ pub const KUBB_WEB_BASE: &str = "https://www.kubb.tv";
 pub const KUBB_M10_BASE: &str = "https://m10.kubb.tv";
 pub const KUBB_RANK_BASE: &str = "https://rankv21.kubb.tv";
 pub const XIAOBAO_BASE: &str = "https://www.xiaobaotv.tv";
+pub const NUNUYY_BASE: &str = "https://www.nunuyy5.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -3053,6 +3054,668 @@ pub async fn resolve_xiaobao_play(path: String) -> Result<PortalPlayResult, Stri
     })
 }
 
+// ---------- Nunuyy (努努影院) Client & Parsers ----------
+
+pub fn extract_nunuyy_vod_id(input: &str) -> String {
+    let trimmed = input.trim();
+    let clean = trimmed.strip_prefix("nnvod_").unwrap_or(trimmed).trim();
+    if let Some(c) = Regex::new(r"/vod/(\d+)(?:\.html)?")
+        .ok()
+        .and_then(|r| r.captures(clean))
+    {
+        return c[1].to_string();
+    }
+    if let Some(c) = Regex::new(r"(?:/nnvod/)?(\d+)-[a-zA-Z0-9_]+")
+        .ok()
+        .and_then(|r| r.captures(clean))
+    {
+        return c[1].to_string();
+    }
+    if let Some(c) = Regex::new(r"(\d+)").ok().and_then(|r| r.captures(clean)) {
+        return c[1].to_string();
+    }
+    clean.to_string()
+}
+
+fn nunuyy_headers(referer: Option<&str>) -> HeaderMap {
+    let default_ref = format!("{}/", NUNUYY_BASE);
+    duboku_headers(referer.unwrap_or(&default_ref))
+}
+
+fn parse_nunuyy_cards<'a>(li_iter: impl Iterator<Item = ElementRef<'a>>) -> Vec<PortalVodItem> {
+    let sel_h2_a = Selector::parse("h2 a").unwrap();
+    let sel_a_vod = Selector::parse(r#"a[href*="/vod/"]"#).unwrap();
+    let sel_img = Selector::parse("img").unwrap();
+    let sel_note = Selector::parse("div.note").unwrap();
+    let sel_rate = Selector::parse("span.rate").unwrap();
+    let sel_countrie_span = Selector::parse("div.countrie span").unwrap();
+
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+
+    for li in li_iter {
+        let link = li.select(&sel_a_vod).next();
+        let Some(link) = link else { continue };
+        let href = link.value().attr("href").unwrap_or("").trim();
+        if !href.contains("/vod/") {
+            continue;
+        }
+        let id = extract_nunuyy_vod_id(href);
+        if id.is_empty() || !seen.insert(id.clone()) {
+            continue;
+        }
+
+        let img_el = li.select(&sel_img).next();
+        let h2_title = li.select(&sel_h2_a).next().map(|el| elem_text(&el)).unwrap_or_default();
+        let alt_title = img_el
+            .and_then(|img| img.value().attr("alt"))
+            .map(normalize_ws)
+            .unwrap_or_default();
+        let title = if !h2_title.is_empty() { h2_title } else { alt_title };
+        if title.is_empty() {
+            continue;
+        }
+
+        let poster_raw = img_el
+            .and_then(|img| {
+                img.value()
+                    .attr("data-src")
+                    .or_else(|| img.value().attr("src"))
+            })
+            .unwrap_or("")
+            .trim();
+        let poster_url = resolve_abs(poster_raw, NUNUYY_BASE);
+
+        let status = li
+            .select(&sel_note)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let score = li
+            .select(&sel_rate)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+
+        let mut year = String::new();
+        let mut region = String::new();
+        for sp in li.select(&sel_countrie_span) {
+            let txt = elem_text(&sp);
+            if txt.is_empty() {
+                continue;
+            }
+            if year.is_empty() && txt.len() == 4 && txt.chars().all(|c| c.is_ascii_digit()) {
+                year = txt;
+            } else if region.is_empty() {
+                region = txt;
+            }
+        }
+
+        items.push(PortalVodItem {
+            id: id.clone(),
+            key: String::new(),
+            title,
+            detail_url: format!("{}/vod/{}.html", NUNUYY_BASE, id),
+            poster_url,
+            score,
+            status,
+            actors: String::new(),
+            director: String::new(),
+            category_name: String::new(),
+            region,
+            year,
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        });
+    }
+
+    items
+}
+
+fn nunuyy_tab_mapping(dt_label: &str) -> Option<(&'static str, &'static str)> {
+    match dt_label.trim() {
+        "电影" | "電影" => Some(("電影", "movie")),
+        "电视剧" | "電視劇" => Some(("電視劇", "tv")),
+        "综艺" | "綜藝" => Some(("綜藝", "show")),
+        "动漫" | "動漫" => Some(("動漫", "anime")),
+        _ => None,
+    }
+}
+
+fn nunuyy_trad_heading(raw: &str) -> String {
+    match raw.trim() {
+        "正在上映" => "正在熱映".to_string(),
+        "热门电影" => "熱門電影".to_string(),
+        "热门电视剧" => "熱門電視劇".to_string(),
+        "热门综艺" => "熱門綜藝".to_string(),
+        "热门动漫" => "熱門動漫".to_string(),
+        other => other.to_string(),
+    }
+}
+
+pub fn parse_nunuyy_home_html(html: &str) -> Vec<PortalHomeSection> {
+    let doc = Html::parse_document(html);
+    let sel_lists = Selector::parse("div.lists").unwrap();
+    let sel_h3 = Selector::parse("header h3, h3").unwrap();
+    let sel_dt = Selector::parse("header dt, dl dt").unwrap();
+    let sel_ul = Selector::parse("div.lists-content ul, ul").unwrap();
+    let sel_li = Selector::parse("li").unwrap();
+    let sel_type_a = Selector::parse(r#"a[href*="/type-"]"#).unwrap();
+    let type_re = Regex::new(r"/type-([a-z0-9]+)/").unwrap();
+
+    let mut sections = Vec::new();
+    for block in doc.select(&sel_lists) {
+        let classes = block.value().attr("class").unwrap_or("");
+        if classes.split_whitespace().any(|c| c == "lists-rank" || c == "list-like") {
+            continue;
+        }
+
+        let heading = block
+            .select(&sel_h3)
+            .next()
+            .map(|el| nunuyy_trad_heading(&elem_text(&el)))
+            .unwrap_or_default();
+
+        let dts: Vec<String> = block.select(&sel_dt).map(|el| elem_text(&el)).collect();
+        let uls: Vec<ElementRef> = block.select(&sel_ul).collect();
+        let has_media_tabs = dts.iter().any(|dt| nunuyy_tab_mapping(dt).is_some());
+
+        if has_media_tabs && !uls.is_empty() {
+            for (idx, dt) in dts.iter().enumerate() {
+                let Some((suffix, cat_slug)) = nunuyy_tab_mapping(dt) else {
+                    continue;
+                };
+                let Some(ul) = uls.get(idx) else { continue };
+                let items = parse_nunuyy_cards(ul.select(&sel_li));
+                if !items.is_empty() {
+                    let prefix = if heading.is_empty() { "正在熱映" } else { heading.as_str() };
+                    sections.push(PortalHomeSection {
+                        title: format!("{} · {}", prefix, suffix),
+                        type_id: Some(Value::String(cat_slug.to_string())),
+                        items,
+                    });
+                }
+            }
+            continue;
+        }
+
+        if uls.is_empty() || heading.is_empty() {
+            continue;
+        }
+        let type_id = block
+            .select(&sel_type_a)
+            .next()
+            .and_then(|a| a.value().attr("href"))
+            .and_then(|href| type_re.captures(href))
+            .map(|c| Value::String(c[1].to_string()));
+        let items = parse_nunuyy_cards(uls[0].select(&sel_li));
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: heading,
+                type_id,
+                items,
+            });
+        }
+    }
+
+    sections
+}
+
+fn parse_nunuyy_filter_groups(doc: &Html) -> Vec<PortalFilterGroup> {
+    let sel_filter_dl = Selector::parse("div.lists-content.filter dl").unwrap();
+    let sel_dt = Selector::parse("dt").unwrap();
+    let sel_a = Selector::parse("dd a, a").unwrap();
+
+    let mut groups = Vec::new();
+    for dl in doc.select(&sel_filter_dl) {
+        let raw_dt = dl
+            .select(&sel_dt)
+            .next()
+            .map(|el| elem_text(&el))
+            .unwrap_or_default();
+        let clean_dt = raw_dt.trim_end_matches(|c| c == ':' || c == '：').trim();
+        let (key, title) = match clean_dt {
+            "分类" | "类型" | "類型" => ("genre", "類型"),
+            "地区" | "地區" => ("country", "地區"),
+            "年代" | "年份" => ("year", "年份"),
+            _ => continue,
+        };
+
+        let mut options = vec![PortalFilterOption {
+            label: "全部".to_string(),
+            value: String::new(),
+        }];
+        let mut seen = HashSet::new();
+        seen.insert(String::new());
+
+        for a in dl.select(&sel_a) {
+            let label = elem_text(&a);
+            if label.is_empty() {
+                continue;
+            }
+            let href = a.value().attr("href").unwrap_or("");
+            let full = resolve_abs(href, NUNUYY_BASE);
+            let val = reqwest::Url::parse(&full)
+                .ok()
+                .and_then(|u| {
+                    u.query_pairs()
+                        .find(|(k, _)| k == key)
+                        .map(|(_, v)| v.into_owned())
+                })
+                .unwrap_or_default();
+            if seen.insert(val.clone()) {
+                options.push(PortalFilterOption { label, value: val });
+            }
+        }
+
+        if options.len() > 1 {
+            groups.push(PortalFilterGroup {
+                title: title.to_string(),
+                key: key.to_string(),
+                options,
+            });
+        }
+    }
+
+    groups
+}
+
+fn compute_nunuyy_total_pages(html: &str, item_count: usize, page: u32) -> u32 {
+    let mut max_page = if item_count >= 24 { page + 1 } else { page };
+    if let Ok(re) = Regex::new(r"[?&]page=(\d+)") {
+        for cap in re.captures_iter(html) {
+            if let Ok(n) = cap[1].parse::<u32>() {
+                if n > max_page {
+                    max_page = n;
+                }
+            }
+        }
+    }
+    max_page.max(page)
+}
+
+pub fn parse_nunuyy_category_html(html: &str, current_page: u32) -> PortalPageResult {
+    let doc = Html::parse_document(html);
+    let sel_content = Selector::parse("div.lists-content").unwrap();
+    let sel_li = Selector::parse("ul li, li").unwrap();
+
+    let grid_el = doc
+        .select(&sel_content)
+        .find(|el| !el.value().attr("class").unwrap_or("").contains("filter"));
+    let items = if let Some(grid) = grid_el {
+        parse_nunuyy_cards(grid.select(&sel_li))
+    } else {
+        Vec::new()
+    };
+    let filter_groups = parse_nunuyy_filter_groups(&doc);
+    let total_pages = compute_nunuyy_total_pages(html, items.len(), current_page);
+
+    PortalPageResult {
+        items,
+        current_page,
+        total_pages,
+        total_count: None,
+        filter_groups,
+    }
+}
+
+pub fn parse_nunuyy_search_html(html: &str, current_page: u32) -> PortalPageResult {
+    let mut res = parse_nunuyy_category_html(html, current_page);
+    res.filter_groups.clear();
+    res
+}
+
+pub fn parse_nunuyy_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
+    let clean_id = extract_nunuyy_vod_id(fallback_id);
+    let doc = Html::parse_document(html);
+
+    let sel_h1 = Selector::parse("h1.product-title, h1").unwrap();
+    let sel_span = Selector::parse("span").unwrap();
+    let mut title = String::new();
+    let mut year = String::new();
+    if let Some(h1) = doc.select(&sel_h1).next() {
+        let span_txt = h1
+            .select(&sel_span)
+            .next()
+            .map(|sp| elem_text(&sp))
+            .unwrap_or_default();
+        if let Some(c) = Regex::new(r"(\d{4})").ok().and_then(|r| r.captures(&span_txt)) {
+            year = c[1].to_string();
+        }
+        let full_h1 = elem_text(&h1);
+        title = if !span_txt.is_empty() {
+            normalize_ws(&full_h1.replace(&span_txt, ""))
+        } else {
+            full_h1
+        };
+    }
+
+    let sel_detail_img = Selector::parse("img.detail-img, img[src*='/pic']").unwrap();
+    let poster_url = doc
+        .select(&sel_detail_img)
+        .next()
+        .and_then(|img| img.value().attr("data-src").or_else(|| img.value().attr("src")))
+        .map(|raw| resolve_abs(raw, NUNUYY_BASE))
+        .unwrap_or_default();
+
+    let sel_rate = Selector::parse("span.rate").unwrap();
+    let score = doc
+        .select(&sel_rate)
+        .next()
+        .map(|el| elem_text(&el))
+        .unwrap_or_default();
+
+    let sel_excerpt = Selector::parse("div.product-excerpt").unwrap();
+    let sel_a = Selector::parse("a").unwrap();
+    let mut director = String::new();
+    let mut actors = String::new();
+    let mut category_name = String::new();
+    let mut region = String::new();
+    let mut overview = String::new();
+
+    for ex in doc.select(&sel_excerpt) {
+        let full = elem_text(&ex);
+        let links: Vec<String> = ex
+            .select(&sel_a)
+            .map(|a| elem_text(&a))
+            .filter(|s| !s.is_empty())
+            .collect();
+        if let Some(rest) = full
+            .strip_prefix("导演：")
+            .or_else(|| full.strip_prefix("導演："))
+            .or_else(|| full.strip_prefix("导演:"))
+        {
+            director = rest.trim().to_string();
+        } else if full.starts_with("主演：") || full.starts_with("主演:") {
+            actors = if !links.is_empty() {
+                links.join(", ")
+            } else {
+                full.replace("主演：", "").replace("主演:", "").trim().to_string()
+            };
+        } else if full.starts_with("类型：")
+            || full.starts_with("類型：")
+            || full.starts_with("类型:")
+        {
+            category_name = if !links.is_empty() {
+                links.join(" / ")
+            } else {
+                full.replace("类型：", "")
+                    .replace("類型：", "")
+                    .replace("类型:", "")
+                    .trim()
+                    .to_string()
+            };
+        } else if let Some(rest) = full
+            .strip_prefix("制片国家/地区：")
+            .or_else(|| full.strip_prefix("製片國家/地區："))
+            .or_else(|| full.strip_prefix("地区："))
+            .or_else(|| full.strip_prefix("地區："))
+        {
+            region = rest.trim().to_string();
+        } else if let Some(rest) = full
+            .strip_prefix("剧情简介：")
+            .or_else(|| full.strip_prefix("劇情簡介："))
+            .or_else(|| full.strip_prefix("简介："))
+        {
+            overview = rest.trim().to_string();
+        }
+    }
+
+    let sel_ep_li = Selector::parse("ul#eps-ul li").unwrap();
+    let mut episodes = Vec::new();
+    let mut seen_slugs = HashSet::new();
+    for li in doc.select(&sel_ep_li) {
+        let slug = li.value().attr("ep_slug").unwrap_or("").trim();
+        if slug.is_empty() || slug.eq_ignore_ascii_case("other") || !seen_slugs.insert(slug.to_string()) {
+            continue;
+        }
+        let label = li
+            .select(&sel_a)
+            .next()
+            .map(|a| elem_text(&a))
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| slug.to_string());
+        episodes.push(PortalEpisodeLink {
+            label,
+            play_path: format!("{}-{}", clean_id, slug),
+            sid: "1".to_string(),
+            nid: slug.to_string(),
+            update_date: String::new(),
+        });
+    }
+
+    let source_groups = if episodes.is_empty() {
+        Vec::new()
+    } else {
+        vec![PortalSourceGroup {
+            name: "努努雲播".to_string(),
+            video_key: String::new(),
+            episodes,
+        }]
+    };
+
+    let sel_like_li = Selector::parse("div.list-like li").unwrap();
+    let related_items = parse_nunuyy_cards(doc.select(&sel_like_li));
+
+    PortalVodDetail {
+        id: clean_id,
+        title,
+        poster_url,
+        score,
+        category_name,
+        region,
+        year,
+        updated_at: String::new(),
+        actors,
+        director,
+        overview,
+        lang: String::new(),
+        cid: String::new(),
+        source_groups,
+        related_title: "猜你喜歡".to_string(),
+        related_items,
+    }
+}
+
+pub fn parse_nunuyy_play_json(json: &Value) -> Option<String> {
+    let plays = json.get("video_plays")?.as_array()?;
+    let mut candidates = Vec::new();
+    for item in plays {
+        let Some(raw) = item.get("play_data").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let mut decoded = raw.trim().to_string();
+        if decoded.contains("%3A%2F%2F") || decoded.contains("%2F") {
+            if let Ok(d) = urlencoding::decode(&decoded) {
+                decoded = d.into_owned();
+            }
+        }
+        let abs = resolve_abs(&decoded, NUNUYY_BASE);
+        if abs.starts_with("http://") || abs.starts_with("https://") {
+            candidates.push(abs);
+        }
+    }
+    candidates
+        .iter()
+        .find(|u| u.to_lowercase().contains(".m3u8"))
+        .cloned()
+        .or_else(|| candidates.into_iter().next())
+}
+
+#[tauri::command]
+pub async fn fetch_nunuyy_home() -> Result<Vec<PortalHomeSection>, String> {
+    let client = http_client()?;
+    let res = client
+        .get(&format!("{}/", NUNUYY_BASE))
+        .headers(nunuyy_headers(None))
+        .send()
+        .await
+        .map_err(|e| format!("Nunuyy home error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Nunuyy home HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_nunuyy_home_html(&body))
+}
+
+#[tauri::command]
+pub async fn fetch_nunuyy_category(
+    type_id: String,
+    page: Option<u32>,
+    genre: Option<String>,
+    country: Option<String>,
+    year: Option<String>,
+    by: Option<String>,
+) -> Result<PortalPageResult, String> {
+    let safe_page = page.unwrap_or(1).max(1);
+    let slug = match type_id.trim().to_lowercase().as_str() {
+        "movie" | "tv" | "show" | "anime" => type_id.trim().to_lowercase(),
+        _ => "tv".to_string(),
+    };
+    let mut params: Vec<(&str, String)> = Vec::new();
+    if let Some(g) = genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(("genre", g.to_string()));
+    }
+    if let Some(c) = country.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(("country", c.to_string()));
+    }
+    if let Some(y) = year.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        params.push(("year", y.to_string()));
+    }
+    if let Some(b) = by.as_deref().map(str::trim) {
+        let ob = match b.to_lowercase().as_str() {
+            "click" | "hits" => "click",
+            "rating" | "score" => "rating",
+            _ => "",
+        };
+        if !ob.is_empty() {
+            params.push(("ob", ob.to_string()));
+        }
+    }
+    if safe_page > 1 {
+        params.push(("page", safe_page.to_string()));
+    }
+
+    let mut url = reqwest::Url::parse(&format!("{}/type-{}/", NUNUYY_BASE, slug))
+        .map_err(|e| e.to_string())?;
+    if !params.is_empty() {
+        let mut qp = url.query_pairs_mut();
+        for (k, v) in &params {
+            qp.append_pair(k, v);
+        }
+    }
+
+    let client = http_client()?;
+    let res = client
+        .get(url)
+        .headers(nunuyy_headers(None))
+        .send()
+        .await
+        .map_err(|e| format!("Nunuyy category error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Nunuyy category HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_nunuyy_category_html(&body, safe_page))
+}
+
+#[tauri::command]
+pub async fn search_nunuyy(query: String, page: Option<u32>) -> Result<PortalPageResult, String> {
+    let trimmed = query.trim();
+    let safe_page = page.unwrap_or(1).max(1);
+    if trimmed.is_empty() {
+        return Ok(PortalPageResult {
+            items: Vec::new(),
+            current_page: safe_page,
+            total_pages: 1,
+            total_count: None,
+            filter_groups: Vec::new(),
+        });
+    }
+    let mut url = format!("{}/vodsearch?q={}", NUNUYY_BASE, urlencoding::encode(trimmed));
+    if safe_page > 1 {
+        url.push_str(&format!("&page={}", safe_page));
+    }
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(nunuyy_headers(None))
+        .send()
+        .await
+        .map_err(|e| format!("Nunuyy search error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Nunuyy search HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_nunuyy_search_html(&body, safe_page))
+}
+
+#[tauri::command]
+pub async fn fetch_nunuyy_detail(id: String) -> Result<PortalVodDetail, String> {
+    let clean_id = extract_nunuyy_vod_id(&id);
+    if clean_id.is_empty() {
+        return Err("缺少影片 ID".to_string());
+    }
+    let url = format!("{}/vod/{}.html", NUNUYY_BASE, clean_id);
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(nunuyy_headers(None))
+        .send()
+        .await
+        .map_err(|e| format!("Nunuyy detail error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Nunuyy detail HTTP {}", res.status()));
+    }
+    let body = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_nunuyy_detail_html(&body, &clean_id))
+}
+
+#[tauri::command]
+pub async fn resolve_nunuyy_play(path: String) -> Result<PortalPlayResult, String> {
+    let clean_path = path
+        .trim()
+        .trim_start_matches("https://www.nunuyy5.com")
+        .trim_start_matches('/')
+        .trim_start_matches("nnvod/")
+        .split('#')
+        .next()
+        .unwrap_or("")
+        .trim();
+    if clean_path.is_empty() {
+        return Err("缺少播放路徑".to_string());
+    }
+    let vod_id = extract_nunuyy_vod_id(clean_path);
+    let referer = if !vod_id.is_empty() {
+        format!("{}/vod/{}.html", NUNUYY_BASE, vod_id)
+    } else {
+        format!("{}/", NUNUYY_BASE)
+    };
+    let url = format!("{}/nnvod/{}", NUNUYY_BASE, clean_path);
+    let client = http_client()?;
+    let res = client
+        .get(&url)
+        .headers(nunuyy_headers(Some(&referer)))
+        .send()
+        .await
+        .map_err(|e| format!("Nunuyy play error: {}", e))?;
+    if !res.status().is_success() {
+        return Err(format!("Nunuyy play HTTP {}", res.status()));
+    }
+    let json: Value = res.json().await.map_err(|e| format!("Nunuyy play JSON error: {}", e))?;
+    let stream_url =
+        parse_nunuyy_play_json(&json).ok_or_else(|| "無法解析努努影院串流位址".to_string())?;
+    let is_hls = stream_url.to_lowercase().contains(".m3u8")
+        || (!stream_url.to_lowercase().contains(".mp4")
+            && !stream_url.to_lowercase().contains(".mkv"));
+    Ok(PortalPlayResult {
+        stream_url,
+        referer,
+        is_hls,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3164,6 +3827,90 @@ mod tests {
         assert_eq!(
             parse_xiaobao_play_stream_url(play_html).as_deref(),
             Some("https://cdn.xiaobao.test/hls/master.m3u8")
+        );
+    }
+
+    #[test]
+    fn parses_nunuyy_vod_ids_home_category_detail_and_play() {
+        assert_eq!(extract_nunuyy_vod_id("nnvod_202620131"), "202620131");
+        assert_eq!(
+            extract_nunuyy_vod_id("https://www.nunuyy5.com/vod/202620131.html"),
+            "202620131"
+        );
+        assert_eq!(extract_nunuyy_vod_id("202620131-ep1"), "202620131");
+
+        let cat_html = r#"
+        <div class="lists-content filter">
+          <dl>
+            <dt>分类:</dt>
+            <dd>
+              <a href="/type-tv/" class="curr">全部</a>
+              <a href="/type-tv/?genre=ju-qing">剧情</a>
+            </dd>
+          </dl>
+          <dl>
+            <dt>年代:</dt>
+            <dd>
+              <a href="/type-tv/" class="curr">全部</a>
+              <a href="/type-tv/?year=2026">2026</a>
+            </dd>
+          </dl>
+        </div>
+        <div class="lists-content">
+          <ul>
+            <li>
+              <a href="/vod/202620131.html" class="thumbnail">
+                <img data-src="/pic2/202620131.jpg" class="thumb lazy" alt="不夜港">
+                <div class="countrie"><span class="orange">2026</span><span class="orange">大陆</span></div>
+              </a>
+              <h2><a href="/vod/202620131.html">不夜港</a></h2>
+              <div class="note"><span>第14集</span></div>
+              <footer><span class="rate">6.2</span></footer>
+            </li>
+          </ul>
+        </div>"#;
+        let cat = parse_nunuyy_category_html(cat_html, 1);
+        assert_eq!(cat.items.len(), 1);
+        assert_eq!(cat.items[0].id, "202620131");
+        assert_eq!(cat.items[0].title, "不夜港");
+        assert_eq!(cat.items[0].poster_url, "https://www.nunuyy5.com/pic2/202620131.jpg");
+        assert_eq!(cat.items[0].year, "2026");
+        assert_eq!(cat.items[0].region, "大陆");
+        assert_eq!(cat.items[0].status, "第14集");
+        assert_eq!(cat.items[0].score, "6.2");
+        assert_eq!(cat.filter_groups.len(), 2);
+        assert_eq!(cat.filter_groups[0].key, "genre");
+        assert_eq!(cat.filter_groups[1].key, "year");
+
+        let detail_html = r#"
+        <h1 class="product-title">不夜港 <span>(2026)</span></h1>
+        <img src="/pic/202620131.jpg" class="thumb detail-img">
+        <span class="rate">6.2</span>
+        <div class="product-excerpt">导演：<span><a href="javascript:;">张敖</a></span></div>
+        <div class="product-excerpt">主演：<span><a href="javascript:;">阳兵卓</a> <a href="javascript:;">田轩宁</a></span></div>
+        <div class="product-excerpt">剧情简介：<span>繁城故事</span></div>
+        <ul id="eps-ul">
+          <li class="play-btn" ep_slug="other"><a href="javascript:;">其他版本</a></li>
+          <li class="play-btn" ep_slug="ep1"><a href="javascript:;">第01集</a></li>
+        </ul>"#;
+        let detail = parse_nunuyy_detail_html(detail_html, "202620131");
+        assert_eq!(detail.title, "不夜港");
+        assert_eq!(detail.year, "2026");
+        assert_eq!(detail.director, "张敖");
+        assert_eq!(detail.actors, "阳兵卓, 田轩宁");
+        assert_eq!(detail.overview, "繁城故事");
+        assert_eq!(detail.source_groups.len(), 1);
+        assert_eq!(detail.source_groups[0].episodes.len(), 1);
+        assert_eq!(detail.source_groups[0].episodes[0].play_path, "202620131-ep1");
+
+        let play_json = json!({
+            "video_plays": [
+                { "play_data": "https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8", "src_site": "bfzy" }
+            ]
+        });
+        assert_eq!(
+            parse_nunuyy_play_json(&play_json).as_deref(),
+            Some("https://v.fengbao14.com/video/index.m3u8")
         );
     }
 }

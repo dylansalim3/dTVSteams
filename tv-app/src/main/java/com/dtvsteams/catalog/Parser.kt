@@ -70,6 +70,7 @@ object Parser {
             lower.contains("dbku") || s.contains("獨播庫") || lower.contains("dbokutv") -> "dbku"
             lower.contains("kubb") || s.contains("酷播") -> "kubb"
             lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "xiaobao"
+            lower.contains("nnvod") || lower.contains("nunuyy") || s.contains("努努影院") -> "nunuyy"
             else -> ""
         }
     }
@@ -86,6 +87,7 @@ object Parser {
             lower.contains("dbku") || s.contains("獨播庫") || lower.contains("dbokutv") -> "獨播庫"
             lower.contains("kubb") || s.contains("酷播") -> "酷播"
             lower.contains("xbtv") || lower.contains("xiaobao") || s.contains("小寶影院") -> "小寶影院"
+            lower.contains("nnvod") || lower.contains("nunuyy") || s.contains("努努影院") -> "努努影院"
             else -> ""
         }
     }

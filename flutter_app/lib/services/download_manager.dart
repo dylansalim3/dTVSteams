@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
 import '../duboku/duboku_service.dart';
 import '../kubb/kubb_service.dart';
+import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_service.dart';
 import 'settings_manager.dart';
 
@@ -465,9 +466,11 @@ class DownloadManager extends ChangeNotifier {
     return showId == 'dbku' ||
         showId == 'kubb' ||
         showId == 'xiaobao' ||
+        showId == 'nunuyy' ||
         episodeId.startsWith('dbku_') ||
         episodeId.startsWith('kubb_') ||
-        episodeId.startsWith('xbtv_');
+        episodeId.startsWith('xbtv_') ||
+        episodeId.startsWith('nnvod_');
   }
 
   int _statusPriority(DownloadStatus status) => switch (status) {
@@ -823,10 +826,16 @@ class DownloadManager extends ChangeNotifier {
           } else if (isTs &&
               (fileName.startsWith('dbku_') ||
                   fileName.startsWith('kubb_') ||
-                  fileName.startsWith('xbtv_'))) {
+                  fileName.startsWith('xbtv_') ||
+                  fileName.startsWith('nunuyy_') ||
+                  fileName.startsWith('nnvod_'))) {
             showId = fileName.startsWith('kubb_')
                 ? 'kubb'
-                : (fileName.startsWith('xbtv_') ? 'xiaobao' : 'dbku');
+                : (fileName.startsWith('xbtv_')
+                    ? 'xiaobao'
+                    : ((fileName.startsWith('nunuyy_') || fileName.startsWith('nnvod_'))
+                        ? 'nunuyy'
+                        : 'dbku'));
             final stem = fileName.substring(0, fileName.length - 3);
             final parts = stem.split('_');
             if (parts.length >= 3) {
@@ -1411,10 +1420,12 @@ class DownloadManager extends ChangeNotifier {
     final isHlsHint = showId == 'dbku' ||
         showId == 'kubb' ||
         showId == 'xiaobao' ||
+        showId == 'nunuyy' ||
         part.url.contains('dbku.tv') ||
         part.url.contains('dbkk.cc') ||
         part.url.contains('kubb.tv') ||
         part.url.contains('xiaobaotv.tv') ||
+        part.url.contains('nunuyy') ||
         part.streamUrl.toLowerCase().contains('.m3u8');
     final initialExt = isHlsHint ? '.ts' : '.mp4';
     final filename = '$showPrefix${episode.date}_${sanitizedTitle}_$sanitizedPart$initialExt';
@@ -1565,6 +1576,8 @@ class DownloadManager extends ChangeNotifier {
                 streamUrl = await KubbService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else if (part.url.contains('xiaobaotv.tv/movie/play/')) {
                 streamUrl = await XiaobaoService(client: activeClient).fetchPlayStreamUrl(part.url);
+              } else if (part.url.contains('nunuyy') && part.url.contains('/nnvod/')) {
+                streamUrl = await NunuyyService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else {
                 final res = await activeClient
                     .get(
@@ -1605,6 +1618,9 @@ class DownloadManager extends ChangeNotifier {
           final isXiaobaoStream = showId == 'xiaobao' ||
               part.url.contains('xiaobaotv.tv') ||
               streamUrl.contains('xiaobaotv.tv');
+          final isNunuyyStream = showId == 'nunuyy' ||
+              part.url.contains('nunuyy') ||
+              streamUrl.contains('nunuyy');
           final isDbkkStream = part.url.contains('dbkk.cc') ||
               streamUrl.contains('dbkk.cc');
           final isDubokuStream = isDbkkStream ||
@@ -1617,9 +1633,11 @@ class DownloadManager extends ChangeNotifier {
                 ? 'https://www.kubb.tv/'
                 : (isXiaobaoStream
                     ? 'https://www.xiaobaotv.tv/'
-                    : (isDbkkStream
-                        ? 'https://www.dbkk.cc/'
-                        : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))),
+                    : (isNunuyyStream
+                        ? 'https://www.nunuyy5.com/'
+                        : (isDbkkStream
+                            ? 'https://www.dbkk.cc/'
+                            : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))),
             if (isKubbStream) 'Origin': 'https://www.kubb.tv',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };

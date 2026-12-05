@@ -42,6 +42,10 @@ import com.dtvsteams.xiaobao.XiaobaoCategories
 import com.dtvsteams.xiaobao.XiaobaoFilterState
 import com.dtvsteams.xiaobao.XiaobaoService
 import com.dtvsteams.xiaobao.XiaobaoVodDetail
+import com.dtvsteams.nunuyy.NunuyyCategories
+import com.dtvsteams.nunuyy.NunuyyFilterState
+import com.dtvsteams.nunuyy.NunuyyService
+import com.dtvsteams.nunuyy.NunuyyVodDetail
 import com.dtvsteams.ui.UiHelpers.dp
 import com.dtvsteams.ui.UiHelpers.dpf
 import kotlinx.coroutines.CoroutineScope
@@ -52,7 +56,8 @@ import kotlinx.coroutines.withContext
 enum class VodPortalType(val id: String, val title: String, val emoji: String, val idPrefix: String) {
     DUBOKU("duboku", "獨播庫", "🎬", "dbku_"),
     KUBB("kubb", "酷播", "🎥", "kubb_"),
-    XIAOBAO("xiaobao", "小寶影院", "🍿", "xbtv_")
+    XIAOBAO("xiaobao", "小寶影院", "🍿", "xbtv_"),
+    NUNUYY("nunuyy", "努努影院", "🎞️", "nnvod_")
 }
 
 data class UnifiedVodCard(
@@ -120,6 +125,7 @@ class VodPortalView(
     private val dubokuService = DubokuService()
     private val kubbService = KubbService()
     private val xiaobaoService = XiaobaoService()
+    private val nunuyyService = NunuyyService()
 
     private var mode = BrowseMode.HOME
     private var selectedCatIndex = 0
@@ -131,6 +137,7 @@ class VodPortalView(
     private var dubokuFilter = DubokuFilterState()
     private var kubbFilter = KubbFilterState()
     private var xiaobaoFilter = XiaobaoFilterState()
+    private var nunuyyFilter = NunuyyFilterState()
     private var availableFilterGroups: List<UnifiedFilterGroup> = emptyList()
 
     private var lastFocusedVodId: String? = null
@@ -430,6 +437,7 @@ class VodPortalView(
         VodPortalType.XIAOBAO -> XiaobaoCategories.all.map { it.typeId.let { _ -> "" } }.let {
             XiaobaoCategories.all.map { it.name }
         }
+        VodPortalType.NUNUYY -> NunuyyCategories.all.map { it.name }
     }
 
     private fun renderNavStrip(focusKey: String? = null) {
@@ -445,7 +453,7 @@ class VodPortalView(
             if (focusKey == key) focusTarget = chip
         }
         addTab("home", "🏠 首頁精選", mode == BrowseMode.HOME) { loadHome(focusTabKey = "home") }
-        if (portalType != VodPortalType.KUBB) {
+        if (portalType != VodPortalType.KUBB && portalType != VodPortalType.NUNUYY) {
             addTab("recent", "🆕 最近更新", mode == BrowseMode.RECENT) { loadRecentUpdates(focusTabKey = "recent") }
         }
         categoryNames().forEachIndexed { idx, name ->
@@ -463,6 +471,7 @@ class VodPortalView(
         dubokuFilter = DubokuFilterState()
         kubbFilter = KubbFilterState()
         xiaobaoFilter = XiaobaoFilterState()
+        nunuyyFilter = NunuyyFilterState()
         if (portalType != VodPortalType.KUBB) availableFilterGroups = emptyList()
     }
 
@@ -480,11 +489,13 @@ class VodPortalView(
             VodPortalType.DUBOKU -> listOf("最新" to "", "人氣" to "人气", "評分" to "评分")
             VodPortalType.KUBB -> listOf("最新" to "0", "人氣" to "1", "評分" to "2")
             VodPortalType.XIAOBAO -> listOf("最新" to "0", "人氣" to "1", "評分" to "2")
+            VodPortalType.NUNUYY -> listOf("最新" to "", "人氣" to "click", "評分" to "rating")
         }
         val activeSortVal = when (portalType) {
             VodPortalType.DUBOKU -> dubokuFilter.sortBy
             VodPortalType.KUBB -> kubbFilter.sortBy.toString()
             VodPortalType.XIAOBAO -> xiaobaoFilter.sortBy.toString()
+            VodPortalType.NUNUYY -> nunuyyFilter.sortBy
         }
         var focusTarget: View? = null
         for ((lbl, valStr) in sortOptions) {
@@ -494,6 +505,7 @@ class VodPortalView(
                     VodPortalType.DUBOKU -> dubokuFilter = dubokuFilter.copy(sortBy = valStr)
                     VodPortalType.KUBB -> kubbFilter = kubbFilter.copy(sortBy = valStr.toIntOrNull() ?: 0)
                     VodPortalType.XIAOBAO -> xiaobaoFilter = xiaobaoFilter.copy(sortBy = valStr.toIntOrNull() ?: 0)
+                    VodPortalType.NUNUYY -> nunuyyFilter = nunuyyFilter.copy(sortBy = valStr)
                 }
                 loadCategory(1, focusFilterKey = key)
             }.apply {
@@ -509,6 +521,7 @@ class VodPortalView(
             VodPortalType.DUBOKU -> dubokuFilter.hasActiveFilters
             VodPortalType.KUBB -> kubbFilter.hasActiveFilters
             VodPortalType.XIAOBAO -> xiaobaoFilter.hasActiveFilters
+            VodPortalType.NUNUYY -> nunuyyFilter.hasActiveFilters
         }
         val advBtn = UiHelpers.makeFocusableButton(
             activity,
@@ -540,6 +553,11 @@ class VodPortalView(
                 if (xiaobaoFilter.area.isNotEmpty()) chips.add("地區:${xiaobaoFilter.area}" to { xiaobaoFilter = xiaobaoFilter.copy(area = ""); loadCategory(1, focusFilterKey = "adv") })
                 if (xiaobaoFilter.year.isNotEmpty()) chips.add("年份:${xiaobaoFilter.year}" to { xiaobaoFilter = xiaobaoFilter.copy(year = ""); loadCategory(1, focusFilterKey = "adv") })
                 if (xiaobaoFilter.letter.isNotEmpty()) chips.add("字母:${xiaobaoFilter.letter}" to { xiaobaoFilter = xiaobaoFilter.copy(letter = ""); loadCategory(1, focusFilterKey = "adv") })
+            }
+            VodPortalType.NUNUYY -> {
+                if (nunuyyFilter.genre.isNotEmpty()) chips.add("類型:${nunuyyFilter.genre}" to { nunuyyFilter = nunuyyFilter.copy(genre = ""); loadCategory(1, focusFilterKey = "adv") })
+                if (nunuyyFilter.country.isNotEmpty()) chips.add("地區:${nunuyyFilter.country}" to { nunuyyFilter = nunuyyFilter.copy(country = ""); loadCategory(1, focusFilterKey = "adv") })
+                if (nunuyyFilter.year.isNotEmpty()) chips.add("年份:${nunuyyFilter.year}" to { nunuyyFilter = nunuyyFilter.copy(year = ""); loadCategory(1, focusFilterKey = "adv") })
             }
         }
         activeFilterChipsRow.visibility = if (chips.isNotEmpty()) View.VISIBLE else View.GONE
@@ -596,6 +614,9 @@ class VodPortalView(
                 "type" -> xiaobaoFilter.subType; "area" -> xiaobaoFilter.area; "year" -> xiaobaoFilter.year
                 "letter" -> xiaobaoFilter.letter; else -> ""
             }
+            VodPortalType.NUNUYY -> when (key) {
+                "genre" -> nunuyyFilter.genre; "country" -> nunuyyFilter.country; "year" -> nunuyyFilter.year; else -> ""
+            }
         }
 
         fun setVal(key: String, v: String) {
@@ -613,6 +634,10 @@ class VodPortalView(
                     "type" -> xiaobaoFilter.copy(subType = v); "area" -> xiaobaoFilter.copy(area = v)
                     "year" -> xiaobaoFilter.copy(year = v); "letter" -> xiaobaoFilter.copy(letter = v)
                     else -> xiaobaoFilter
+                }
+                VodPortalType.NUNUYY -> nunuyyFilter = when (key) {
+                    "genre" -> nunuyyFilter.copy(genre = v); "country" -> nunuyyFilter.copy(country = v)
+                    "year" -> nunuyyFilter.copy(year = v); else -> nunuyyFilter
                 }
             }
         }
@@ -697,6 +722,7 @@ class VodPortalView(
             VodPortalType.DUBOKU -> DubokuCategories.all.indexOfFirst { it.id.toString() == catKey }
             VodPortalType.KUBB -> KubbCategories.all.indexOfFirst { it.id == catKey }
             VodPortalType.XIAOBAO -> XiaobaoCategories.all.indexOfFirst { it.typeId.toString() == catKey }
+            VodPortalType.NUNUYY -> NunuyyCategories.all.indexOfFirst { it.typeSlug == catKey }
         }
         if (idx >= 0) {
             selectedCatIndex = idx
@@ -734,6 +760,11 @@ class VodPortalView(
                         }
                         VodPortalType.XIAOBAO -> xiaobaoService.fetchHome().map { s ->
                             UnifiedHomeSection(s.title, s.typeId?.toString(), s.items.map {
+                                UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors)
+                            })
+                        }
+                        VodPortalType.NUNUYY -> nunuyyService.fetchHome().map { s ->
+                            UnifiedHomeSection(s.title, s.typeSlug, s.items.map {
                                 UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors)
                             })
                         }
@@ -781,7 +812,7 @@ class VodPortalView(
                                 UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors)
                             })
                         }
-                        VodPortalType.KUBB -> emptyList()
+                        VodPortalType.KUBB, VodPortalType.NUNUYY -> emptyList()
                     }
                 }
             }
@@ -803,6 +834,7 @@ class VodPortalView(
         VodPortalType.DUBOKU -> "dbku:${DubokuCategories.all[selectedCatIndex].id}:${dubokuFilter.cacheSignature}:$page"
         VodPortalType.KUBB -> "kubb:${KubbCategories.all[selectedCatIndex].id}:${kubbFilter.cacheSignature}:$page"
         VodPortalType.XIAOBAO -> "xbtv:${XiaobaoCategories.all[selectedCatIndex].typeId}:${xiaobaoFilter.cacheSignature}:$page"
+        VodPortalType.NUNUYY -> "nnvod:${NunuyyCategories.all[selectedCatIndex].typeSlug}:${nunuyyFilter.cacheSignature}:$page"
     }
 
     private fun loadCategory(
@@ -860,6 +892,19 @@ class VodPortalView(
                         VodPortalType.XIAOBAO -> {
                             val cat = XiaobaoCategories.all[selectedCatIndex]
                             val r = xiaobaoService.fetchCategory(cat.typeId, page, xiaobaoFilter)
+                            val fg = r.filterGroups.map { g ->
+                                UnifiedFilterGroup(g.title, g.key, g.options.map { UnifiedFilterOption(it.label, it.value) })
+                            }
+                            CachedPagePayload(
+                                r.items.map { UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors) },
+                                r.currentPage,
+                                r.totalPages,
+                                fg
+                            )
+                        }
+                        VodPortalType.NUNUYY -> {
+                            val cat = NunuyyCategories.all[selectedCatIndex]
+                            val r = nunuyyService.fetchCategory(cat.typeSlug, page, nunuyyFilter)
                             val fg = r.filterGroups.map { g ->
                                 UnifiedFilterGroup(g.title, g.key, g.options.map { UnifiedFilterOption(it.label, it.value) })
                             }
@@ -929,6 +974,10 @@ class VodPortalView(
                         }
                         VodPortalType.XIAOBAO -> {
                             val r = xiaobaoService.search(trimmed, page)
+                            CachedPagePayload(r.items.map { UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors) }, r.currentPage, r.totalPages, emptyList())
+                        }
+                        VodPortalType.NUNUYY -> {
+                            val r = nunuyyService.search(trimmed, page)
                             CachedPagePayload(r.items.map { UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors) }, r.currentPage, r.totalPages, emptyList())
                         }
                     }
@@ -1278,6 +1327,7 @@ class VodDetailView(
                         VodPortalType.DUBOKU -> DubokuService().fetchDetail(card.detailUrl.ifEmpty { card.id }).toUnified()
                         VodPortalType.KUBB -> KubbService().fetchDetail(card.id).toUnified()
                         VodPortalType.XIAOBAO -> XiaobaoService().fetchDetail(card.detailUrl.ifEmpty { card.id }).toUnified()
+                        VodPortalType.NUNUYY -> NunuyyService().fetchDetail(card.detailUrl.ifEmpty { card.id }).toUnified()
                     }
                 }.getOrNull()
             }
@@ -1322,6 +1372,7 @@ class VodDetailView(
                 VodPortalType.DUBOKU -> DubokuService.playUrl(ep.playPath)
                 VodPortalType.KUBB -> KubbService.playUrl(ep.playPath)
                 VodPortalType.XIAOBAO -> XiaobaoService.playUrl(ep.playPath)
+                VodPortalType.NUNUYY -> NunuyyService.playUrl(ep.playPath)
             }
             CatalogPart(label = ep.label, url = fullUrl, title = "${d.title} - ${ep.label}")
         } ?: emptyList()
@@ -1330,6 +1381,7 @@ class VodDetailView(
             VodPortalType.DUBOKU -> "dbku"
             VodPortalType.KUBB -> "kubb"
             VodPortalType.XIAOBAO -> "xiaobao"
+            VodPortalType.NUNUYY -> "nunuyy"
         }
         return CatalogEpisode(
             id = "${portalType.idPrefix}${d.id}",
@@ -1640,6 +1692,15 @@ class VodDetailView(
     )
 
     private fun XiaobaoVodDetail.toUnified() = UnifiedVodDetail(
+        id = id, title = title, posterUrl = posterUrl, score = score, categoryName = categoryName,
+        region = region, year = year, updatedAt = updatedAt, actors = actors, director = director,
+        overview = overview,
+        sourceGroups = sourceGroups.map { g -> UnifiedSourceGroup(g.name, g.episodes.map { UnifiedEpisodeLink(it.label, it.playPath) }) },
+        relatedTitle = relatedTitle,
+        relatedItems = relatedItems.map { UnifiedVodCard(it.id, it.title, it.detailUrl, it.posterUrl, it.score, it.status, it.actors) }
+    )
+
+    private fun NunuyyVodDetail.toUnified() = UnifiedVodDetail(
         id = id, title = title, posterUrl = posterUrl, score = score, categoryName = categoryName,
         region = region, year = year, updatedAt = updatedAt, actors = actors, director = director,
         overview = overview,

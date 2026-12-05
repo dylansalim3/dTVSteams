@@ -7,6 +7,8 @@ import '../duboku/duboku_service.dart';
 import '../kubb/kubb_models.dart';
 import '../kubb/kubb_service.dart';
 import '../main.dart';
+import '../nunuyy/nunuyy_models.dart';
+import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_models.dart';
 import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
@@ -20,6 +22,7 @@ import 'favorites_screen.dart';
 import 'history_screen.dart';
 import 'kubb_screen.dart';
 import 'media_library_row.dart';
+import 'nunuyy_screen.dart';
 import 'player_screen.dart';
 import 'show_channel_icon.dart';
 import 'storage_location_sheet.dart';
@@ -33,6 +36,8 @@ class DownloadsScreen extends StatefulWidget {
   final KubbService? kubbService;
   final bool xiaobaoOnly;
   final XiaobaoService? xiaobaoService;
+  final bool nunuyyOnly;
+  final NunuyyService? nunuyyService;
 
   const DownloadsScreen({
     super.key,
@@ -43,19 +48,41 @@ class DownloadsScreen extends StatefulWidget {
     this.kubbService,
     this.xiaobaoOnly = false,
     this.xiaobaoService,
+    this.nunuyyOnly = false,
+    this.nunuyyService,
   });
 
   /// Navigates from any unified library item (Downloads, Bookmarks, History) to its
-  /// respective source page (Xiaobao, Kubb, Duboku, or Normal TV Show).
+  /// respective source page (Nunuyy, Xiaobao, Kubb, Duboku, or Normal TV Show).
   static void openSourceDetailFromEpisode(
     BuildContext context,
     CatalogEpisode ep, {
     DubokuService? dubokuService,
     KubbService? kubbService,
     XiaobaoService? xiaobaoService,
+    NunuyyService? nunuyyService,
   }) {
     final combinedHint =
         '${ep.showId} ${ep.id} ${ep.url} ${ep.parts.isNotEmpty ? ep.parts.first.url : ""} ${ep.showName}';
+    if (ep.showId == 'nunuyy' ||
+        ep.id.startsWith('nnvod_') ||
+        combinedHint.contains('nunuyy')) {
+      final vodId = NunuyyService.extractVodId(ep.id.startsWith('nnvod_') ? ep.id : ep.url);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => NunuyyDetailScreen(
+            service: nunuyyService,
+            item: NunuyyVodItem(
+              id: vodId,
+              title: ep.title,
+              detailUrl: NunuyyService.detailUrl(vodId),
+              posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+            ),
+          ),
+        ),
+      );
+      return;
+    }
     if (ep.showId == 'xiaobao' ||
         ep.id.startsWith('xbtv_') ||
         combinedHint.contains('xiaobaotv.tv')) {
@@ -132,6 +159,7 @@ class DownloadsScreen extends StatefulWidget {
     DubokuService? dubokuService,
     KubbService? kubbService,
     XiaobaoService? xiaobaoService,
+    NunuyyService? nunuyyService,
   }) {
     if (rec.episode != null) {
       openSourceDetailFromEpisode(
@@ -140,6 +168,24 @@ class DownloadsScreen extends StatefulWidget {
         dubokuService: dubokuService,
         kubbService: kubbService,
         xiaobaoService: xiaobaoService,
+        nunuyyService: nunuyyService,
+      );
+      return;
+    }
+    if (rec.episodeId.startsWith('nnvod_') || rec.showName == '努努影院') {
+      final vodId = NunuyyService.extractVodId(rec.episodeId);
+      Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => NunuyyDetailScreen(
+            service: nunuyyService,
+            item: NunuyyVodItem(
+              id: vodId,
+              title: rec.effectiveTitle,
+              detailUrl: NunuyyService.detailUrl(vodId),
+              posterUrl: rec.effectiveThumbnail,
+            ),
+          ),
+        ),
       );
       return;
     }
@@ -293,6 +339,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       dubokuService: widget.dubokuService,
       kubbService: widget.kubbService,
       xiaobaoService: widget.xiaobaoService,
+      nunuyyService: widget.nunuyyService,
     );
   }
 
@@ -303,6 +350,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       dubokuService: widget.dubokuService,
       kubbService: widget.kubbService,
       xiaobaoService: widget.xiaobaoService,
+      nunuyyService: widget.nunuyyService,
     );
   }
 
@@ -315,7 +363,11 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
   bool _isXiaobaoDownload(DownloadItem item) =>
       item.showId == 'xiaobao' || item.episodeId.startsWith('xbtv_');
 
+  bool _isNunuyyDownload(DownloadItem item) =>
+      item.showId == 'nunuyy' || item.episodeId.startsWith('nnvod_');
+
   bool _matchesScope(DownloadItem item) {
+    if (widget.nunuyyOnly) return _isNunuyyDownload(item);
     if (widget.xiaobaoOnly) return _isXiaobaoDownload(item);
     if (widget.kubbOnly) return _isKubbDownload(item);
     if (widget.dubokuOnly) return _isDubokuDownload(item);
@@ -519,6 +571,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
             dubokuService: widget.dubokuService,
             kubbService: widget.kubbService,
             xiaobaoService: widget.xiaobaoService,
+            nunuyyService: widget.nunuyyService,
           ),
         ),
       ),
@@ -535,19 +588,23 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
     final failedList = _manager.failedDownloads.where(_matchesScope).toList();
     final allScopeItems = [...activeList, ...queuedList, ...completedList, ...failedList];
     final totalItemCount = allScopeItems.length;
-    final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly;
-    final scopedName = widget.xiaobaoOnly
-        ? '小寶影院'
-        : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : ''));
+    final isScoped = widget.dubokuOnly || widget.kubbOnly || widget.xiaobaoOnly || widget.nunuyyOnly;
+    final scopedName = widget.nunuyyOnly
+        ? '努努影院'
+        : (widget.xiaobaoOnly
+            ? '小寶影院'
+            : (widget.kubbOnly ? '酷播' : (widget.dubokuOnly ? '獨播庫' : '')));
     final int scopedBytes = isScoped
         ? allScopeItems.fold<int>(0, (sum, item) => sum + item.downloadedBytes)
         : _manager.totalDownloadedBytes;
     final totalSize = _manager.formatBytes(scopedBytes);
     final folderPath = _manager.downloadDirectoryPath;
     final episodes = downloadedEpisodes;
-    final String? showScope = widget.xiaobaoOnly
-        ? 'xiaobao'
-        : (widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null));
+    final String? showScope = widget.nunuyyOnly
+        ? 'nunuyy'
+        : (widget.xiaobaoOnly
+            ? 'xiaobao'
+            : (widget.kubbOnly ? 'kubb' : (widget.dubokuOnly ? 'dbku' : null)));
     final favoritesCount = _favoritesManager.favoriteEpisodes
         .where((ep) => FavoritesBody.matchesShowFilter(ep, showScope))
         .length;
@@ -1184,6 +1241,7 @@ class DownloadShowEpisodesScreen extends StatefulWidget {
   final DubokuService? dubokuService;
   final KubbService? kubbService;
   final XiaobaoService? xiaobaoService;
+  final NunuyyService? nunuyyService;
 
   const DownloadShowEpisodesScreen({
     super.key,
@@ -1191,6 +1249,7 @@ class DownloadShowEpisodesScreen extends StatefulWidget {
     this.dubokuService,
     this.kubbService,
     this.xiaobaoService,
+    this.nunuyyService,
   });
 
   @override
@@ -1424,6 +1483,7 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                             dubokuService: widget.dubokuService,
                             kubbService: widget.kubbService,
                             xiaobaoService: widget.xiaobaoService,
+                            nunuyyService: widget.nunuyyService,
                           ),
                           child: const Text('查看詳情與更多集數'),
                         ),
@@ -1648,6 +1708,7 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                           dubokuService: widget.dubokuService,
                           kubbService: widget.kubbService,
                           xiaobaoService: widget.xiaobaoService,
+                          nunuyyService: widget.nunuyyService,
                         ),
                         child: Text(
                           '查看詳情與更多集數',

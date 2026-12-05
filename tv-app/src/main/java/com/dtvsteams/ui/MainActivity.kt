@@ -53,6 +53,7 @@ class MainActivity : AppCompatActivity() {
             DefaultHomePage.DUBOKU -> pushRoot(createPortalEntry(VodPortalType.DUBOKU))
             DefaultHomePage.KUBB -> pushRoot(createPortalEntry(VodPortalType.KUBB))
             DefaultHomePage.XIAOBAO -> pushRoot(createPortalEntry(VodPortalType.XIAOBAO))
+            DefaultHomePage.NUNUYY -> pushRoot(createPortalEntry(VodPortalType.NUNUYY))
         }
     }
 
@@ -138,7 +139,8 @@ class MainActivity : AppCompatActivity() {
             },
             onSelectDuboku = { pushRoot(createPortalEntry(VodPortalType.DUBOKU)) },
             onSelectKubb = { pushRoot(createPortalEntry(VodPortalType.KUBB)) },
-            onSelectXiaobao = { pushRoot(createPortalEntry(VodPortalType.XIAOBAO)) }
+            onSelectXiaobao = { pushRoot(createPortalEntry(VodPortalType.XIAOBAO)) },
+            onSelectNunuyy = { pushRoot(createPortalEntry(VodPortalType.NUNUYY)) }
         )
     }
 
@@ -221,6 +223,9 @@ class MainActivity : AppCompatActivity() {
             },
             onOpenXiaobaoDetail = { x ->
                 pushScreen(createVodDetailEntry(VodPortalType.XIAOBAO, UnifiedVodCard(x.id, x.title, x.detailUrl, x.posterUrl)))
+            },
+            onOpenNunuyyDetail = { n ->
+                pushScreen(createVodDetailEntry(VodPortalType.NUNUYY, UnifiedVodCard(n.id, n.title, n.detailUrl, n.posterUrl)))
             }
         )
     }

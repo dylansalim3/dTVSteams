@@ -332,6 +332,36 @@ export async function desktopResolveXiaobaoPlay(path: string): Promise<PortalPla
   return invoke<PortalPlayResult>("resolve_xiaobao_play", { path });
 }
 
+export async function desktopFetchNunuyyHome(): Promise<PortalHomeSection[]> {
+  return invoke<PortalHomeSection[]>("fetch_nunuyy_home");
+}
+
+export async function desktopFetchNunuyyCategory(params: {
+  typeId: string;
+  page?: number;
+  genre?: string;
+  country?: string;
+  year?: string;
+  by?: string;
+}): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("fetch_nunuyy_category", params);
+}
+
+export async function desktopSearchNunuyy(
+  query: string,
+  page = 1,
+): Promise<PortalPageResult> {
+  return invoke<PortalPageResult>("search_nunuyy", { query, page });
+}
+
+export async function desktopFetchNunuyyDetail(id: string): Promise<PortalVodDetail> {
+  return invoke<PortalVodDetail>("fetch_nunuyy_detail", { id });
+}
+
+export async function desktopResolveNunuyyPlay(path: string): Promise<PortalPlayResult> {
+  return invoke<PortalPlayResult>("resolve_nunuyy_play", { path });
+}
+
 export async function desktopFetchChannelPage(
   showId: string,
   page: number,

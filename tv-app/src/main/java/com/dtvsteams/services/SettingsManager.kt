@@ -9,7 +9,8 @@ enum class DefaultHomePage(val key: String, val label: String, val emoji: String
     TV_SHOWS("tv", "綜藝節目", "📺"),
     DUBOKU("duboku", "獨播庫", "🎬"),
     KUBB("kubb", "酷播", "🎥"),
-    XIAOBAO("xiaobao", "小寶影院", "🍿");
+    XIAOBAO("xiaobao", "小寶影院", "🍿"),
+    NUNUYY("nunuyy", "努努影院", "🎞️");
 
     companion object {
         fun fromKey(raw: String?): DefaultHomePage =

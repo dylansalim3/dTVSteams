@@ -126,6 +126,7 @@ Future<void> showUnifiedChannelPicker({
   required VoidCallback onSelectDuboku,
   required VoidCallback onSelectKubb,
   VoidCallback? onSelectXiaobao,
+  VoidCallback? onSelectNunuyy,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -246,18 +247,41 @@ Future<void> showUnifiedChannelPicker({
                       ),
                     ],
                   ),
-                  if (onSelectXiaobao != null) ...[
+                  if (onSelectXiaobao != null || onSelectNunuyy != null) ...[
                     const SizedBox(height: AppSpacing.sm),
-                    _PortalChannelCard(
-                      key: const Key('xiaobao_entry_button'),
-                      emoji: '🍿',
-                      title: '小寶影院',
-                      subtitle: 'Xiaobao TV · 港劇 / 影劇 / 多線路免廣告',
-                      isSelected: activeId == 'xiaobao',
-                      onTap: () {
-                        Navigator.pop(ctx);
-                        onSelectXiaobao();
-                      },
+                    Row(
+                      children: [
+                        if (onSelectXiaobao != null)
+                          Expanded(
+                            child: _PortalChannelCard(
+                              key: const Key('xiaobao_entry_button'),
+                              emoji: '🍿',
+                              title: '小寶影院',
+                              subtitle: 'Xiaobao TV · 多線路免廣告',
+                              isSelected: activeId == 'xiaobao',
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                onSelectXiaobao();
+                              },
+                            ),
+                          ),
+                        if (onSelectXiaobao != null && onSelectNunuyy != null)
+                          const SizedBox(width: AppSpacing.sm),
+                        if (onSelectNunuyy != null)
+                          Expanded(
+                            child: _PortalChannelCard(
+                              key: const Key('nunuyy_entry_button'),
+                              emoji: '🎞️',
+                              title: '努努影院',
+                              subtitle: 'Nunuyy · 電影劇集動漫',
+                              isSelected: activeId == 'nunuyy',
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                onSelectNunuyy();
+                              },
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                   const SizedBox(height: AppSpacing.md),

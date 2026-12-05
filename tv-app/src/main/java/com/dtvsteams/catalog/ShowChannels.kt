@@ -215,6 +215,7 @@ object ShowChannels {
         "dbku" -> "🎬"
         "kubb" -> "🎥"
         "xiaobao" -> "🍿"
+        "nunuyy" -> "🎞️"
         else -> all.firstOrNull { it.id == showId }?.iconEmoji ?: "📺"
     }
 
@@ -222,6 +223,7 @@ object ShowChannels {
         "dbku" -> "獨播庫"
         "kubb" -> "酷播"
         "xiaobao" -> "小寶影院"
+        "nunuyy" -> "努努影院"
         else -> all.firstOrNull { it.id == showId }?.name ?: ""
     }
 

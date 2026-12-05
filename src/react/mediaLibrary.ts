@@ -3,13 +3,14 @@ import { EpisodeItem, detectShowChannel, stripShowNameFromTitle } from "./channe
 import { DesktopDownloadItem, PortalVodItem } from "./platform.js";
 import { VideoJs10ResumeRecord } from "./VideoJs10Player.js";
 
-export type MediaSourceKind = "tv" | "duboku" | "kubb" | "xiaobao";
+export type MediaSourceKind = "tv" | "duboku" | "kubb" | "xiaobao" | "nunuyy";
 
 export const MEDIA_SOURCE_ORDER: MediaSourceKind[] = [
   "tv",
   "duboku",
   "kubb",
   "xiaobao",
+  "nunuyy",
 ];
 
 export const MEDIA_SOURCE_META: Record<
@@ -20,6 +21,7 @@ export const MEDIA_SOURCE_META: Record<
   duboku: { id: "duboku", emoji: "🎬", label: "獨播庫", prefix: "dbku_" },
   kubb: { id: "kubb", emoji: "🎯", label: "酷播", prefix: "kubb_" },
   xiaobao: { id: "xiaobao", emoji: "🍿", label: "小寶影院", prefix: "xbtv_" },
+  nunuyy: { id: "nunuyy", emoji: "🎞️", label: "努努影院", prefix: "nnvod_" },
 };
 
 export function detectMediaSource(opts: {
@@ -33,6 +35,14 @@ export function detectMediaSource(opts: {
   const sname = (opts.showName || "").toLowerCase();
   const lowerUrl = (opts.url || "").toLowerCase();
 
+  if (
+    sid === "nunuyy" ||
+    eid.startsWith("nnvod_") ||
+    sname.includes("努努") ||
+    lowerUrl.includes("nunuyy")
+  ) {
+    return "nunuyy";
+  }
   if (
     sid === "xiaobao" ||
     eid.startsWith("xbtv_") ||
@@ -65,7 +75,7 @@ export function detectMediaSource(opts: {
 }
 
 export function extractPortalIdFromEpisodeId(episodeId: string): string {
-  return String(episodeId || "").replace(/^(dbku_|kubb_|xbtv_)/, "");
+  return String(episodeId || "").replace(/^(dbku_|kubb_|xbtv_|nnvod_)/, "");
 }
 
 export function stripSourcePrefixFromTitle(
@@ -309,6 +319,13 @@ export const PORTAL_STORAGE_KEYS: Record<
     label: "小寶影院",
     prefix: "xbtv_",
   },
+  nunuyy: {
+    fav: "dtv_nunuyy_favorites",
+    resume: "dtv_nunuyy_resume",
+    search: "dtv_nunuyy_search_history",
+    label: "努努影院",
+    prefix: "nnvod_",
+  },
 };
 
 export function collectUnifiedFavorites(
@@ -347,7 +364,7 @@ export function collectUnifiedFavorites(
     });
   }
 
-  for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
     const cfg = PORTAL_STORAGE_KEYS[portal];
     const items = readJsonSafe<PortalVodItem[]>(cfg.fav, []);
     if (!Array.isArray(items)) continue;
@@ -453,7 +470,7 @@ export function collectUnifiedHistory(
     pushRec(null, rec);
   }
 
-  for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+  for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
     const cfg = PORTAL_STORAGE_KEYS[portal];
     const map = readJsonSafe<Record<string, VideoJs10ResumeRecord & { posterUrl?: string }>>(
       cfg.resume,

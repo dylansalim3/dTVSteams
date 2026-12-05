@@ -3,12 +3,13 @@ import '../catalog/show_channel.dart';
 import 'app_tokens.dart';
 import 'show_channel_icon.dart';
 
-/// The 4 separate media sources supported across the app.
+/// The 5 separate media sources supported across the app.
 enum MediaSourceKind {
   tv('📺', '電視節目'),
   duboku('🎬', '獨播庫'),
   kubb('🎯', '酷播'),
-  xiaobao('🍿', '小寶影院');
+  xiaobao('🍿', '小寶影院'),
+  nunuyy('🎞️', '努努影院');
 
   final String emoji;
   final String label;
@@ -25,6 +26,12 @@ MediaSourceKind detectMediaSource({
   final eid = episodeId.toLowerCase();
   final sname = showName.toLowerCase();
   final lowerUrl = url.toLowerCase();
+  if (sid == 'nunuyy' ||
+      eid.startsWith('nnvod_') ||
+      sname.contains('努努') ||
+      lowerUrl.contains('nunuyy')) {
+    return MediaSourceKind.nunuyy;
+  }
   if (sid == 'xiaobao' ||
       eid.startsWith('xbtv_') ||
       sname.contains('小寶') ||

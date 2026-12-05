@@ -10,7 +10,8 @@ enum DefaultHomePage {
   tvShows('tv', '綜藝節目', '📺'),
   duboku('duboku', '獨播庫', '🎬'),
   kubb('kubb', '酷播', '🎥'),
-  xiaobao('xiaobao', '小寶影院', '🍿');
+  xiaobao('xiaobao', '小寶影院', '🍿'),
+  nunuyy('nunuyy', '努努影院', '🎞️');
 
   final String key;
   final String label;

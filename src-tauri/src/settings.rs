@@ -20,6 +20,7 @@ fn normalize_home_page(val: &str) -> String {
         "duboku" => "duboku".to_string(),
         "kubb" => "kubb".to_string(),
         "xiaobao" => "xiaobao".to_string(),
+        "nunuyy" => "nunuyy".to_string(),
         _ => "tv".to_string(),
     }
 }

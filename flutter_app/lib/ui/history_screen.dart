@@ -126,6 +126,11 @@ class HistoryBody extends StatefulWidget {
           r.episode?.showId == 'xiaobao' ||
           r.showName == '小寶影院';
     }
+    if (showIdFilter == 'nunuyy') {
+      return r.episodeId.startsWith('nnvod_') ||
+          r.episode?.showId == 'nunuyy' ||
+          r.showName == '努努影院';
+    }
     return r.episode?.showId == showIdFilter;
   }
 
@@ -137,10 +142,13 @@ class HistoryBody extends StatefulWidget {
     final isScopedDuboku = showIdFilter == 'dbku';
     final isScopedKubb = showIdFilter == 'kubb';
     final isScopedXiaobao = showIdFilter == 'xiaobao';
-    final scopedName = isScopedXiaobao
-        ? '小寶影院'
-        : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : ''));
-    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao;
+    final isScopedNunuyy = showIdFilter == 'nunuyy';
+    final scopedName = isScopedNunuyy
+        ? '努努影院'
+        : (isScopedXiaobao
+            ? '小寶影院'
+            : (isScopedKubb ? '酷播' : (isScopedDuboku ? '獨播庫' : '')));
+    final isScoped = isScopedDuboku || isScopedKubb || isScopedXiaobao || isScopedNunuyy;
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(

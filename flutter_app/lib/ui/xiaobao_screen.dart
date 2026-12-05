@@ -15,6 +15,7 @@ import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
 import 'kubb_screen.dart';
+import 'nunuyy_screen.dart';
 import 'player_screen.dart';
 import '../main.dart';
 
@@ -550,6 +551,11 @@ class _XiaobaoScreenState extends State<XiaobaoScreen> {
         );
       },
       onSelectXiaobao: () {},
+      onSelectNunuyy: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const NunuyyScreen()),
+        );
+      },
     );
   }
 

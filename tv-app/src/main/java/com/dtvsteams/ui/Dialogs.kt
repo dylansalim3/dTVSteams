@@ -510,14 +510,16 @@ object Dialogs {
         onSelectShow: (ShowChannel) -> Unit,
         onSelectDuboku: () -> Unit,
         onSelectKubb: () -> Unit,
-        onSelectXiaobao: () -> Unit
+        onSelectXiaobao: () -> Unit,
+        onSelectNunuyy: () -> Unit = {}
     ) {
         val t = SettingsManager.activeTheme
         showThemedDialog(activity, "切換節目頻道 (Channels)", "選擇想觀賞的綜藝節目或影劇專區") { container, dlg ->
             val portals = listOf(
                 Triple("🎬 獨播庫", "Duboku · 港劇 / 陸劇", "duboku" to onSelectDuboku),
                 Triple("🎥 酷播", "Kubb TV · 港劇 / 影劇", "kubb" to onSelectKubb),
-                Triple("🍿 小寶影院", "Xiaobao TV · 港劇 / 影劇", "xiaobao" to onSelectXiaobao)
+                Triple("🍿 小寶影院", "Xiaobao TV · 港劇 / 影劇", "xiaobao" to onSelectXiaobao),
+                Triple("🎞️ 努努影院", "Nunuyy · 電影 / 劇集", "nunuyy" to onSelectNunuyy)
             )
             val portalRow = LinearLayout(activity).apply {
                 orientation = LinearLayout.HORIZONTAL

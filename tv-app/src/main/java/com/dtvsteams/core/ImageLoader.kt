@@ -156,6 +156,7 @@ object ImageLoader {
                 url.contains("dbku") || url.contains("dbokutv") -> "https://www.dbku.tv/"
                 url.contains("kubb") -> "https://www.kubb.tv/"
                 url.contains("xiaobao") -> "https://www.xiaobaotv.tv/"
+                url.contains("nunuyy") -> "https://www.nunuyy5.com/"
                 else -> null
             }
             if (!effReferer.isNullOrEmpty()) {

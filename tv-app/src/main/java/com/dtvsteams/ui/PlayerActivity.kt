@@ -74,6 +74,7 @@ import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.SleepTimerManager
 import com.dtvsteams.services.TvDownloadStatus
 import com.dtvsteams.services.TvDrawables
+import com.dtvsteams.nunuyy.NunuyyService
 import com.dtvsteams.xiaobao.XiaobaoService
 import com.dtvsteams.ui.UiHelpers.dp
 import com.dtvsteams.ui.UiHelpers.dpf
@@ -873,6 +874,7 @@ class PlayerActivity : AppCompatActivity() {
                 when {
                     url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)?.let { return it }
                     url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)?.let { return it }
+                    url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)?.let { return it }
                     url.contains("dbku.tv") || url.contains("dbkk.cc") || url.contains("/vodplay/") || url.contains("/dbkp/") -> {
                         DubokuService().fetchPlayStreamUrl(url)?.let { return it }
                     }
@@ -894,11 +896,13 @@ class PlayerActivity : AppCompatActivity() {
         val partUrl = part?.url.orEmpty()
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || currentEpisode.showId == "kubb"
         val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || currentEpisode.showId == "xiaobao"
+        val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || currentEpisode.showId == "nunuyy"
         val isDbkk = partUrl.contains("dbkk.cc") || streamUrl.contains("dbkk.cc")
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
             isXiaobao -> "https://www.xiaobaotv.tv/"
+            isNunuyy -> "https://www.nunuyy5.com/"
             isDbkk -> "https://www.dbkk.cc/"
             isDuboku -> "https://www.dbku.tv/"
             else -> "https://srgoideas.com/"

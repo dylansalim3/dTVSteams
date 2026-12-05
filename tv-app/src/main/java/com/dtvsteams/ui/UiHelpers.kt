@@ -19,6 +19,8 @@ import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.duboku.DubokuVodItem
 import com.dtvsteams.kubb.KubbService
 import com.dtvsteams.kubb.KubbVodItem
+import com.dtvsteams.nunuyy.NunuyyService
+import com.dtvsteams.nunuyy.NunuyyVodItem
 import com.dtvsteams.services.AppThemePalette
 import com.dtvsteams.services.AppThemes
 import com.dtvsteams.services.SettingsManager
@@ -32,7 +34,8 @@ enum class MediaSourceKind(val emoji: String, val label: String) {
     TV("📺", "電視節目"),
     DUBOKU("🎬", "獨播庫"),
     KUBB("🎯", "酷播"),
-    XIAOBAO("🍿", "小寶影院")
+    XIAOBAO("🍿", "小寶影院"),
+    NUNUYY("🎞️", "努努影院")
 }
 
 object UiHelpers {
@@ -199,6 +202,8 @@ object UiHelpers {
         val sname = showName.lowercase()
         val lowerUrl = url.lowercase()
         return when {
+            sid == "nunuyy" || eid.startsWith("nnvod_") || sname.contains("努努") || lowerUrl.contains("nunuyy") ->
+                MediaSourceKind.NUNUYY
             sid == "xiaobao" || eid.startsWith("xbtv_") || sname.contains("小寶") || sname.contains("小宝") || lowerUrl.contains("xiaobaotv.tv") ->
                 MediaSourceKind.XIAOBAO
             sid == "kubb" || eid.startsWith("kubb_") || sname.contains("酷播") || lowerUrl.contains("kubb.tv") ->
@@ -214,10 +219,22 @@ object UiHelpers {
         onOpenTvChannel: (String) -> Unit,
         onOpenDubokuDetail: (DubokuVodItem) -> Unit,
         onOpenKubbDetail: (KubbVodItem) -> Unit,
-        onOpenXiaobaoDetail: (XiaobaoVodItem) -> Unit
+        onOpenXiaobaoDetail: (XiaobaoVodItem) -> Unit,
+        onOpenNunuyyDetail: (NunuyyVodItem) -> Unit = {}
     ) {
         val combinedHint = "${ep.showId} ${ep.id} ${ep.url} ${ep.parts.firstOrNull()?.url.orEmpty()} ${ep.showName}"
         when {
+            ep.showId == "nunuyy" || ep.id.startsWith("nnvod_") || combinedHint.contains("nunuyy") -> {
+                val vodId = NunuyyService.extractVodId(if (ep.id.startsWith("nnvod_")) ep.id else ep.url)
+                onOpenNunuyyDetail(
+                    NunuyyVodItem(
+                        id = vodId,
+                        title = ep.title,
+                        detailUrl = NunuyyService.detailUrl(vodId),
+                        posterUrl = ep.poster.ifEmpty { ep.backdrop }
+                    )
+                )
+            }
             ep.showId == "xiaobao" || ep.id.startsWith("xbtv_") || combinedHint.contains("xiaobaotv.tv") -> {
                 val vodId = XiaobaoService.extractVodId(if (ep.id.startsWith("xbtv_")) ep.id else ep.url)
                 onOpenXiaobaoDetail(

@@ -616,7 +616,8 @@ function App() {
           const nextHome: DefaultHomePage =
             s.defaultHomePage === "duboku" ||
             s.defaultHomePage === "kubb" ||
-            s.defaultHomePage === "xiaobao"
+            s.defaultHomePage === "xiaobao" ||
+            s.defaultHomePage === "nunuyy"
               ? s.defaultHomePage
               : "tv";
           setWebSettings((prev) => ({
@@ -1092,7 +1093,7 @@ function App() {
         map.set(fav.id, fav.poster);
       }
     }
-    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
       try {
         const cfg = PORTAL_STORAGE_KEYS[portal];
         const rawFav = localStorage.getItem(cfg.fav);
@@ -1146,7 +1147,7 @@ function App() {
 
   const handleClearAllUnifiedFavorites = () => {
     handleClearAllFavorites();
-    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
       try {
         localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].fav);
       } catch {}
@@ -1179,7 +1180,7 @@ function App() {
     if (desktopRuntime) {
       void desktopClearHistory().catch(() => {});
     }
-    for (const portal of ["duboku", "kubb", "xiaobao"] as const) {
+    for (const portal of ["duboku", "kubb", "xiaobao", "nunuyy"] as const) {
       try {
         localStorage.removeItem(PORTAL_STORAGE_KEYS[portal].resume);
       } catch {}
@@ -1190,7 +1191,12 @@ function App() {
   const handleNavigateToSource = (target: SourceNavigationTarget) => {
     hasManuallySwitchedPortalRef.current = true;
     setIsDownloadCenterOpen(false);
-    if (target.source === "duboku" || target.source === "kubb" || target.source === "xiaobao") {
+    if (
+      target.source === "duboku" ||
+      target.source === "kubb" ||
+      target.source === "xiaobao" ||
+      target.source === "nunuyy"
+    ) {
       setActivePortal(target.source);
       setPendingVodTarget({
         vodId: extractPortalIdFromEpisodeId(target.episodeId),
@@ -1667,7 +1673,9 @@ function App() {
                       ? "🎬"
                       : activePortal === "kubb"
                         ? "🎥"
-                        : "🍿"}
+                        : activePortal === "xiaobao"
+                          ? "🍿"
+                          : "🎞️"}
                   </span>
                 )}
                 <span className="truncate text-caption-1-semibold text-text-primary">
@@ -1677,7 +1685,9 @@ function App() {
                       ? "酷播"
                       : activePortal === "xiaobao"
                         ? "小寶影院"
-                        : currentChannel.name}
+                        : activePortal === "nunuyy"
+                          ? "努努影院"
+                          : currentChannel.name}
                 </span>
                 <RiArrowDownSLine className="size-4 shrink-0 text-foreground-icon-secondary" aria-hidden="true" />
               </button>
@@ -1778,7 +1788,10 @@ function App() {
 
         {isDownloadCenterOpen && !desktopRuntime ? (
           <AppDownloadPage onBack={closeDownloadCenterPage} />
-        ) : activePortal === "duboku" || activePortal === "kubb" || activePortal === "xiaobao" ? (
+        ) : activePortal === "duboku" ||
+          activePortal === "kubb" ||
+          activePortal === "xiaobao" ||
+          activePortal === "nunuyy" ? (
           <main className="min-h-[60vh]">
             <PortalBrowser
               key={activePortal}
@@ -2448,6 +2461,13 @@ function App() {
                       name: "小寶影院",
                       englishName: "Xiaobao TV",
                       tagline: "港劇 / 影劇 / 多線路免廣告精選",
+                    },
+                    {
+                      id: "nunuyy" as const,
+                      emoji: "🎞️",
+                      name: "努努影院",
+                      englishName: "Nunuyy",
+                      tagline: "電影 / 劇集 / 綜藝 / 動漫全庫精選",
                     },
                   ] as const
                 ).map((portal) => {

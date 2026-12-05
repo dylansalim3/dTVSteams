@@ -27,7 +27,7 @@ export interface WebThemePair {
   dark: WebThemePalette;
 }
 
-export type DefaultHomePage = "tv" | "duboku" | "kubb" | "xiaobao";
+export type DefaultHomePage = "tv" | "duboku" | "kubb" | "xiaobao" | "nunuyy";
 
 export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   id: DefaultHomePage;
@@ -38,6 +38,7 @@ export const DEFAULT_HOME_PAGE_OPTIONS: Array<{
   { id: "duboku", label: "獨播庫", description: "Duboku 華語影劇港劇" },
   { id: "kubb", label: "酷播", description: "Kubb TV 全能影視庫" },
   { id: "xiaobao", label: "小寶影院", description: "Xiaobao 多線路免廣告影劇" },
+  { id: "nunuyy", label: "努努影院", description: "Nunuyy 電影劇集綜藝動漫" },
 ];
 
 export interface WebSettingsState {
@@ -1009,7 +1010,8 @@ export function readWebSettings(): WebSettingsState {
     const defaultHomePage: DefaultHomePage =
       parsed.defaultHomePage === "duboku" ||
       parsed.defaultHomePage === "kubb" ||
-      parsed.defaultHomePage === "xiaobao"
+      parsed.defaultHomePage === "xiaobao" ||
+      parsed.defaultHomePage === "nunuyy"
         ? parsed.defaultHomePage
         : "tv";
     const legacyPrecache = (parsed as { precachePercent?: unknown }).precachePercent;

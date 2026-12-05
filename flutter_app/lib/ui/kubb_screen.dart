@@ -14,6 +14,7 @@ import 'channel_switcher.dart';
 import 'delete_selection_sheet.dart';
 import 'downloads_screen.dart';
 import 'duboku_screen.dart';
+import 'nunuyy_screen.dart';
 import 'player_screen.dart';
 import 'xiaobao_screen.dart';
 import '../main.dart';
@@ -516,6 +517,11 @@ class _KubbScreenState extends State<KubbScreen> {
       onSelectXiaobao: () {
         Navigator.of(context).pushReplacement(
           MaterialPageRoute(builder: (_) => const XiaobaoScreen()),
+        );
+      },
+      onSelectNunuyy: () {
+        Navigator.of(context).pushReplacement(
+          MaterialPageRoute(builder: (_) => const NunuyyScreen()),
         );
       },
     );

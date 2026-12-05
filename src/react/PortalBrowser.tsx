@@ -53,15 +53,20 @@ import {
   desktopFetchKubbConditions,
   desktopFetchKubbDetail,
   desktopFetchKubbHome,
+  desktopFetchNunuyyCategory,
+  desktopFetchNunuyyDetail,
+  desktopFetchNunuyyHome,
   desktopFetchXiaobaoCategory,
   desktopFetchXiaobaoDetail,
   desktopFetchXiaobaoHome,
   desktopFetchXiaobaoUpdates,
   desktopResolveDubokuPlay,
   desktopResolveKubbPlay,
+  desktopResolveNunuyyPlay,
   desktopResolveXiaobaoPlay,
   desktopSearchDuboku,
   desktopSearchKubb,
+  desktopSearchNunuyy,
   desktopSearchXiaobao,
   desktopUpsertHistory,
 } from "./platform.js";
@@ -72,7 +77,7 @@ import {
 } from "./VideoJs10Player.js";
 import { WebSettingsState } from "./themes.js";
 
-export type PortalMode = "duboku" | "kubb" | "xiaobao";
+export type PortalMode = "duboku" | "kubb" | "xiaobao" | "nunuyy";
 
 interface PortalCategoryDef {
   id: string;
@@ -130,6 +135,20 @@ const XIAOBAO_SORT_OPTIONS = [
   { label: "最新", value: "time" },
   { label: "人氣", value: "hits" },
   { label: "評分", value: "score" },
+];
+
+const NUNUYY_CATEGORIES: PortalCategoryDef[] = [
+  { id: "home", label: "精選" },
+  { id: "movie", label: "電影" },
+  { id: "tv", label: "電視劇" },
+  { id: "show", label: "綜藝" },
+  { id: "anime", label: "動漫" },
+];
+
+const NUNUYY_SORT_OPTIONS = [
+  { label: "最新", value: "" },
+  { label: "人氣", value: "click" },
+  { label: "評分", value: "rating" },
 ];
 
 export interface PortalVodNavigationTarget {
@@ -206,18 +225,23 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const isDuboku = mode === "duboku";
   const isKubb = mode === "kubb";
   const isXiaobao = mode === "xiaobao";
+  const isNunuyy = mode === "nunuyy";
   const portalName = PORTAL_STORAGE_KEYS[mode].label;
 
   const categories = isDuboku
     ? DUBOKU_CATEGORIES
     : isKubb
       ? KUBB_CATEGORIES
-      : XIAOBAO_CATEGORIES;
+      : isXiaobao
+        ? XIAOBAO_CATEGORIES
+        : NUNUYY_CATEGORIES;
   const sortOptions = isDuboku
     ? DUBOKU_SORT_OPTIONS
     : isKubb
       ? KUBB_SORT_OPTIONS
-      : XIAOBAO_SORT_OPTIONS;
+      : isXiaobao
+        ? XIAOBAO_SORT_OPTIONS
+        : NUNUYY_SORT_OPTIONS;
 
   const searchStorageKey = PORTAL_STORAGE_KEYS[mode].search;
   const favStorageKey = PORTAL_STORAGE_KEYS[mode].fav;
@@ -316,7 +340,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               ? await desktopSearchDuboku(query, page)
               : isKubb
                 ? await desktopSearchKubb(query, page)
-                : await desktopSearchXiaobao(query, page)
+                : isXiaobao
+                  ? await desktopSearchXiaobao(query, page)
+                  : await desktopSearchNunuyy(query, page)
             : await fetchJson(
                 `/api/${mode}?action=search&q=${encodeURIComponent(query)}&page=${page}`,
               );
@@ -351,6 +377,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           const secs = desktopRuntime
             ? await desktopFetchXiaobaoUpdates()
             : (await fetchJson("/api/xiaobao?action=updates")).sections || [];
+          setHomeSections(secs);
+          setFilterGroups([]);
+        } else if (isNunuyy && catId === "home") {
+          const secs = desktopRuntime
+            ? await desktopFetchNunuyyHome()
+            : (await fetchJson("/api/nunuyy?action=home")).sections || [];
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isDuboku) {
@@ -415,6 +447,34 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
             setFilterGroups(res.filterGroups);
           }
+        } else if (isNunuyy) {
+          const typeSlug = catId && catId !== "home" ? catId : "tv";
+          const res = desktopRuntime
+            ? await desktopFetchNunuyyCategory({
+                typeId: typeSlug,
+                page,
+                genre: f.genre || "",
+                country: f.country || "",
+                year: f.year || "",
+                by: sort || "",
+              })
+            : await fetchJson(
+                `/api/nunuyy?${new URLSearchParams({
+                  action: "category",
+                  typeId: typeSlug,
+                  page: String(page),
+                  ...(sort ? { by: sort } : {}),
+                  ...(f.genre ? { genre: f.genre } : {}),
+                  ...(f.country ? { country: f.country } : {}),
+                  ...(f.year ? { year: f.year } : {}),
+                }).toString()}`,
+              );
+          setItems(res.items || []);
+          setCurrentPage(res.currentPage || page);
+          setTotalPages(Math.max(1, res.totalPages || 1));
+          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
+            setFilterGroups(res.filterGroups);
+          }
         } else {
           // Kubb category
           const [res, conds] = await Promise.all([
@@ -469,6 +529,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       filters,
       isDuboku,
       isKubb,
+      isNunuyy,
       isXiaobao,
       mode,
       sortBy,
@@ -559,7 +620,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             ? await desktopResolveDubokuPlay(ep.playPath)
             : isKubb
               ? await desktopResolveKubbPlay(ep.playPath)
-              : await desktopResolveXiaobaoPlay(ep.playPath);
+              : isXiaobao
+                ? await desktopResolveXiaobaoPlay(ep.playPath)
+                : await desktopResolveNunuyyPlay(ep.playPath);
           if (playRequestSeqRef.current !== reqId) return;
           const url = playRes.isHls
             ? buildDesktopHlsProxyUrl(desktopMediaPort, playRes.streamUrl, playRes.referer)
@@ -570,11 +633,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             `/api/${mode}?action=play&path=${encodeURIComponent(ep.playPath)}`,
           );
           if (playRequestSeqRef.current !== reqId) return;
-          // Xiaobao CDN supports direct browser CORS (ACAO=*) while blocking Cloudflare Worker IPs (403);
+          // Xiaobao & Nunuyy CDNs support direct browser CORS (ACAO=*) while blocking Cloudflare Worker IPs;
           // Kubb CDN rejects non-kubb.tv browser Origins (HTTP 520) and Duboku CDN lacks ACAO directly,
           // so Kubb & Duboku route through the same-origin /api/<mode>?action=hls proxy first.
           const preferDirect =
-            isXiaobao &&
+            (isXiaobao || isNunuyy) &&
             typeof data.streamUrl === "string" &&
             data.streamUrl.startsWith("http");
           const primary = preferDirect
@@ -598,7 +661,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         }
       }
     },
-    [desktopDownloads, desktopMediaPort, desktopRuntime, fetchJson, isDuboku, isKubb, mode],
+    [desktopDownloads, desktopMediaPort, desktopRuntime, fetchJson, isDuboku, isKubb, isNunuyy, isXiaobao, mode],
   );
 
   const openVodDetail = useCallback(
@@ -617,7 +680,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             ? await desktopFetchDubokuDetail(vodId)
             : isKubb
               ? await desktopFetchKubbDetail(vodId)
-              : await desktopFetchXiaobaoDetail(vodId)
+              : isXiaobao
+                ? await desktopFetchXiaobaoDetail(vodId)
+                : await desktopFetchNunuyyDetail(vodId)
           : (
               await fetchJson(
                 `/api/${mode}?action=detail&id=${encodeURIComponent(vodId)}`,
@@ -740,7 +805,8 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     !activeSearchQuery &&
     ((isDuboku && (activeCategoryId === "-1" || activeCategoryId === "-2")) ||
       (isKubb && activeCategoryId === "home") ||
-      (isXiaobao && (activeCategoryId === "home" || activeCategoryId === "updates")));
+      (isXiaobao && (activeCategoryId === "home" || activeCategoryId === "updates")) ||
+      (isNunuyy && activeCategoryId === "home"));
 
   const activeGroup =
     selectedDetail?.sourceGroups?.[selectedGroupIdx] || selectedDetail?.sourceGroups?.[0];
@@ -1581,7 +1647,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         variant="secondary"
                         size="xs"
                         onClick={() => {
-                          if (isDuboku || isXiaobao) {
+                          if (isDuboku || isXiaobao || isNunuyy) {
                             handleSelectCategory(String(sec.typeId));
                           } else {
                             const mapCat: Record<string, string> = {

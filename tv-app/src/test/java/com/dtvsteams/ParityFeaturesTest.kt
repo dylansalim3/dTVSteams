@@ -13,6 +13,9 @@ import com.dtvsteams.services.UpdateManager
 import com.dtvsteams.ui.UiHelpers
 import com.dtvsteams.xiaobao.XiaobaoFilterState
 import com.dtvsteams.xiaobao.XiaobaoService
+import com.dtvsteams.nunuyy.NunuyyFilterState
+import com.dtvsteams.nunuyy.NunuyyService
+import com.dtvsteams.ui.MediaSourceKind
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -31,6 +34,7 @@ class ParityFeaturesTest {
         assertEquals("🎬", ShowChannels.getEmoji("dbku"))
         assertEquals("🎥", ShowChannels.getEmoji("kubb"))
         assertEquals("🍿", ShowChannels.getEmoji("xiaobao"))
+        assertEquals("🎞️", ShowChannels.getEmoji("nunuyy"))
     }
 
     @Test
@@ -116,6 +120,38 @@ class ParityFeaturesTest {
         """.trimIndent()
         assertEquals("https://x.example.com/stream.m3u8", XiaobaoService.parsePlayStreamUrl(playHtml))
         assertNull(XiaobaoService.parsePlayStreamUrl("<html></html>"))
+    }
+
+    @Test
+    fun nunuyy_urlsParsersAndMediaDetectionWorkCorrectly() {
+        assertEquals("202620131", NunuyyService.extractVodId("nnvod_202620131"))
+        assertEquals("202620131", NunuyyService.extractVodId("https://www.nunuyy5.com/vod/202620131.html"))
+        assertEquals(MediaSourceKind.NUNUYY, UiHelpers.detectMediaSource(episodeId = "nnvod_202620131"))
+
+        val catUrl = NunuyyService.categoryUrl("tv", page = 2, filter = NunuyyFilterState(genre = "ju-qing", country = "cn", year = "2026", sortBy = "click"))
+        assertTrue(catUrl.startsWith("https://www.nunuyy5.com/type-tv/?"))
+        assertTrue(catUrl.contains("genre=ju-qing"))
+        assertTrue(catUrl.contains("ob=click"))
+        assertTrue(catUrl.contains("page=2"))
+
+        val detailHtml = """
+            <h1 class="product-title">不夜港 <span>(2026)</span></h1>
+            <img src="/pic/202620131.jpg" class="detail-img" />
+            <div class="product-excerpt">导演：<span><a>张敖</a></span></div>
+            <div class="product-excerpt">主演：<span><a>阳兵卓</a> <a>田轩宁</a></span></div>
+            <ul id="eps-ul">
+              <li ep_slug="other"><a>其他版本</a></li>
+              <li ep_slug="ep1"><a>第01集</a></li>
+            </ul>
+        """.trimIndent()
+        val detail = NunuyyService.parseDetailHtml(detailHtml, "202620131")
+        assertEquals("不夜港", detail.title)
+        assertEquals("2026", detail.year)
+        assertEquals(1, detail.sourceGroups[0].episodes.size)
+        assertEquals("202620131-ep1", detail.sourceGroups[0].episodes[0].playPath)
+
+        val playJson = """{"video_plays":[{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}"""
+        assertEquals("https://v.fengbao14.com/video/index.m3u8", NunuyyService.parsePlayJson(playJson))
     }
 
     @Test
