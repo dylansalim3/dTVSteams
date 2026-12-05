@@ -16,6 +16,12 @@ import {
   getStoredResume,
   saveStoredResume,
 } from "../src/react/VideoJs10Player.js";
+import {
+  parseNunuyyDetailHtml,
+  parseNunuyyHomeHtml,
+  parseNunuyyPlayJson,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/nunuyy.js";
 
 const STALE_EPISODE = {
   id: "https://srgoideas.com/mr-player-2026-11-01/",
@@ -1199,5 +1205,81 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     fireEvent.click(screen.getByRole("button", { name: "返回集數清單" }));
     expect(screen.queryByRole("region", { name: "影片播放器" })).toBeNull();
     expect(await screen.findByText(/最新劇集與節目/)).toBeTruthy();
+  });
+
+  it("opens Nunuyy VOD detail without crashing when clicking an item from Web browse", async () => {
+    localStorage.clear();
+    window.history.replaceState({}, "", "/");
+
+    const sections = parseNunuyyHomeHtml(`
+      <div class="lists lists-thumb-top">
+        <header><h3>正在上映</h3><dl><dt>电视剧</dt></dl></header>
+        <div class="lists-content"><ul>
+          <li><a href="/vod/202620131.html" class="thumbnail"><img src="/pic2/202620131.jpg" alt="不夜港"></a><h2><a href="/vod/202620131.html">不夜港</a></h2><div class="note"><span>第14集</span></div></li>
+        </ul></div>
+      </div>
+    `);
+    const detail = parseNunuyyDetailHtml(
+      `
+      <h1 class="product-title">不夜港 <span>(2026)</span></h1>
+      <img src="/pic/202620131.jpg" class="thumb detail-img" />
+      <span class="rate">6.2</span>
+      <div class="product-excerpt">导演：<span><a>张敖</a></span></div>
+      <div class="product-excerpt">主演：<span><a>阳兵卓</a> <a>田轩宁</a></span></div>
+      <div class="product-excerpt">类型：<span><a>动作</a> <a>爱情</a></span></div>
+      <div class="product-excerpt">制片国家/地区：<span><a>大陆</a></span></div>
+      <div class="product-excerpt">剧情简介：<span>繁城霍家故事</span></div>
+      <ul id="eps-ul">
+        <li class="play-btn" ep_slug="other"><a href="javascript:;">其他版本</a></li>
+        <li class="play-btn" ep_slug="ep1"><a href="javascript:;">第01集</a></li>
+      </ul>
+      `,
+      "202620131",
+    );
+    const play = parseNunuyyPlayJson(
+      { video_plays: [{ play_data: "https://cdn.example.com/hls/index.m3u8", src_site: "bfzy" }] },
+      "202620131-ep1",
+    );
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = String(input);
+        if (u.includes("/api/nunuyy?action=home")) {
+          return new Response(JSON.stringify({ ok: true, sections }), { status: 200 });
+        }
+        if (u.includes("/api/nunuyy?action=detail")) {
+          return new Response(JSON.stringify({ ok: true, detail }), { status: 200 });
+        }
+        if (u.includes("/api/nunuyy?action=play")) {
+          return new Response(JSON.stringify({ ok: true, ...play, proxyUrl: "/api/nunuyy?action=hls" }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "切換節目頻道" }));
+    fireEvent.click(screen.getByText("努努影院"));
+
+    await waitFor(() => {
+      expect(screen.getByText("不夜港")).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByText("不夜港"));
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "返回列表" })).toBeTruthy();
+      expect(screen.getByText("张敖")).toBeTruthy();
+      expect(screen.getByText("阳兵卓")).toBeTruthy();
+      expect(screen.getByText("田轩宁")).toBeTruthy();
+      expect(screen.getByText("动作 / 爱情")).toBeTruthy();
+      expect(screen.getByText("繁城霍家故事")).toBeTruthy();
+      expect(screen.getByText("第01集")).toBeTruthy();
+    });
   });
 });

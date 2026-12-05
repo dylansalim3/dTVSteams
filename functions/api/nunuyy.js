@@ -114,10 +114,16 @@ function parseCardsInHtml(html) {
     items.push({
       id,
       title,
+      detailUrl: `${NUNUYY_BASE}/vod/${id}.html`,
       posterUrl,
       status,
       score,
       actors: "",
+      director: "",
+      categoryName: "",
+      region,
+      year,
+      overview: "",
       remarks,
     });
   }
@@ -251,8 +257,8 @@ function parseFilterGroups(html) {
 
     if (options.length > 1) {
       groups.push({
+        title: meta.label,
         key: meta.key,
-        label: meta.label,
         options,
       });
     }
@@ -373,7 +379,7 @@ export function parseNunuyyDetailHtml(html, vodId) {
 
   const director = extractFieldBlock(["导演", "導演"]).valueText;
   const actorsRes = extractFieldBlock(["主演"]);
-  const actors =
+  const actorsList =
     actorsRes.aTags.length > 0
       ? actorsRes.aTags
       : actorsRes.valueText
@@ -382,6 +388,7 @@ export function parseNunuyyDetailHtml(html, vodId) {
               .map((s) => s.trim())
               .filter(Boolean)
           : [];
+  const actors = actorsList.join(", ");
   const categoryRes = extractFieldBlock(["类型", "類型"]);
   const category = categoryRes.aTags.length > 0 ? categoryRes.aTags.join(" / ") : categoryRes.valueText;
   const region = extractFieldBlock(["制片国家/地区", "製片國家/地區", "地区", "地區"]).valueText;
@@ -420,14 +427,15 @@ export function parseNunuyyDetailHtml(html, vodId) {
     title,
     posterUrl,
     score,
-    category,
+    categoryName: category,
     year,
     region,
     director,
     actors,
-    blurb,
+    overview: blurb,
     updatedAt: "",
     sourceGroups,
+    relatedTitle: relatedItems.length > 0 ? "猜你喜歡" : "",
     relatedItems,
   };
 }

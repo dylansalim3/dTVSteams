@@ -242,7 +242,10 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     const cat = parseNunuyyCategoryHtml(catHtml, 1);
     expect(cat.items.length).toBe(1);
     expect(cat.items[0].remarks).toBe("2026 · 大陆");
-    expect(cat.filterGroups.map((g: { key: string }) => g.key)).toEqual(["genre", "year"]);
+    expect(cat.filterGroups.map((g: { key: string; title: string }) => `${g.key}:${g.title}`)).toEqual([
+      "genre:類型",
+      "year:年份",
+    ]);
 
     const detailHtml = `
       <h1 class="product-title">不夜港 <span>(2026)</span></h1>
@@ -259,7 +262,8 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     const detail = parseNunuyyDetailHtml(detailHtml, "202620131");
     expect(detail.title).toBe("不夜港");
     expect(detail.year).toBe("2026");
-    expect(detail.actors).toEqual(["阳兵卓", "田轩宁"]);
+    expect(detail.actors).toBe("阳兵卓, 田轩宁");
+    expect(detail.overview).toBe("繁城故事");
     expect(detail.sourceGroups[0].episodes).toHaveLength(1);
     expect(detail.sourceGroups[0].episodes[0].playPath).toBe("202620131-ep1");
 

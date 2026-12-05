@@ -710,7 +710,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         setIsLoadingDetail(false);
       }
     },
-    [desktopRuntime, fetchJson, isDuboku, isKubb, mode, resolveAndPlayEpisode, resumeStorageKey],
+    [desktopRuntime, fetchJson, isDuboku, isKubb, isXiaobao, mode, resolveAndPlayEpisode, resumeStorageKey],
   );
 
   useEffect(() => {
@@ -911,6 +911,10 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             <button
               type="button"
               onClick={() => {
+                if (isNunuyy) {
+                  handleExecuteSearch(detail.region);
+                  return;
+                }
                 setSelectedDetail(null);
                 const fKey = isKubb ? "region" : "area";
                 const nextF = { [fKey]: detail.region };
@@ -936,7 +940,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 setFilters(nextF);
                 setCurrentPage(1);
                 void loadBrowseContent({
-                  catId: isDuboku ? "2" : isKubb ? "0,1,4" : "2",
+                  catId: isDuboku ? "2" : isKubb ? "0,1,4" : isNunuyy ? "tv" : "2",
                   nextFilters: nextF,
                   page: 1,
                 });
@@ -955,7 +959,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         {detail.director ? (
           <div className="flex flex-wrap items-center gap-1 text-caption-1-regular text-text-secondary">
             <span>導演：</span>
-            {detail.director
+            {(Array.isArray(detail.director) ? detail.director.join(", ") : String(detail.director || ""))
               .split(/[,，/]/)
               .map((s) => s.trim())
               .filter(Boolean)
@@ -975,7 +979,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         {detail.actors ? (
           <div className="flex flex-wrap items-center gap-1 text-caption-1-regular text-text-secondary">
             <span>主演：</span>
-            {detail.actors
+            {(Array.isArray(detail.actors) ? detail.actors.join(", ") : String(detail.actors || ""))
               .split(/[,，/]/)
               .map((s) => s.trim())
               .filter(Boolean)
