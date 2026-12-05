@@ -1305,6 +1305,20 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           ? await desktopResolveXifanacgPlay(effectiveEpPath)
                           : await desktopResolveHuarenokPlay(effectiveEpPath);
           if (playRequestSeqRef.current !== reqId) return;
+          // kkys20's default 4K line is APP-only (empty streamUrl). Auto-advance
+          // to the next source group in Tauri Desktop just like Web.
+          if (isKkys20 && !playRes.streamUrl) {
+            const nextGroupIdx = groupIdx + 1;
+            const nextSkip = autoSkip + 1;
+            if (nextGroupIdx < detail.sourceGroups.length && nextSkip < detail.sourceGroups.length) {
+              const nextGroup = detail.sourceGroups[nextGroupIdx];
+              const nextEpIdx = Math.min(epIdx, Math.max(0, (nextGroup?.episodes.length || 1) - 1));
+              showToast(`此線路僅限 APP，已自動切換：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`);
+              void resolveAndPlayEpisode(detail, nextGroupIdx, nextEpIdx, undefined, undefined, nextSkip);
+              return;
+            }
+            throw new Error("此影片所有線路目前無法播放");
+          }
           const rawDesktopLines = Array.isArray(playRes.lines) ? playRes.lines : [];
           setNunuyyLines(isHuarenok ? rawDesktopLines : []);
           if (isHuarenok && rawDesktopLines.length > 0) {

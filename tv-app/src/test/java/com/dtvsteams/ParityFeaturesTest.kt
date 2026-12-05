@@ -629,4 +629,23 @@ class ParityFeaturesTest {
         val iframeHtml = """<script>var u = '/dbkp/999/hk_01';</script>"""
         assertEquals("/dbkp/999/hk_01", DubokuService.extractDbkpPath(iframeHtml))
     }
+
+    @Test
+    fun downloadManager_buildHeadersCoversKkys20AndMoonci() {
+        val kkHeaders = com.dtvsteams.services.DownloadManager.buildHeaders(
+            partUrl = "https://www.kkys20.com/play/317638-2-1.html",
+            streamUrl = "https://cdn.kkys20.test/index.m3u8",
+            showId = "kkys20"
+        )
+        assertEquals("https://www.kkys20.com/detail/317638.html", kkHeaders["Referer"])
+        assertEquals("https://www.kkys20.com", kkHeaders["Origin"])
+
+        val moonciHeaders = com.dtvsteams.services.DownloadManager.buildHeaders(
+            partUrl = "moonci:/vodplay/123-1-1.html",
+            streamUrl = "https://cdn.example.com/anime/ep1.m3u8",
+            showId = "kazumi"
+        )
+        assertEquals("https://www.moonci.com/", moonciHeaders["Referer"])
+        assertEquals("https://www.moonci.com", moonciHeaders["Origin"])
+    }
 }

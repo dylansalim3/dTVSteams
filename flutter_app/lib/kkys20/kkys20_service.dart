@@ -213,6 +213,21 @@ class Kkys20Service {
     return parseDetailHtml(res.body, cleanId);
   }
 
+  static String normalizePlayPath(String rawPath, [String vodId = '']) {
+    var clean = rawPath.trim().replaceAll(RegExp(r'^https?://[^/]+', caseSensitive: false), '');
+    clean = clean
+        .replaceFirst(RegExp(r'^/?play/'), '')
+        .replaceFirst(RegExp(r'\.html$'), '')
+        .replaceFirst(RegExp(r'^kkys_'), '')
+        .split('#')
+        .first
+        .trim();
+    if (clean.isEmpty) return '';
+    if (clean.contains('-')) return clean;
+    if (vodId.isNotEmpty) return '$vodId-1-$clean';
+    return clean;
+  }
+
   /// Returns the direct m3u8 embedded in the play page, or null when the line is
   /// APP-only (src empty) / unavailable.
   Future<String?> fetchPlayStreamUrl(String playPathOrUrl) async {
@@ -227,6 +242,54 @@ class Kkys20Service {
     }
     final url = parsePlayStreamUrl(res.body);
     return url.isEmpty ? null : url;
+  }
+
+  /// Resolves a directly playable stream. When the requested line is APP-only
+  /// (the default "4K" line embeds `src: ""`), walks other source groups for
+  /// the same vod and returns the first real stream URL.
+  Future<String?> resolvePlayableStream(String playPathOrUrl, {int maxExtraAttempts = 4}) async {
+    try {
+      final direct = await fetchPlayStreamUrl(playPathOrUrl);
+      if (direct != null && direct.isNotEmpty) return direct;
+    } catch (_) {}
+
+    final vodId = extractVodId(playPathOrUrl);
+    if (vodId.isEmpty) return null;
+    Kkys20VodDetail detail;
+    try {
+      detail = await fetchDetail(vodId);
+    } catch (_) {
+      return null;
+    }
+    if (detail.sourceGroups.isEmpty) return null;
+
+    final wanted = normalizePlayPath(playPathOrUrl, vodId);
+    int wantedIdx = 0;
+    for (final g in detail.sourceGroups) {
+      for (int i = 0; i < g.episodes.length; i++) {
+        if (g.episodes[i].playPath == wanted) {
+          wantedIdx = i;
+          break;
+        }
+      }
+    }
+
+    int attempts = 0;
+    for (final g in detail.sourceGroups) {
+      final candidates = wantedIdx > 0 ? <int>[wantedIdx, 0] : <int>[0];
+      for (final idx in candidates) {
+        if (idx < 0 || idx >= g.episodes.length) continue;
+        final ep = g.episodes[idx];
+        if (ep.playPath == wanted) continue;
+        if (attempts >= maxExtraAttempts) return null;
+        attempts++;
+        try {
+          final s = await fetchPlayStreamUrl(ep.playPath);
+          if (s != null && s.isNotEmpty) return s;
+        } catch (_) {}
+      }
+    }
+    return null;
   }
 
   static List<Kkys20VodItem> _parseVItemCards(dynamic scope) {

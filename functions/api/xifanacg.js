@@ -477,6 +477,7 @@ export async function issueXifanPlaybackData(episodeId, sourceId, proxyEndpoint 
           episode_id: ep,
           source_id: src,
         }),
+        signal: AbortSignal.timeout(10000),
       });
       if (res.status === 429) {
         sawRateLimit = true;

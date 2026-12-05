@@ -457,5 +457,48 @@ void main() {
         'https://www.kkys20.com',
       );
     });
+
+    test('resolvePlayableStream auto-advances past APP-only 4K line', () async {
+      const detailWith4kFirst = '''
+<!DOCTYPE html><html><head><title>兩京十五日-可可影視</title></head><body>
+<div class="detail-title"><strong>兩京十五日</strong></div>
+<div class="source-list">
+  <a class="source-item"><span class="source-item-label">4K</span><span class="source-item-sublabel">APP</span></a>
+  <a class="source-item"><span class="source-item-label">超清2</span><span class="source-item-sublabel">高速</span></a>
+</div>
+<div class="episode-list">
+  <a class="episode-item" href="/play/317638-1-1.html"><span>第01集</span></a>
+</div>
+<div class="episode-list">
+  <a class="episode-item" href="/play/317638-2-1.html"><span>第01集</span></a>
+</div>
+</body></html>
+''';
+      final client = MockClient((req) async {
+        final u = req.url.toString();
+        if (u == 'https://www.kkys20.com/play/317638-1-1.html') {
+          return http.Response('<script>const playSource = { src: "" };</script>', 200);
+        }
+        if (u == 'https://www.kkys20.com/detail/317638.html') {
+          return http.Response(
+            detailWith4kFirst,
+            200,
+            headers: {'content-type': 'text/html; charset=utf-8'},
+          );
+        }
+        if (u == 'https://www.kkys20.com/play/317638-2-1.html') {
+          return http.Response(
+            '<script>const playSource = { src: "https://cdn.kkys20.test/317638/index.m3u8" };</script>',
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      final resolved = await Kkys20Service(client: client).resolvePlayableStream(
+        'https://www.kkys20.com/play/317638-1-1.html',
+      );
+      expect(resolved, 'https://cdn.kkys20.test/317638/index.m3u8');
+    });
   });
 }

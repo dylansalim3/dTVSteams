@@ -1623,7 +1623,7 @@ class DownloadManager extends ChangeNotifier {
                   part.url.contains('/vodplay/')) {
                 streamUrl = await HuarenokService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else if (part.url.contains('kkys20.com') && part.url.contains('/play/')) {
-                streamUrl = await Kkys20Service(client: activeClient).fetchPlayStreamUrl(part.url);
+                streamUrl = await Kkys20Service(client: activeClient).resolvePlayableStream(part.url);
               } else if (KazumiService.isKazumiPlayUrl(part.url)) {
                 streamUrl = await KazumiService(client: activeClient).resolvePlayStreamUrl(part.url);
               } else if (part.url.toLowerCase().contains('.m3u8') ||
@@ -1684,6 +1684,8 @@ class DownloadManager extends ChangeNotifier {
           final isGirigiriStream = showId == 'girigiri' ||
               part.url.contains('girigirilove') ||
               streamUrl.contains('girigirilove');
+          final isMoonciStream = part.url.startsWith('moonci:') ||
+              streamUrl.contains('moonci.com');
           final isXifanStream = showId == 'xifanacg' ||
               part.url.startsWith('xifan:') ||
               streamUrl.contains('xifanacg') ||
@@ -1711,15 +1713,18 @@ class DownloadManager extends ChangeNotifier {
                                 )
                               : (isXifanStream
                                   ? (isMoedotCdn ? '' : 'https://next.xifanacg.com/')
-                                  : (isGirigiriStream
-                                      ? 'https://ani.girigirilove.com/'
-                                      : (isDbkkStream
-                                          ? 'https://www.dbkk.cc/'
-                                          : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))))))));
+                                  : (isMoonciStream
+                                      ? 'https://www.moonci.com/'
+                                      : (isGirigiriStream
+                                          ? 'https://ani.girigirilove.com/'
+                                          : (isDbkkStream
+                                              ? 'https://www.dbkk.cc/'
+                                              : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))))))));
           final streamHeaders = {
             if (streamReferer.isNotEmpty) 'Referer': streamReferer,
             if (isKubbStream) 'Origin': 'https://www.kubb.tv',
             if (isKkys20Stream) 'Origin': 'https://www.kkys20.com',
+            if (isMoonciStream && !isXifanStream) 'Origin': 'https://www.moonci.com',
             if (isGirigiriStream && !isXifanStream) 'Origin': 'https://ani.girigirilove.com',
             if (isXifanStream && !isMoedotCdn) 'Origin': 'https://next.xifanacg.com',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',

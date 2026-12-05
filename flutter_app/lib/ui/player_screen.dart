@@ -1063,7 +1063,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             targetStreamUrl = hrokStream;
           }
         } else if (part.url.contains('kkys20.com') && part.url.contains('/play/')) {
-          final kkysStream = await Kkys20Service().fetchPlayStreamUrl(part.url);
+          final kkysStream = await Kkys20Service().resolvePlayableStream(part.url);
           if (kkysStream != null && kkysStream.isNotEmpty) {
             targetStreamUrl = kkysStream;
           }
@@ -1139,6 +1139,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final isGirigiri = (part?.url.contains('girigirilove') ?? false) ||
           targetStreamUrl.contains('girigirilove') ||
           widget.episode.showId == 'girigiri';
+      final isMoonci = (part?.url.startsWith('moonci:') ?? false) ||
+          targetStreamUrl.contains('moonci.com');
       final isXifan = widget.episode.showId == 'xifanacg' ||
           (part?.url.startsWith('xifan:') ?? false) ||
           targetStreamUrl.contains('xifanacg') ||
@@ -1165,17 +1167,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             )
                           : (isXifan
                               ? (isMoedotCdn ? '' : 'https://next.xifanacg.com/')
-                              : (isGirigiri
-                                  ? 'https://ani.girigirilove.com/'
-                                  : (isDbkk
-                                      ? 'https://www.dbkk.cc/'
-                                      : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))))))));
+                              : (isMoonci
+                                  ? 'https://www.moonci.com/'
+                                  : (isGirigiri
+                                      ? 'https://ani.girigirilove.com/'
+                                      : (isDbkk
+                                          ? 'https://www.dbkk.cc/'
+                                          : (isDuboku ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))))))));
       final controller = VideoPlayerController.networkUrl(
         uri,
         httpHeaders: {
           if (referer.isNotEmpty) 'Referer': referer,
           if (isKubb) 'Origin': 'https://www.kubb.tv',
           if (isKkys20) 'Origin': 'https://www.kkys20.com',
+          if (isMoonci && !isXifan) 'Origin': 'https://www.moonci.com',
           if (isGirigiri && !isXifan) 'Origin': 'https://ani.girigirilove.com',
           if (isXifan && !isMoedotCdn) 'Origin': 'https://next.xifanacg.com',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',

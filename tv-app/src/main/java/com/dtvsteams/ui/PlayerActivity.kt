@@ -930,6 +930,7 @@ class PlayerActivity : AppCompatActivity() {
         val isHuarenok = partUrl.contains("huarenok") || partUrl.contains("huavod") || streamUrl.contains("huavod") || streamUrl.contains("okhuaren") || currentEpisode.showId == "huarenok"
         val isKkys20 = partUrl.contains("kkys20") || streamUrl.contains("kkys20") || currentEpisode.showId == "kkys20"
         val isGirigiri = partUrl.contains("girigirilove") || streamUrl.contains("girigirilove") || currentEpisode.showId == "girigiri"
+        val isMoonci = partUrl.startsWith("moonci:") || streamUrl.contains("moonci.com")
         val isXifan = currentEpisode.showId == "xifanacg" || partUrl.startsWith("xifan:") || streamUrl.contains("xifanacg") || streamUrl.contains("moedot.net") || streamUrl.contains("xfvod.pro")
         val isMoedotCdn = streamUrl.contains("moedot.net")
         val isDbkk = partUrl.contains("dbkk.cc") || streamUrl.contains("dbkk.cc")
@@ -949,6 +950,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
             isXifan -> if (isMoedotCdn) "" else "https://next.xifanacg.com/"
+            isMoonci -> "https://www.moonci.com/"
             isGirigiri -> "https://ani.girigirilove.com/"
             isDbkk -> "https://www.dbkk.cc/"
             isDuboku -> "https://www.dbku.tv/"
@@ -957,6 +959,8 @@ class PlayerActivity : AppCompatActivity() {
         return buildMap {
             if (referer.isNotEmpty()) put("Referer", referer)
             if (isKubb) put("Origin", "https://www.kubb.tv")
+            if (isKkys20) put("Origin", "https://www.kkys20.com")
+            if (isMoonci && !isXifan) put("Origin", "https://www.moonci.com")
             if (isGirigiri && !isXifan) put("Origin", "https://ani.girigirilove.com")
             if (isXifan && !isMoedotCdn) put("Origin", "https://next.xifanacg.com")
             put("User-Agent", HttpClientProvider.DEFAULT_MOBILE_UA)

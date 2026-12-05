@@ -1298,4 +1298,47 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(xfHome.ok).toBe(true);
     expect(xfHome.sections[0].items[0].title).toBe("稀飯鏡像新番");
   });
+
+  it("fails over XifanACG playback mirror with AbortSignal timeout when primary stalls", async () => {
+    const signals: Array<AbortSignal | undefined> = [];
+    let attempt = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("/functions/v1/issue-web-playback")) {
+          signals.push(init?.signal ?? undefined);
+          attempt += 1;
+          if (attempt === 1) {
+            throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+          }
+          return new Response(
+            JSON.stringify({
+              url: "https://play.xfvod.pro:8088/temp/test/01.mp4?sign=ok",
+              candidates: [
+                {
+                  source_code: "AL",
+                  source_name: "稀飯新番主线-2",
+                  url: "https://play.xfvod.pro:8088/temp/test/01.mp4?sign=ok",
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response("not found", { status: 404 });
+      }),
+    );
+
+    const res = await xifanacgGet({
+      request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=play&path=999002:4"),
+    });
+    const json = await res.json();
+    expect(res.status).toBe(200);
+    expect(json.ok).toBe(true);
+    expect(json.streamUrl).toContain("play.xfvod.pro");
+    expect(signals.length).toBe(2);
+    expect(signals[0]).toBeTruthy();
+    expect(signals[1]).toBeTruthy();
+  });
 });

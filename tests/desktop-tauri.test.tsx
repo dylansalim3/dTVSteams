@@ -881,4 +881,80 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     expect(screen.getByRole("button", { name: "已下載 1/3 個分段 (點擊管理)" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /分段下載中/ })).toBeNull();
   });
+
+  it("auto-advances past APP-only KKYS20 4K line in Tauri Desktop runtime", async () => {
+    const baseInvoke = invokeMock;
+    const kkysInvoke = vi.fn(async (cmd: string, args?: Record<string, unknown>) => {
+      if (cmd === "fetch_kkys20_home") {
+        return [{ title: "熱門電影", typeId: "1", items: [] }];
+      }
+      if (cmd === "fetch_kkys20_detail") {
+        return {
+          id: "317638",
+          title: "兩京十五日",
+          posterUrl: "",
+          score: "8.5",
+          categoryName: "古裝",
+          region: "大陸",
+          year: "2026",
+          updatedAt: "全40集",
+          actors: "",
+          director: "",
+          overview: "",
+          lang: "",
+          cid: "",
+          sourceGroups: [
+            {
+              name: "4K",
+              videoKey: "",
+              episodes: [{ label: "第01集", playPath: "317638-1-1", sid: "1", nid: "1", updateDate: "" }],
+            },
+            {
+              name: "超清2",
+              videoKey: "",
+              episodes: [{ label: "第01集", playPath: "317638-2-1", sid: "2", nid: "1", updateDate: "" }],
+            },
+          ],
+          relatedTitle: "",
+          relatedItems: [],
+        };
+      }
+      if (cmd === "resolve_kkys20_play") {
+        const playPath = String(args?.path || "");
+        if (playPath === "317638-1-1") {
+          return { streamUrl: "", referer: "https://www.kkys20.com/detail/317638.html", isHls: false, lines: [] };
+        }
+        return {
+          streamUrl: "https://cdn.kkys20.test/317638/index.m3u8",
+          referer: "https://www.kkys20.com/detail/317638.html",
+          isHls: true,
+          lines: [],
+        };
+      }
+      return baseInvoke(cmd, args);
+    });
+    (window as unknown as { __TAURI_INTERNALS__: { invoke: typeof kkysInvoke } }).__TAURI_INTERNALS__.invoke = kkysInvoke;
+    window.history.replaceState({}, "", "/kkys20/v/317638");
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(
+        kkysInvoke.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "resolve_kkys20_play" && (args as { path?: string })?.path === "317638-1-1",
+        ),
+      ).toBe(true);
+      expect(
+        kkysInvoke.mock.calls.some(
+          ([cmd, args]) =>
+            cmd === "resolve_kkys20_play" && (args as { path?: string })?.path === "317638-2-1",
+        ),
+      ).toBe(true);
+    });
+    await waitFor(() => {
+      const video = document.querySelector("video") as HTMLVideoElement | null;
+      expect(video).toBeTruthy();
+    });
+  });
 });
