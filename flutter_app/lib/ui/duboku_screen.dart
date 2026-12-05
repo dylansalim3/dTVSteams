@@ -1597,12 +1597,40 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
 
     final safeIndex = episodeIndex.clamp(0, group.episodes.length - 1);
     final catalogEpisode = _buildCatalogEpisode();
+    final relById = <String, DubokuVodItem>{
+      for (final rel in detail.relatedItems) 'dbku_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'dbku_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'duboku',
+            showName: '獨播庫',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
 
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: catalogEpisode,
           initialPartIndex: safeIndex,
+          recommendations: recs,
+          recommendationsTitle: '相關推薦',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => DubokuDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

@@ -40,6 +40,9 @@ class NativePlayerScreen extends StatefulWidget {
   final int initialPartIndex;
   final File? localFile;
   final List<CatalogEpisode>? playlist;
+  final List<CatalogEpisode>? recommendations;
+  final String recommendationsTitle;
+  final void Function(CatalogEpisode item)? onRecommendationSelected;
   final VideoPlayerController? testController;
 
   const NativePlayerScreen({
@@ -48,6 +51,9 @@ class NativePlayerScreen extends StatefulWidget {
     this.initialPartIndex = 0,
     this.localFile,
     this.playlist,
+    this.recommendations,
+    this.recommendationsTitle = '相關推薦',
+    this.onRecommendationSelected,
     @visibleForTesting this.testController,
   });
 
@@ -1908,6 +1914,191 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   /// Lets the user choose to lock the screen now (or keep it unlocked) instead
   /// of locking immediately when the settings row is tapped.
+  List<CatalogEpisode> get _effectiveRecommendations {
+    final explicit = widget.recommendations;
+    if (explicit != null && explicit.isNotEmpty) {
+      return explicit.where((e) => e.id != _currentEpisode.id).take(12).toList();
+    }
+    final pl = widget.playlist;
+    if (pl != null && pl.length > 1) {
+      return pl.where((e) => e.id != _currentEpisode.id).take(12).toList();
+    }
+    return const [];
+  }
+
+  Future<void> _showRecommendationsSheet() {
+    _osdTimer?.cancel();
+    final recs = _effectiveRecommendations;
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).padding.bottom;
+        return Container(
+          key: const ValueKey('player_recommendations_sheet'),
+          decoration: const BoxDecoration(
+            color: Color(0xFF1E1E1E),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: SafeArea(
+            top: true,
+            bottom: true,
+            minimum: const EdgeInsets.only(top: 8),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+              ),
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(18, 6, 18, (bottomInset + 16) / 2),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 38,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.white24,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.auto_awesome_outlined, color: _playerAccentOnDark, size: 20),
+                            const SizedBox(width: 8),
+                            Text(
+                              '${widget.recommendationsTitle} (${recs.length})',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ],
+                        ),
+                        IconButton(
+                          visualDensity: VisualDensity.compact,
+                          icon: const Icon(Icons.close, color: Colors.white70),
+                          onPressed: () => Navigator.of(ctx).pop(),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: recs.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final rec = recs[idx];
+                          final meta = [
+                            if (rec.showName.isNotEmpty) rec.showName,
+                            if (rec.date.isNotEmpty) rec.date,
+                          ].join(' · ');
+                          return Material(
+                            color: const Color(0xFF2A2A2A),
+                            borderRadius: BorderRadius.circular(12),
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              onTap: () {
+                                Navigator.of(ctx).pop();
+                                final cb = widget.onRecommendationSelected;
+                                if (cb != null) {
+                                  unawaited(_handleExitPlayer());
+                                  if (Navigator.of(context).canPop()) {
+                                    Navigator.of(context).pop();
+                                  }
+                                  cb(rec);
+                                } else if (rec.parts.isNotEmpty) {
+                                  _switchToEpisode(rec, 0);
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.all(10),
+                                child: Row(
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(8),
+                                      child: SizedBox(
+                                        width: 54,
+                                        height: 72,
+                                        child: rec.poster.isNotEmpty
+                                            ? Image.network(
+                                                rec.poster,
+                                                fit: BoxFit.cover,
+                                                errorBuilder: (_, _, _) => Container(
+                                                  color: Colors.white10,
+                                                  alignment: Alignment.center,
+                                                  child: const Icon(Icons.movie_outlined, color: Colors.white54),
+                                                ),
+                                              )
+                                            : Container(
+                                                color: Colors.white10,
+                                                alignment: Alignment.center,
+                                                child: const Icon(Icons.movie_outlined, color: Colors.white54),
+                                              ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            rec.title,
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                          if (meta.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            Text(
+                                              meta,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                color: Colors.white60,
+                                                fontSize: 12,
+                                              ),
+                                            ),
+                                          ],
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Icon(Icons.play_circle_outline_rounded, color: _playerAccentOnDark, size: 22),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    ).then((_) {
+      if (mounted) _resetOsdTimer();
+    });
+  }
+
   Future<void> _showScreenLockPicker() {
     _osdTimer?.cancel();
     return showModalBottomSheet<void>(
@@ -3521,6 +3712,16 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                             ),
                                         ],
                                       ),
+
+                                      // Recommendations Button in OSD (when available)
+                                      if (_effectiveRecommendations.isNotEmpty)
+                                        TvFocusableIconButton(
+                                          key: const ValueKey('player_recommendations_btn'),
+                                          tooltip: '${widget.recommendationsTitle} (${_effectiveRecommendations.length})',
+                                          size: 40,
+                                          icon: const Icon(Icons.auto_awesome_outlined, color: Colors.white, size: 22),
+                                          onPressed: _showRecommendationsSheet,
+                                        ),
 
                                       // Playback Settings Button in OSD
                                       TvFocusableIconButton(

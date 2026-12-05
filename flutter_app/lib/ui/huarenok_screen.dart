@@ -1329,12 +1329,40 @@ class _HuarenokDetailScreenState extends State<HuarenokDetailScreen> {
 
     final safeIndex = episodeIndex.clamp(0, group.episodes.length - 1);
     final catalogEpisode = _buildCatalogEpisode();
+    final relById = <String, HuarenokVodItem>{
+      for (final rel in detail.relatedItems) 'hrok_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'hrok_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'huarenok',
+            showName: '華人OK影院',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
 
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: catalogEpisode,
           initialPartIndex: safeIndex,
+          recommendations: recs,
+          recommendationsTitle: '猜你喜歡',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => HuarenokDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

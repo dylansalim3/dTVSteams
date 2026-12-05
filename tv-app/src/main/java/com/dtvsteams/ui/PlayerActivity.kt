@@ -99,6 +99,8 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_EPISODE_JSON = "extra_episode_json"
         private const val EXTRA_PART_INDEX = "extra_part_index"
         private const val EXTRA_PLAYLIST_JSON = "extra_playlist_json"
+        private const val EXTRA_RECOMMENDATIONS_JSON = "extra_recommendations_json"
+        const val EXTRA_RECOMMENDED_EPISODE_JSON = "extra_recommended_episode_json"
         private const val ACTION_TV_PIP_CONTROL = "com.dtvsteams.ACTION_TV_PIP_CONTROL"
         private const val EXTRA_PIP_CONTROL_TYPE = "pip_control_type"
         private const val PIP_CONTROL_PLAY_PAUSE = 1
@@ -109,7 +111,8 @@ class PlayerActivity : AppCompatActivity() {
             context: Context,
             episode: CatalogEpisode,
             partIndex: Int = 0,
-            playlist: List<CatalogEpisode>? = null
+            playlist: List<CatalogEpisode>? = null,
+            recommendations: List<CatalogEpisode>? = null
         ): Intent = Intent(context, PlayerActivity::class.java).apply {
             putExtra(EXTRA_EPISODE_JSON, episode.toJson().toString())
             putExtra(EXTRA_PART_INDEX, partIndex)
@@ -117,12 +120,17 @@ class PlayerActivity : AppCompatActivity() {
                 val arr = JSONArray().apply { playlist.forEach { put(it.toJson()) } }
                 putExtra(EXTRA_PLAYLIST_JSON, arr.toString())
             }
+            if (!recommendations.isNullOrEmpty()) {
+                val arr = JSONArray().apply { recommendations.forEach { put(it.toJson()) } }
+                putExtra(EXTRA_RECOMMENDATIONS_JSON, arr.toString())
+            }
         }
     }
 
     private lateinit var currentEpisode: CatalogEpisode
     private var currentPartIndex: Int = 0
     private var playlist: List<CatalogEpisode> = emptyList()
+    private var recommendations: List<CatalogEpisode> = emptyList()
 
     private var exoPlayer: ExoPlayer? = null
     private lateinit var rootFrame: FrameLayout
@@ -240,6 +248,12 @@ class PlayerActivity : AppCompatActivity() {
             runCatching {
                 val arr = JSONArray(raw)
                 playlist = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> CatalogEpisode.fromJson(o) } }
+            }
+        }
+        intent.getStringExtra(EXTRA_RECOMMENDATIONS_JSON)?.let { raw ->
+            runCatching {
+                val arr = JSONArray(raw)
+                recommendations = (0 until arr.length()).mapNotNull { arr.optJSONObject(it)?.let { o -> CatalogEpisode.fromJson(o) } }
             }
         }
 
@@ -717,6 +731,13 @@ class PlayerActivity : AppCompatActivity() {
                 marginStart = dp(this@PlayerActivity, 6)
             }
         }
+        val recBtn = if (effectiveRecommendations().isNotEmpty()) {
+            UiHelpers.makeFocusableButton(this, "✨ 相關推薦", compact = true) { showRecommendationsOverlay() }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = dp(this@PlayerActivity, 6)
+                }
+            }
+        } else null
         speedBtn = UiHelpers.makeFocusableButton(this, "1.0x", compact = true) { cycleSpeed() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(this@PlayerActivity, 6)
@@ -736,7 +757,7 @@ class PlayerActivity : AppCompatActivity() {
             }
         }
 
-        listOf(prevBtn, rewBtn, playPauseBtn, fwdBtn, nextBtn, partsBtn, speedBtn, scaleBtn, pipBtn)
+        listOfNotNull(prevBtn, rewBtn, playPauseBtn, fwdBtn, nextBtn, partsBtn, recBtn, speedBtn, scaleBtn, pipBtn)
             .forEach { ctrlRow.addView(it) }
         bottomBar.addView(HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1244,6 +1265,67 @@ class PlayerActivity : AppCompatActivity() {
                 Toast.makeText(this, "已經是最後一段", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    private fun effectiveRecommendations(): List<CatalogEpisode> {
+        val explicit = recommendations.filter { it.id != currentEpisode.id }
+        if (explicit.isNotEmpty()) return explicit.take(12)
+        return playlist.filter { it.id != currentEpisode.id }.take(12)
+    }
+
+    private fun showRecommendationsOverlay() {
+        val recs = effectiveRecommendations()
+        if (recs.isEmpty()) return
+        mainHandler.removeCallbacks(osdHideRunnable)
+        val t = SettingsManager.activeTheme
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@PlayerActivity, 18), dp(this@PlayerActivity, 16), dp(this@PlayerActivity, 18), dp(this@PlayerActivity, 16))
+            background = TvDrawables.pill(t.surfaceSecondary, t.borderDefault, dpf(this@PlayerActivity, 16f))
+        }
+        container.addView(TextView(this).apply {
+            text = "✨ 相關推薦 (${recs.size})"
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(t.textPrimary)
+            setPadding(0, 0, 0, dp(this@PlayerActivity, 10))
+        })
+        val listCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val dlg = AlertDialog.Builder(this).setView(container).create()
+        dlg.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        for (rec in recs) {
+            val subtitle = listOfNotNull(
+                rec.showName.takeIf { it.isNotEmpty() },
+                rec.date.takeIf { it.isNotEmpty() }
+            ).joinToString(" · ")
+            val label = if (subtitle.isNotEmpty()) "${rec.title} ($subtitle)" else rec.title
+            listCol.addView(UiHelpers.makeFocusableButton(this, label, selected = false) {
+                dlg.dismiss()
+                if (rec.parts.isNotEmpty()) {
+                    persistCurrentPosition(force = true)
+                    currentEpisode = rec
+                    initPlayerForPart(0)
+                } else {
+                    persistCurrentPosition(force = true)
+                    setResult(
+                        RESULT_OK,
+                        Intent().putExtra(EXTRA_RECOMMENDED_EPISODE_JSON, rec.toJson().toString())
+                    )
+                    finish()
+                }
+            }.apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    bottomMargin = dp(this@PlayerActivity, 6)
+                }
+            })
+        }
+        container.addView(ScrollView(this).apply {
+            isFocusable = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            addView(listCol)
+        })
+        dlg.setOnDismissListener { resetOsdTimer() }
+        dlg.show()
     }
 
     private fun showPartsOverlay() {

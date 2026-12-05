@@ -121,7 +121,7 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
   }
 
   String _categoryCacheKey(int page) =>
-      'cat:${_selectedCategory.typeSlug}:${_filterState.genre}:${_filterState.country}:${_filterState.year}:${_filterState.sortBy}:$page';
+      'cat:${_selectedCategory.typeSlug}:${_filterState.genre}:${_filterState.country}:${_filterState.language}:${_filterState.year}:${_filterState.sortBy}:$page';
 
   String _searchCacheKey(int page) => 'search:$_activeSearchQuery:$page';
 
@@ -189,12 +189,11 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
       final res = await _service.fetchCategory(
         _selectedCategory.typeSlug,
         page: page,
+        filter: _filterState,
       );
       if (!mounted) return;
       _pageCache[key] = res;
-      if (res.filterGroups.isNotEmpty) {
-        _filterGroupsByCategory[_selectedCategory.typeSlug] = res.filterGroups;
-      }
+      _filterGroupsByCategory[_selectedCategory.typeSlug] = res.filterGroups;
       setState(() {
         _items = res.items;
         _currentPage = res.currentPage;
@@ -334,21 +333,11 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
           builder: (sheetCtx, setSheetState) {
             AppColors.watch(sheetCtx);
 
-            String currentVal(String key) => switch (key) {
-                  'genre' => draft.genre,
-                  'country' => draft.country,
-                  'year' => draft.year,
-                  _ => '',
-                };
+            String currentVal(String key) => draft.valueForKey(key);
 
             void setVal(String key, String value) {
               setSheetState(() {
-                draft = switch (key) {
-                  'genre' => draft.copyWith(genre: value),
-                  'country' => draft.copyWith(country: value),
-                  'year' => draft.copyWith(year: value),
-                  _ => draft,
-                };
+                draft = draft.copyWithKey(key, value);
               });
             }
 
@@ -1345,12 +1334,40 @@ class _Kkys20DetailScreenState extends State<Kkys20DetailScreen> {
 
     final safeIndex = episodeIndex.clamp(0, group.episodes.length - 1);
     final catalogEpisode = _buildCatalogEpisode();
+    final relById = <String, Kkys20VodItem>{
+      for (final rel in detail.relatedItems) 'kkys_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'kkys_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'kkys20',
+            showName: '可可影視',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
 
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: catalogEpisode,
           initialPartIndex: safeIndex,
+          recommendations: recs,
+          recommendationsTitle: '猜你喜歡',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => Kkys20DetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

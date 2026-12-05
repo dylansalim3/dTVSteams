@@ -453,6 +453,27 @@ export async function onRequestGet({ request }) {
       }
       const data = await fetchGirigiriJson(`/Vod/get_detail?vod_id=${encodeURIComponent(vodId)}`);
       const detail = parseGirigiriDetailPayload(data, vodId);
+      const recTypeId =
+        data?.info?.type_id != null && String(data.info.type_id).trim() !== "" && String(data.info.type_id).trim() !== "0"
+          ? String(data.info.type_id).trim()
+          : "2";
+      try {
+        const relPayload = await fetchGirigiriJson(
+          `/Vod/get_list?type_id=${encodeURIComponent(recTypeId)}&offset=0&limit=13&orderby=hits`,
+        );
+        const relatedItems = parseGirigiriListPayload(
+          relPayload,
+          1,
+          13,
+          detail.categoryName || CATEGORY_NAME_MAP[recTypeId] || "",
+        )
+          .items.filter((it) => it.id !== vodId)
+          .slice(0, 12);
+        detail.relatedItems = relatedItems;
+        detail.relatedTitle = relatedItems.length > 0 ? "相關推薦" : "";
+      } catch {
+        // Best-effort related fetch; never block playback detail.
+      }
       return jsonResponse({ ok: true, detail });
     }
 

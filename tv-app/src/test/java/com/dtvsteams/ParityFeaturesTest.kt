@@ -238,11 +238,54 @@ class ParityFeaturesTest {
         assertEquals("https://www.kkys20.com/detail/337538.html", Kkys20Service.detailUrl("kkys_337538"))
         assertEquals("kkys_337538", Kkys20VodItem("337538", "t", "", "").vodKey)
 
-        // category urls: home / channel page / label new
-        assertEquals("https://www.kkys20.com/channel/2.html", Kkys20Service.categoryUrl("2", 1))
-        assertEquals("https://www.kkys20.com/channel/2-3.html", Kkys20Service.categoryUrl("2", 3))
-        assertEquals("https://www.kkys20.com/label/new.html", Kkys20Service.categoryUrl("new", 2))
+        // category urls: home / show filter page / label new
+        assertEquals("https://www.kkys20.com/show/2------1.html", Kkys20Service.categoryUrl("2", 1))
+        assertEquals("https://www.kkys20.com/show/2------3.html", Kkys20Service.categoryUrl("2", 3))
+        assertEquals(
+            "https://www.kkys20.com/show/1-%E5%89%A7%E6%83%85-%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86-%E5%9B%BD%E8%AF%AD-2025-4-2.html",
+            Kkys20Service.categoryUrl(
+                "1",
+                2,
+                com.dtvsteams.kkys20.Kkys20FilterState(
+                    vodClass = "剧情",
+                    area = "中国大陆",
+                    lang = "国语",
+                    year = "2025",
+                    sortBy = "4"
+                )
+            )
+        )
+        assertEquals("https://www.kkys20.com/label/new.html", Kkys20Service.categoryUrl("new", 1))
+        assertEquals("https://www.kkys20.com/new/2.html", Kkys20Service.categoryUrl("new", 2))
         assertEquals("https://www.kkys20.com/", Kkys20Service.categoryUrl("home", 1))
+
+        val showFilterHtml = """
+            <div class="filter-box fs-margin-section">
+              <div class="filter-row">
+                <div class="filter-row-side"><strong>类型:</strong></div>
+                <div class="filter-row-main">
+                  <a href="/show/1-----3-1.html" class="filter-item filter-item-active">类型</a>
+                  <a href="/show/1-%E5%89%A7%E6%83%85----3-1.html" class="filter-item ">剧情</a>
+                </div>
+              </div>
+              <div class="filter-row">
+                <div class="filter-row-side"><strong>地区:</strong></div>
+                <div class="filter-row-main">
+                  <a href="/show/1-----3-1.html" class="filter-item filter-item-active">全部</a>
+                  <a href="/show/1--%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86---3-1.html" class="filter-item ">大陆</a>
+                </div>
+              </div>
+            </div>
+            <a href="/detail/337538.html" class="v-item"><div class="v-item-title">泥面人</div></a>
+            <div class="pagenation-box fs-margin-section"><a href="/show/1-----3-2.html" class="page-item-next">下一页</a></div>
+        """.trimIndent()
+        val parsedShow = Kkys20Service.parseCategoryHtml(showFilterHtml, 1)
+        assertEquals(2, parsedShow.totalPages)
+        assertEquals(listOf("class", "area"), parsedShow.filterGroups.map { it.key })
+        assertEquals("全部", parsedShow.filterGroups[0].options[0].label)
+        assertEquals("剧情", parsedShow.filterGroups[0].options[1].value)
+        assertEquals("大陆", parsedShow.filterGroups[1].options[1].label)
+        assertEquals("中国大陆", parsedShow.filterGroups[1].options[1].value)
 
         // search token scrape + search url
         val listingHtml = """<form><input type="hidden" name="t" value="tok-abc123"/></form>"""
@@ -283,6 +326,11 @@ class ParityFeaturesTest {
             <div class="episode-list">
               <a href="/play/337538-4-2118510.html" class="episode-item"><span>第01集</span></a>
             </div>
+            <div class="section-box fs-margin-section">
+              <div class="section-header-title">好片推荐</div>
+              <a href="/detail/337538.html" class="v-item"><div class="v-item-title">繁花 第一季</div></a>
+              <a href="/detail/4954.html" class="v-item"><div class="v-item-title">可可推薦影劇</div></a>
+            </div>
             </body></html>
         """.trimIndent()
         val detail = Kkys20Service.parseDetailHtml(detailHtml, "kkys_337538")
@@ -302,6 +350,8 @@ class ParityFeaturesTest {
         assertEquals("337538-1-1", detail.sourceGroups[0].episodes[0].playPath)
         assertEquals("FF线路", detail.sourceGroups[1].name)
         assertEquals("337538-4-2118510", detail.sourceGroups[1].episodes[0].playPath)
+        assertEquals("好片推薦", detail.relatedTitle)
+        assertEquals(listOf("4954"), detail.relatedItems.map { it.id })
 
         // play page: direct m3u8
         val playHtml = """

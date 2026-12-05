@@ -430,6 +430,23 @@ class GirigiriService {
         val vodId = extractVodId(idOrUrl)
         if (vodId.isEmpty()) throw IllegalArgumentException("缺少影片 ID")
         val json = fetchJsonText("/Vod/get_detail?vod_id=${URLEncoder.encode(vodId, "UTF-8")}")
-        return parseDetailJson(json, fallbackId = vodId)
+        val detail = parseDetailJson(json, fallbackId = vodId)
+        val info = runCatching { JSONObject(json).optJSONObject("info") }.getOrNull()
+        val rawTypeId = info?.optString("type_id")?.trim().orEmpty()
+        val recTypeId = if (rawTypeId.isNotEmpty() && rawTypeId != "0") rawTypeId else "2"
+        val related = runCatching {
+            val relJson = fetchJsonText(
+                "/Vod/get_list?type_id=${URLEncoder.encode(recTypeId, "UTF-8")}&offset=0&limit=13&orderby=hits"
+            )
+            parseListJson(relJson, page = 1, limit = 13, fallbackCategory = detail.categoryName)
+                .items
+                .filter { it.id != vodId }
+                .take(12)
+        }.getOrDefault(emptyList())
+        return if (related.isNotEmpty()) {
+            detail.copy(relatedTitle = "相關推薦", relatedItems = related)
+        } else {
+            detail
+        }
     }
 }

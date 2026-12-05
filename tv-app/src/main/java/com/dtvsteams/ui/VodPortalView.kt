@@ -538,7 +538,7 @@ class VodPortalView(
             VodPortalType.XIAOBAO -> listOf("最新" to "0", "人氣" to "1", "評分" to "2")
             VodPortalType.NUNUYY -> listOf("最新" to "", "人氣" to "click", "評分" to "rating")
             VodPortalType.HUARENOK -> listOf("最新" to "time", "最熱" to "hits", "評分" to "score")
-            VodPortalType.KKYS20 -> listOf("最新" to "")
+            VodPortalType.KKYS20 -> listOf("最熱" to "", "最新" to "2", "評分" to "4", "綜合" to "1")
             VodPortalType.GIRIGIRI -> listOf("最新" to "", "最熱" to "hits", "評分" to "score")
             VodPortalType.KAZUMI -> listOf("最熱" to "heat", "評分" to "rank", "最新" to "match")
             VodPortalType.XIFANACG -> listOf("最新" to "updated_at", "最熱" to "view_count", "評分" to "bangumi_score", "首播" to "release_date")
@@ -633,7 +633,10 @@ class VodPortalView(
                 if (huarenokFilter.lang.isNotEmpty()) chips.add("語言:${huarenokFilter.lang}" to { huarenokFilter = huarenokFilter.copy(lang = ""); loadCategory(1, focusFilterKey = "adv") })
             }
             VodPortalType.KKYS20 -> {
-                // kkys20 exposes no HTML filter widget — nothing removable.
+                if (kkys20Filter.vodClass.isNotEmpty()) chips.add("類型:${kkys20Filter.vodClass}" to { kkys20Filter = kkys20Filter.copy(vodClass = ""); loadCategory(1, focusFilterKey = "adv") })
+                if (kkys20Filter.area.isNotEmpty()) chips.add("地區:${kkys20Filter.area}" to { kkys20Filter = kkys20Filter.copy(area = ""); loadCategory(1, focusFilterKey = "adv") })
+                if (kkys20Filter.lang.isNotEmpty()) chips.add("語言:${kkys20Filter.lang}" to { kkys20Filter = kkys20Filter.copy(lang = ""); loadCategory(1, focusFilterKey = "adv") })
+                if (kkys20Filter.year.isNotEmpty()) chips.add("年份:${kkys20Filter.year}" to { kkys20Filter = kkys20Filter.copy(year = ""); loadCategory(1, focusFilterKey = "adv") })
             }
             VodPortalType.GIRIGIRI -> {
                 if (girigiriFilter.vodClass.isNotEmpty()) chips.add("類型:${girigiriFilter.vodClass}" to { girigiriFilter = girigiriFilter.copy(vodClass = ""); loadCategory(1, focusFilterKey = "adv") })
@@ -714,7 +717,7 @@ class VodPortalView(
                 "subtype" -> huarenokFilter.subtype; "area" -> huarenokFilter.area
                 "year" -> huarenokFilter.year; "lang" -> huarenokFilter.lang; else -> ""
             }
-            VodPortalType.KKYS20 -> ""
+            VodPortalType.KKYS20 -> kkys20Filter.valueForKey(key)
             VodPortalType.GIRIGIRI -> girigiriFilter.valueForKey(key)
             VodPortalType.KAZUMI -> kazumiFilter.valueForKey(key)
             VodPortalType.XIFANACG -> xifanacgFilter.valueForKey(key)
@@ -745,7 +748,7 @@ class VodPortalView(
                     "year" -> huarenokFilter.copy(year = v); "lang" -> huarenokFilter.copy(lang = v)
                     else -> huarenokFilter
                 }
-                VodPortalType.KKYS20 -> kkys20Filter
+                VodPortalType.KKYS20 -> kkys20Filter = kkys20Filter.copyWithKey(key, v)
                 VodPortalType.GIRIGIRI -> girigiriFilter = girigiriFilter.copyWithKey(key, v)
                 VodPortalType.KAZUMI -> kazumiFilter = kazumiFilter.copyWithKey(key, v)
                 VodPortalType.XIFANACG -> xifanacgFilter = xifanacgFilter.copyWithKey(key, v)
@@ -1068,11 +1071,14 @@ class VodPortalView(
                         VodPortalType.KKYS20 -> {
                             val cat = Kkys20Categories.all[selectedCatIndex]
                             val r = kkys20Service.fetchCategory(cat.typeId, page, kkys20Filter)
+                            val fg = r.filterGroups.map { g ->
+                                UnifiedFilterGroup(g.title, g.key, g.options.map { UnifiedFilterOption(it.label, it.value) })
+                            }
                             CachedPagePayload(
                                 r.items.map { it.toUnifiedCard() },
                                 r.currentPage,
                                 r.totalPages,
-                                emptyList()
+                                fg
                             )
                         }
                         VodPortalType.GIRIGIRI -> {
@@ -1439,7 +1445,7 @@ class VodDetailView(
     private val card: UnifiedVodCard,
     private val onBack: () -> Unit,
     private val onOpenRelated: (UnifiedVodCard) -> Unit,
-    private val onPlayEpisode: (CatalogEpisode, Int) -> Unit
+    private val onPlayEpisode: (CatalogEpisode, Int, List<CatalogEpisode>) -> Unit
 ) {
     val root = LinearLayout(activity).apply {
         orientation = LinearLayout.VERTICAL
@@ -1722,11 +1728,12 @@ class VodDetailView(
 
         val ctaRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
         val epModel = buildCatalogEpisode(d, selectedGroupIdx)
+        val recModels = buildRecommendationEpisodes(d)
         playPrimaryBtn = UiHelpers.makeFocusableButton(activity, "▶ 立即播放 / 續播", selected = true) {
             if (epModel.parts.isEmpty()) {
                 Toast.makeText(activity, "暫無可播放劇集", Toast.LENGTH_SHORT).show()
             } else {
-                onPlayEpisode(epModel, UiHelpers.resolveSmartResumePartIndex(epModel))
+                onPlayEpisode(epModel, UiHelpers.resolveSmartResumePartIndex(epModel), recModels)
             }
         }
         favBtn = UiHelpers.makeSecondaryButton(activity, if (FavoritesManager.isFavorite(epModel.id)) "♥ 已收藏" else "♡ 收藏") {
@@ -1900,8 +1907,9 @@ class VodDetailView(
                     if (rec?.isCompleted == true) append(" ✓")
                     else if (rec != null) append(" ▶")
                 }
+                val recModels = buildRecommendationEpisodes(d)
                 val btn = UiHelpers.makeFocusableButton(activity, "${part.label}$suffix", selected = rec != null, compact = true) {
-                    onPlayEpisode(epModel, realIdx)
+                    onPlayEpisode(epModel, realIdx, recModels)
                 }.apply {
                     layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
                         if (posInGrid % perRow > 0) marginStart = dp(activity, 6)
@@ -1911,6 +1919,24 @@ class VodDetailView(
             }
         }
     }
+
+    private fun buildRecommendationEpisodes(d: UnifiedVodDetail): List<CatalogEpisode> =
+        d.relatedItems.take(12).map { rel ->
+            val prefixedId = when {
+                rel.id.startsWith(portalType.idPrefix) -> rel.id
+                portalType == VodPortalType.KUBB && rel.id.startsWith("vod_") -> rel.id
+                else -> "${portalType.idPrefix}${rel.id}"
+            }
+            CatalogEpisode(
+                id = prefixedId,
+                title = rel.title,
+                date = rel.status,
+                url = rel.detailUrl,
+                showId = portalType.id,
+                showName = portalType.title,
+                poster = rel.posterUrl
+            )
+        }
 
     private fun DubokuVodDetail.toUnified() = UnifiedVodDetail(
         id = id, title = title, posterUrl = posterUrl, score = score, categoryName = categoryName,

@@ -2242,6 +2242,37 @@ function AppRouterInner() {
                 </div>
               </section>
             ) : null}
+            <section aria-label="推薦節目頻道" className="flex flex-col gap-2.5 pt-1">
+              <div className="flex items-center justify-between gap-2 px-0.5">
+                <h2 className="text-headline-medium tracking-tight text-text-primary">
+                  更多推薦節目
+                </h2>
+              </div>
+              <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
+                {SHOW_CHANNELS.filter((ch) => ch.id !== currentChannel.id).map((ch) => (
+                  <button
+                    key={ch.id}
+                    type="button"
+                    onClick={() => handleSelectChannel(ch)}
+                    className="group flex cursor-pointer items-center gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-2.5 text-start transition-colors hover:border-border-button-hover hover:bg-background-secondary-hover outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                  >
+                    <img
+                      src={ch.poster || "./media/thumb-default.svg"}
+                      alt=""
+                      className="size-10 shrink-0 rounded-xl object-cover"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-body-2-medium text-text-primary">
+                        {ch.name}
+                      </div>
+                      <div className="truncate text-caption-1-regular text-text-tertiary">
+                        切換節目頻道
+                      </div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </section>
           </>
           ) : (
             <>

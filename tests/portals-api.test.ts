@@ -44,10 +44,12 @@ import {
 // @ts-expect-error Untyped Cloudflare Pages JS module
 } from "../functions/api/huarenok.js";
 import {
+  buildKkys20CategoryPath,
   extractKkys20VodId,
   onRequestGet as kkys20Get,
   parseKkys20CategoryHtml,
   parseKkys20DetailHtml,
+  parseKkys20FilterGroups,
   parseKkys20HomeHtml,
   parseKkys20PlayStreamUrl,
   parseKkys20SearchHtml,
@@ -507,6 +509,97 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     // < 40 cards on a page ⇒ treated as the last page
     expect(cat.totalPages).toBe(1);
 
+    // /show/ filter URL builder + filter-box parser + pager detection
+    expect(buildKkys20CategoryPath("home", 1)).toBe("/");
+    expect(buildKkys20CategoryPath("new", 1)).toBe("/label/new.html");
+    expect(buildKkys20CategoryPath("new", 2)).toBe("/new/2.html");
+    expect(buildKkys20CategoryPath("1", 1)).toBe("/show/1------1.html");
+    expect(
+      buildKkys20CategoryPath("1", 2, {
+        class: "剧情",
+        area: "中国大陆",
+        lang: "国语",
+        year: "2025",
+        by: "4",
+      }),
+    ).toBe("/show/1-%E5%89%A7%E6%83%85-%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86-%E5%9B%BD%E8%AF%AD-2025-4-2.html");
+
+    const filteredShowHtml = `
+      <div class="filter-box fs-margin-section">
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>类型:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">类型</a>
+            <a href="/show/2-%E5%89%A7%E6%83%85----3-1.html" class="filter-item ">剧情</a>
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>地区:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">地区</a>
+            <a href="/show/2--%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86---3-1.html" class="filter-item ">大陆</a>
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>语言:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">全部</a>
+            <a href="/show/2---%E5%9B%BD%E8%AF%AD--3-1.html" class="filter-item ">国语</a>
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>年份:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">全部</a>
+            <a href="/show/2----2010_2019-3-1.html" class="filter-item ">10年代</a>
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>排序:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">最热</a>
+          </div>
+        </div>
+      </div>
+      <div class="module-box-inner">${card}</div>
+      <div class="pagenation-box fs-margin-section"><a href="/show/2-----3-2.html" class="page-item-next">下一页</a></div>
+    `;
+    const filteredCat = parseKkys20CategoryHtml(filteredShowHtml, 1);
+    expect(filteredCat.totalPages).toBe(2);
+    expect(filteredCat.filterGroups.map((g: { key: string }) => g.key)).toEqual([
+      "class",
+      "area",
+      "lang",
+      "year",
+    ]);
+    expect(filteredCat.filterGroups[0].options).toEqual([
+      { label: "全部", value: "" },
+      { label: "剧情", value: "剧情" },
+    ]);
+    expect(filteredCat.filterGroups[1].options).toEqual([
+      { label: "全部", value: "" },
+      { label: "大陆", value: "中国大陆" },
+    ]);
+    expect(filteredCat.filterGroups[3].options).toEqual([
+      { label: "全部", value: "" },
+      { label: "10年代", value: "2010_2019" },
+    ]);
+    expect(parseKkys20FilterGroups(filteredShowHtml).length).toBe(4);
+
+    const catFetchMock = vi.fn(async () => new Response(filteredShowHtml, { status: 200 }));
+    vi.stubGlobal("fetch", catFetchMock);
+    const kkCatReq = new Request(
+      "https://dtvsteams.pages.dev/api/kkys20?action=category&typeId=1&class=%E5%89%A7%E6%83%85&area=%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86&lang=%E5%9B%BD%E8%AF%AD&year=2025&by=4&page=2",
+    );
+    const kkCatRes = await kkys20Get({ request: kkCatReq });
+    expect(kkCatRes.status).toBe(200);
+    expect(catFetchMock).toHaveBeenCalledWith(
+      "https://www.kkys20.com/show/1-%E5%89%A7%E6%83%85-%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86-%E5%9B%BD%E8%AF%AD-2025-4-2.html",
+      expect.any(Object),
+    );
+    const kkCatJson = await kkCatRes.json();
+    expect(kkCatJson.filterGroups.length).toBe(4);
+
     const searchCard = `<a href="/detail/337538.html" class="search-result-item"><div class="search-result-item-header"><div>电影</div></div><div class="search-result-item-ctn"><div class="search-result-item-side"><div class="search-result-item-pic"><img class="lazy lazyload" data-original="/vod1/vod/cover/20260505/21/36/03/a7ac8c86b5dcfe64a124b5ddf5160e8c.webp" alt="泥面人" title="泥面人"><img data-original="https://vf.jzxjlj.com/vod_pc_static_kkdy/images/p/logo_placeholder_vertical.png" id="noneCoverImg"></div></div><div class="search-result-item-main" id="vodInfo"><div class="title">泥面人</div><div class="tags"></div></div></div></a>`;
     const sr = parseKkys20SearchHtml(searchCard, 1);
     expect(sr.items[0].id).toBe("337538");
@@ -529,6 +622,10 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
         <div class="episode-list" style=""><a href="/play/337538-35-3699991.html" class="episode-item" data-index="1"><span>TC</span></a></div>
         <div class="episode-list" style="display: none;"><a href="/play/337538-4-2118510.html" class="episode-item" data-index="1"><span>HD中字</span></a></div>
       </div>
+      <div class="section-box fs-margin-section">
+        <div class="section-header-title">好片推荐</div>
+        <div class="module-box-inner">${card}<a href="/detail/4954.html" class="v-item"><div class="v-item-title">推薦好片B</div></a></div>
+      </div>
     </body></html>`;
     const detail = parseKkys20DetailHtml(detailHtml, "337538");
     expect(detail.title).toBe("泥面人");
@@ -541,6 +638,8 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(detail.sourceGroups[0].episodes[0].playPath).toBe("337538-35-3699991");
     expect(detail.sourceGroups[1].name).toBe("FF线路");
     expect(detail.sourceGroups[1].episodes[0].playPath).toBe("337538-4-2118510");
+    expect(detail.relatedTitle).toBe("好片推薦");
+    expect(detail.relatedItems.map((r: { id: string }) => r.id)).toEqual(["4954"]);
 
     // APP-only line has src:"" → empty; playable line embeds the m3u8.
     expect(parseKkys20PlayStreamUrl(`const playSource = { src: "", type: "application/x-mpegURL" }`)).toBe("");
@@ -657,6 +756,48 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
       "state",
       "lang",
     ]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = String(input);
+        if (u.includes("/Vod/get_detail")) {
+          return new Response(
+            JSON.stringify({
+              code: 1,
+              info: {
+                vod_id: 26861,
+                type_id: 21,
+                vod_name: "鬼滅之刃 劇場版",
+                vod_play_from: "chs",
+                vod_play_url: "1080P$https://akua.girigirilove.com/demo/playlist.m3u8",
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            code: 1,
+            info: {
+              total: 2,
+              rows: [
+                { vod_id: 26861, type_id: 21, vod_name: "鬼滅之刃 劇場版", vod_pic: "upload/a.jpg" },
+                { vod_id: 26862, type_id: 21, vod_name: "咒術迴戰 劇場版", vod_pic: "upload/b.jpg" },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }),
+    );
+    const giriDetailRes = await girigiriGet({
+      request: new Request("https://dtvsteams.pages.dev/api/girigiri?action=detail&id=26861"),
+    });
+    expect(giriDetailRes.status).toBe(200);
+    const giriDetailJson = await giriDetailRes.json();
+    expect(giriDetailJson.detail.relatedTitle).toBe("相關推薦");
+    expect(giriDetailJson.detail.relatedItems.map((r: { id: string }) => r.id)).toEqual(["26862"]);
 
     const playRes = await girigiriGet({
       request: new Request(

@@ -1535,12 +1535,40 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
 
     final safeIndex = episodeIndex.clamp(0, group.episodes.length - 1);
     final catalogEpisode = _buildCatalogEpisode();
+    final relById = <String, XiaobaoVodItem>{
+      for (final rel in detail.relatedItems) 'xbtv_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'xbtv_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'xiaobao',
+            showName: '小寶影院',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
 
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: catalogEpisode,
           initialPartIndex: safeIndex,
+          recommendations: recs,
+          recommendationsTitle: '相關推薦',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => XiaobaoDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

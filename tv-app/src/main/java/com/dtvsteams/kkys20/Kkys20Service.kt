@@ -4,6 +4,7 @@ import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.core.HttpStatusException
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Element
+import java.net.URLDecoder
 import java.net.URLEncoder
 
 /**
@@ -90,19 +91,33 @@ class Kkys20Service {
         }
 
         /** JS `buildKkys20CategoryPath`. */
-        fun categoryPath(catId: String, page: Int = 1): String {
+        fun categoryPath(
+            catId: String,
+            page: Int = 1,
+            filter: Kkys20FilterState = Kkys20FilterState()
+        ): String {
             val id = catId.trim()
             if (id.isEmpty() || id == "home") return "/"
-            if (id == "new") return "/label/new.html"
             val p = page.coerceAtLeast(1)
-            return if (p <= 1) "/channel/$id.html" else "/channel/$id-$p.html"
+            if (id == "new") {
+                return if (p <= 1) "/label/new.html" else "/new/$p.html"
+            }
+            val sort = when (filter.sortBy.trim()) {
+                "hits" -> "3"
+                "time" -> "2"
+                "score" -> "4"
+                else -> filter.sortBy.trim()
+            }
+            fun enc(v: String): String =
+                if (v.trim().isEmpty()) "" else URLEncoder.encode(v.trim(), "UTF-8").replace("+", "%20")
+            return "/show/${enc(id)}-${enc(filter.vodClass)}-${enc(filter.area)}-${enc(filter.lang)}-${enc(filter.year)}-${enc(sort)}-$p.html"
         }
 
         fun categoryUrl(
             typeId: String,
             page: Int = 1,
             filter: Kkys20FilterState = Kkys20FilterState()
-        ): String = "$BASE_URL${categoryPath(typeId, page)}"
+        ): String = "$BASE_URL${categoryPath(typeId, page, filter)}"
 
         fun searchUrl(query: String, page: Int = 1, token: String = ""): String {
             val sb = StringBuilder("$BASE_URL/search?k=")
@@ -188,8 +203,10 @@ class Kkys20Service {
             return items
         }
 
-        /** JS `computeTotalPages` — ~47 cards means "more pages" (no pagination widget). */
-        private fun computeTotalPages(itemCount: Int, page: Int): Int {
+        private fun computeTotalPages(itemCount: Int, page: Int, doc: org.jsoup.nodes.Document? = null): Int {
+            if (doc?.selectFirst("a.page-item-next, .page-item-next") != null) {
+                return page + 1
+            }
             if (itemCount <= 0) return page
             return if (itemCount >= 40) page + 1 else page
         }
@@ -226,13 +243,68 @@ class Kkys20Service {
         // category / search
         // ------------------------------------------------------------------
 
+        fun parseFilterGroups(html: String): List<Kkys20FilterGroup> =
+            parseFilterGroups(Jsoup.parse(html))
+
+        fun parseFilterGroups(doc: org.jsoup.nodes.Document): List<Kkys20FilterGroup> {
+            val groups = mutableListOf<Kkys20FilterGroup>()
+            for (row in doc.select("div.filter-box div.filter-row")) {
+                val rawTitle = cleanNodeText(row.selectFirst("div.filter-row-side"))
+                    .replace(":", "")
+                    .replace("：", "")
+                    .trim()
+                val (key, title, slot) = when (rawTitle) {
+                    "类型", "類型" -> Triple("class", "類型", 1)
+                    "地区", "地區" -> Triple("area", "地區", 2)
+                    "语言", "語言" -> Triple("lang", "語言", 3)
+                    "年份" -> Triple("year", "年份", 4)
+                    else -> Triple("", "", -1)
+                }
+                if (slot < 0) continue
+                val options = mutableListOf<Kkys20FilterOption>()
+                val seen = HashSet<String>()
+                for (a in row.select("div.filter-row-main a")) {
+                    val rawLabel = cleanNodeText(a)
+                    if (rawLabel.isEmpty()) continue
+                    val href = a.attr("href").trim()
+                    var value = ""
+                    if (href.isNotEmpty()) {
+                        val slug = href
+                            .replace(Regex("^https?://[^/]+", RegexOption.IGNORE_CASE), "")
+                            .removePrefix("/")
+                            .removePrefix("show/")
+                            .removeSuffix(".html")
+                        val parts = slug.split("-")
+                        if (parts.size >= 7) {
+                            val rawSeg = parts[slot]
+                            value = runCatching {
+                                URLDecoder.decode(rawSeg.replace("+", "%2B"), "UTF-8")
+                            }.getOrDefault(rawSeg).trim()
+                        }
+                    }
+                    val label = if (value.isEmpty() && rawLabel in setOf("类型", "類型", "地区", "地區", "语言", "語言", "年份")) {
+                        "全部"
+                    } else {
+                        rawLabel
+                    }
+                    if (!seen.add(value)) continue
+                    options.add(Kkys20FilterOption(label, value))
+                }
+                if (options.isNotEmpty()) {
+                    groups.add(Kkys20FilterGroup(title, key, options))
+                }
+            }
+            return groups
+        }
+
         fun parseCategoryHtml(html: String, currentPage: Int = 1): Kkys20PageResult {
-            val items = parseVItemCards(html)
+            val doc = Jsoup.parse(html)
+            val items = parseVItemCards(doc)
             return Kkys20PageResult(
                 items = items,
                 currentPage = currentPage,
-                totalPages = computeTotalPages(items.size, currentPage),
-                filterGroups = emptyList()
+                totalPages = computeTotalPages(items.size, currentPage, doc),
+                filterGroups = parseFilterGroups(doc)
             )
         }
 
@@ -372,6 +444,26 @@ class Kkys20Service {
                 )
             }
 
+            var relatedItems = emptyList<Kkys20VodItem>()
+            for (box in doc.select("div.section-box")) {
+                val secTitle = cleanNodeText(box.selectFirst("div.section-header-title"))
+                if (!(secTitle.contains("推荐") ||
+                        secTitle.contains("推薦") ||
+                        secTitle.contains("相关") ||
+                        secTitle.contains("相關") ||
+                        secTitle.contains("猜你"))
+                ) {
+                    continue
+                }
+                val candidates = parseVItemCards(box)
+                    .filter { it.id != cleanId }
+                    .take(12)
+                if (candidates.isNotEmpty()) {
+                    relatedItems = candidates
+                    break
+                }
+            }
+
             return Kkys20VodDetail(
                 id = cleanId,
                 title = title,
@@ -385,7 +477,9 @@ class Kkys20Service {
                 director = director,
                 overview = overview,
                 status = status,
-                sourceGroups = sourceGroups
+                sourceGroups = sourceGroups,
+                relatedTitle = if (relatedItems.isNotEmpty()) "好片推薦" else "",
+                relatedItems = relatedItems
             )
         }
 

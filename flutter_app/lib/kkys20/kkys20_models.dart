@@ -60,41 +60,65 @@ class Kkys20FilterOption {
 class Kkys20FilterState {
   final String genre;
   final String country;
+  final String language;
   final String year;
   final String sortBy;
 
   const Kkys20FilterState({
     this.genre = '',
     this.country = '',
+    this.language = '',
     this.year = '',
     this.sortBy = '',
   });
 
   static const List<Kkys20SortOption> sortOptions = [
-    Kkys20SortOption('最新', ''),
+    Kkys20SortOption('最熱', ''),
+    Kkys20SortOption('最新', '2'),
+    Kkys20SortOption('評分', '4'),
+    Kkys20SortOption('綜合', '1'),
   ];
 
   bool get hasActiveFilters =>
-      genre.isNotEmpty || country.isNotEmpty || year.isNotEmpty;
+      genre.isNotEmpty || country.isNotEmpty || language.isNotEmpty || year.isNotEmpty;
 
   int get activeFilterCount =>
       (genre.isNotEmpty ? 1 : 0) +
       (country.isNotEmpty ? 1 : 0) +
+      (language.isNotEmpty ? 1 : 0) +
       (year.isNotEmpty ? 1 : 0);
 
   Kkys20FilterState copyWith({
     String? genre,
     String? country,
+    String? language,
     String? year,
     String? sortBy,
   }) {
     return Kkys20FilterState(
       genre: genre ?? this.genre,
       country: country ?? this.country,
+      language: language ?? this.language,
       year: year ?? this.year,
       sortBy: sortBy ?? this.sortBy,
     );
   }
+
+  String valueForKey(String key) => switch (key) {
+        'class' || 'genre' => genre,
+        'area' || 'country' => country,
+        'lang' || 'language' => language,
+        'year' => year,
+        _ => '',
+      };
+
+  Kkys20FilterState copyWithKey(String key, String value) => switch (key) {
+        'class' || 'genre' => copyWith(genre: value),
+        'area' || 'country' => copyWith(country: value),
+        'lang' || 'language' => copyWith(language: value),
+        'year' => copyWith(year: value),
+        _ => this,
+      };
 
   Kkys20FilterState clearFacets() => Kkys20FilterState(sortBy: sortBy);
 }

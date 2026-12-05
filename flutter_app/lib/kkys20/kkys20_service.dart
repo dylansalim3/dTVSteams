@@ -84,14 +84,34 @@ class Kkys20Service {
     return '$baseUrl/play/$trimmed.html';
   }
 
-  static String categoryUrl(String catId, {int page = 1}) {
+  static String categoryUrl(
+    String catId, {
+    int page = 1,
+    Kkys20FilterState filter = const Kkys20FilterState(),
+  }) {
     final id = catId.trim();
     if (id.isEmpty || id == 'home') return '$baseUrl/';
-    if (id == 'new') return '$baseUrl/label/new.html';
     final safePage = page < 1 ? 1 : page;
-    return safePage <= 1
-        ? '$baseUrl/channel/$id.html'
-        : '$baseUrl/channel/$id-$safePage.html';
+    if (id == 'new') {
+      return safePage <= 1
+          ? '$baseUrl/label/new.html'
+          : '$baseUrl/new/$safePage.html';
+    }
+    final rawSort = filter.sortBy.trim();
+    final sort = switch (rawSort) {
+      'hits' => '3',
+      'time' => '2',
+      'score' => '4',
+      _ => rawSort,
+    };
+    String enc(String v) => v.trim().isEmpty ? '' : Uri.encodeComponent(v.trim());
+    return '$baseUrl/show/${Uri.encodeComponent(id)}-'
+        '${enc(filter.genre)}-'
+        '${enc(filter.country)}-'
+        '${enc(filter.language)}-'
+        '${enc(filter.year)}-'
+        '${enc(sort)}-'
+        '$safePage.html';
   }
 
   static String searchUrl(String query, {int page = 1}) {
@@ -136,10 +156,14 @@ class Kkys20Service {
     return const [];
   }
 
-  Future<Kkys20PageResult> fetchCategory(String catId, {int page = 1}) async {
+  Future<Kkys20PageResult> fetchCategory(
+    String catId, {
+    int page = 1,
+    Kkys20FilterState filter = const Kkys20FilterState(),
+  }) async {
     final safePage = page < 1 ? 1 : page;
     final res = await _client.get(
-      Uri.parse(categoryUrl(catId, page: safePage)),
+      Uri.parse(categoryUrl(catId, page: safePage, filter: filter)),
       headers: defaultHeaders,
     );
     if (res.statusCode < 200 || res.statusCode >= 300) {
@@ -283,10 +307,62 @@ class Kkys20Service {
     return sections;
   }
 
-  static int _computeTotalPages(int itemCount, int page) {
-    // kkys20 renders ~47-48 cards per listing page and has no HTML pager.
+  static int _computeTotalPages(int itemCount, int page, {dynamic doc}) {
+    if (doc != null && doc.querySelector('a.page-item-next, .page-item-next') != null) {
+      return page + 1;
+    }
     if (itemCount <= 0) return page;
     return itemCount >= 40 ? page + 1 : page;
+  }
+
+  static List<Kkys20FilterGroup> parseFilterGroups(dynamic doc) {
+    final groups = <Kkys20FilterGroup>[];
+    for (final row in doc.querySelectorAll('.filter-box .filter-row')) {
+      final rawTitle = _cleanWs(row.querySelector('.filter-row-side')?.text ?? '')
+          .replaceAll(':', '')
+          .replaceAll('：', '')
+          .trim();
+      final (key, title, slot) = switch (rawTitle) {
+        '类型' || '類型' => ('class', '類型', 1),
+        '地区' || '地區' => ('area', '地區', 2),
+        '语言' || '語言' => ('lang', '語言', 3),
+        '年份' => ('year', '年份', 4),
+        _ => ('', '', -1),
+      };
+      if (slot < 0) continue;
+      final options = <Kkys20FilterOption>[];
+      final seen = <String>{};
+      for (final a in row.querySelectorAll('.filter-row-main a')) {
+        final rawLabel = _cleanWs(a.text);
+        if (rawLabel.isEmpty) continue;
+        final href = (a.attributes['href'] ?? '').trim();
+        var val = '';
+        if (href.isNotEmpty) {
+          final slug = href
+              .replaceFirst(RegExp(r'^https?://[^/]+', caseSensitive: false), '')
+              .replaceFirst(RegExp(r'^/?show/', caseSensitive: false), '')
+              .replaceFirst(RegExp(r'\.html$', caseSensitive: false), '');
+          final parts = slug.split('-');
+          if (parts.length >= 7) {
+            try {
+              val = Uri.decodeComponent(parts[slot]).trim();
+            } catch (_) {
+              val = parts[slot].trim();
+            }
+          }
+        }
+        final label = (val.isEmpty &&
+                const {'类型', '類型', '地区', '地區', '语言', '語言', '年份'}.contains(rawLabel))
+            ? '全部'
+            : rawLabel;
+        if (!seen.add(val)) continue;
+        options.add(Kkys20FilterOption(label: label, value: val));
+      }
+      if (options.isNotEmpty) {
+        groups.add(Kkys20FilterGroup(title: title, key: key, options: options));
+      }
+    }
+    return groups;
   }
 
   static Kkys20PageResult parseCategoryHtml(String html, {int currentPage = 1}) {
@@ -295,7 +371,8 @@ class Kkys20Service {
     return Kkys20PageResult(
       items: items,
       currentPage: currentPage,
-      totalPages: _computeTotalPages(items.length, currentPage),
+      totalPages: _computeTotalPages(items.length, currentPage, doc: doc),
+      filterGroups: parseFilterGroups(doc),
     );
   }
 
@@ -437,6 +514,26 @@ class Kkys20Service {
       );
     }
 
+    var relatedItems = const <Kkys20VodItem>[];
+    for (final box in doc.querySelectorAll('div.section-box')) {
+      final secTitle = _cleanWs(box.querySelector('.section-header-title')?.text ?? '');
+      if (!(secTitle.contains('推荐') ||
+          secTitle.contains('推薦') ||
+          secTitle.contains('相关') ||
+          secTitle.contains('相關') ||
+          secTitle.contains('猜你'))) {
+        continue;
+      }
+      final candidates = _parseVItemCards(box)
+          .where((it) => it.id != cleanId)
+          .take(12)
+          .toList();
+      if (candidates.isNotEmpty) {
+        relatedItems = candidates;
+        break;
+      }
+    }
+
     return Kkys20VodDetail(
       id: cleanId,
       title: title,
@@ -449,6 +546,7 @@ class Kkys20Service {
       blurb: blurb,
       status: status,
       sourceGroups: groups,
+      relatedItems: relatedItems,
     );
   }
 

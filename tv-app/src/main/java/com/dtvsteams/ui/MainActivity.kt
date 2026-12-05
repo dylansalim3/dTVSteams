@@ -1,10 +1,12 @@
 package com.dtvsteams.ui
 
+import android.app.Activity
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.dtvsteams.catalog.CatalogEpisode
@@ -13,6 +15,7 @@ import com.dtvsteams.services.DefaultHomePage
 import com.dtvsteams.services.SettingsManager
 import com.dtvsteams.services.UpdateManager
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 class MainActivity : AppCompatActivity() {
     private sealed interface ScreenEntry {
@@ -25,6 +28,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private val backStack = mutableListOf<ScreenEntry>()
     private var lastRootBackPressMs = 0L
+
+    private val playerLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val raw = result.data?.getStringExtra(PlayerActivity.EXTRA_RECOMMENDED_EPISODE_JSON)
+            if (!raw.isNullOrEmpty()) {
+                runCatching { CatalogEpisode.fromJson(JSONObject(raw)) }
+                    .getOrNull()
+                    ?.let { openSourceDetailFromEpisode(it) }
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -201,8 +217,10 @@ class MainActivity : AppCompatActivity() {
             card = card,
             onBack = { popScreen() },
             onOpenRelated = { rel -> pushScreen(createVodDetailEntry(portalType, rel)) },
-            onPlayEpisode = { ep, partIdx ->
-                startActivity(PlayerActivity.createIntent(this, ep, partIdx))
+            onPlayEpisode = { ep, partIdx, recs ->
+                playerLauncher.launch(
+                    PlayerActivity.createIntent(this, ep, partIdx, recommendations = recs)
+                )
             }
         )
         return ScreenEntry.VodDetail(view)

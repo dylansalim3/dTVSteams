@@ -494,6 +494,42 @@ class GirigiriService {
     final payload = await _fetchJson(
       '/Vod/get_detail?vod_id=${Uri.encodeQueryComponent(vodId)}',
     );
-    return parseDetailPayload(payload, fallbackId: vodId);
+    final detail = parseDetailPayload(payload, fallbackId: vodId);
+    final info = payload['info'];
+    final rawTypeId = (info is Map ? info['type_id']?.toString() ?? '' : '').trim();
+    final recTypeId = (rawTypeId.isNotEmpty && rawTypeId != '0') ? rawTypeId : '2';
+    try {
+      final relPayload = await _fetchJson(
+        '/Vod/get_list?type_id=${Uri.encodeQueryComponent(recTypeId)}&offset=0&limit=13&orderby=hits',
+      );
+      final related = parseListPayload(
+        relPayload,
+        page: 1,
+        limit: 13,
+        fallbackCategory: detail.category.isNotEmpty
+            ? detail.category
+            : GirigiriCategories.nameForId(recTypeId),
+      ).items.where((it) => it.id != vodId).take(12).toList();
+      if (related.isNotEmpty) {
+        return GirigiriVodDetail(
+          id: detail.id,
+          title: detail.title,
+          posterUrl: detail.posterUrl,
+          score: detail.score,
+          category: detail.category,
+          year: detail.year,
+          region: detail.region,
+          director: detail.director,
+          actors: detail.actors,
+          blurb: detail.blurb,
+          status: detail.status,
+          sourceGroups: detail.sourceGroups,
+          relatedItems: related,
+        );
+      }
+    } catch (_) {
+      // Best-effort related fetch; never block detail view.
+    }
+    return detail;
   }
 }

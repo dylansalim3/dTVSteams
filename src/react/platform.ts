@@ -418,6 +418,11 @@ export async function desktopFetchKkys20Home(): Promise<PortalHomeSection[]> {
 export async function desktopFetchKkys20Category(params: {
   typeId: string;
   page?: number;
+  vodClass?: string;
+  area?: string;
+  lang?: string;
+  year?: string;
+  by?: string;
 }): Promise<PortalPageResult> {
   return invoke<PortalPageResult>("fetch_kkys20_category", params);
 }

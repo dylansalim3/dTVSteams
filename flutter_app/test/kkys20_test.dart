@@ -96,6 +96,11 @@ const String _sampleDetailHtml = '''
 <div class="episode-list">
   <a class="episode-item" href="/play/202620131-2-1.html"><span>第01集</span></a>
 </div>
+<div class="section-box fs-margin-section">
+  <div class="section-header-title">好片推荐</div>
+  <a class="v-item" href="/detail/202620131.html"><div class="v-item-title">不夜港</div></a>
+  <a class="v-item" href="/detail/4954.html"><div class="v-item-title">好片推薦測試</div></a>
+</div>
 </body></html>
 ''';
 
@@ -114,9 +119,24 @@ void main() {
 
     test('categoryUrl and searchUrl build the expected MacCMS paths', () {
       expect(Kkys20Service.categoryUrl('home'), 'https://www.kkys20.com/');
-      expect(Kkys20Service.categoryUrl('2'), 'https://www.kkys20.com/channel/2.html');
-      expect(Kkys20Service.categoryUrl('2', page: 3), 'https://www.kkys20.com/channel/2-3.html');
+      expect(Kkys20Service.categoryUrl('2'), 'https://www.kkys20.com/show/2------1.html');
+      expect(Kkys20Service.categoryUrl('2', page: 3), 'https://www.kkys20.com/show/2------3.html');
+      expect(
+        Kkys20Service.categoryUrl(
+          '1',
+          page: 2,
+          filter: const Kkys20FilterState(
+            genre: '剧情',
+            country: '中国大陆',
+            language: '国语',
+            year: '2025',
+            sortBy: '4',
+          ),
+        ),
+        'https://www.kkys20.com/show/1-%E5%89%A7%E6%83%85-%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86-%E5%9B%BD%E8%AF%AD-2025-4-2.html',
+      );
       expect(Kkys20Service.categoryUrl('new'), 'https://www.kkys20.com/label/new.html');
+      expect(Kkys20Service.categoryUrl('new', page: 2), 'https://www.kkys20.com/new/2.html');
       expect(
         Kkys20Service.searchUrl('不夜港'),
         'https://www.kkys20.com/search?k=%E4%B8%8D%E5%A4%9C%E6%B8%AF',
@@ -144,14 +164,42 @@ void main() {
       expect(sections[1].items.first.id, '202600001');
     });
 
-    test('parses category page items and page count', () {
+    test('parses category page items, filter groups, and page count', () {
       final res = Kkys20Service.parseCategoryHtml(_sampleCategoryHtml, currentPage: 1);
       expect(res.items.length, 1);
       expect(res.items.first.id, '202620131');
       expect(res.items.first.title, '不夜港');
       expect(res.currentPage, 1);
-      // Fewer than 40 cards means there is no next page.
+      // Fewer than 40 cards without next pager link means there is no next page.
       expect(res.totalPages, 1);
+
+      const showHtml = '''
+      <div class="filter-box fs-margin-section">
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>类型:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/1-----3-1.html" class="filter-item filter-item-active">类型</a>
+            <a href="/show/1-%E5%89%A7%E6%83%85----3-1.html" class="filter-item ">剧情</a>
+          </div>
+        </div>
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>地区:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/1-----3-1.html" class="filter-item filter-item-active">全部</a>
+            <a href="/show/1--%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86---3-1.html" class="filter-item ">大陆</a>
+          </div>
+        </div>
+      </div>
+      $_sampleCategoryHtml
+      <div class="pagenation-box fs-margin-section"><a href="/show/1-----3-2.html" class="page-item-next">下一页</a></div>
+      ''';
+      final filteredRes = Kkys20Service.parseCategoryHtml(showHtml, currentPage: 1);
+      expect(filteredRes.totalPages, 2);
+      expect(filteredRes.filterGroups.map((g) => g.key), ['class', 'area']);
+      expect(filteredRes.filterGroups[0].options.first.label, '全部');
+      expect(filteredRes.filterGroups[0].options[1].value, '剧情');
+      expect(filteredRes.filterGroups[1].options[1].label, '大陆');
+      expect(filteredRes.filterGroups[1].options[1].value, '中国大陆');
     });
 
     test('parses search results', () {
@@ -190,6 +238,9 @@ void main() {
       expect(detail.sourceGroups[0].episodes.first.playPath, '202620131-1-1');
       expect(detail.sourceGroups[1].name, '4K 線路');
       expect(detail.sourceGroups[1].episodes.single.playPath, '202620131-2-1');
+      expect(detail.relatedItems.length, 1);
+      expect(detail.relatedItems.first.id, '4954');
+      expect(detail.relatedItems.first.title, '好片推薦測試');
     });
 
     test('parses play page m3u8 and returns empty for the APP-only line', () {
@@ -276,11 +327,23 @@ void main() {
     testWidgets('renders home -> category -> detail -> favorite with a mock client',
         (WidgetTester tester) async {
       final requested = <String>[];
+      const showCategoryHtml = '''
+      <div class="filter-box fs-margin-section">
+        <div class="filter-row">
+          <div class="filter-row-side"><strong>类型:</strong></div>
+          <div class="filter-row-main">
+            <a href="/show/2-----3-1.html" class="filter-item filter-item-active">全部</a>
+            <a href="/show/2-%E5%89%A7%E6%83%85----3-1.html" class="filter-item ">剧情</a>
+          </div>
+        </div>
+      </div>
+      $_sampleCategoryHtml
+      ''';
       final client = MockClient((req) async {
         final u = req.url.toString();
         requested.add(u);
         if (u == 'https://www.kkys20.com/') return htmlResp(_sampleHomeHtml);
-        if (u.contains('/channel/2')) return htmlResp(_sampleCategoryHtml);
+        if (u.contains('/show/2')) return htmlResp(showCategoryHtml);
         if (u.contains('/search')) return htmlResp(_sampleSearchHtml);
         if (u.contains('/detail/202620131.html')) return htmlResp(_sampleDetailHtml);
         return http.Response('Not found', 404);
@@ -304,8 +367,17 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(requested.any((u) => u.contains('/channel/2')), isTrue);
+      expect(requested.any((u) => u.contains('/show/2------1.html')), isTrue);
       expect(find.text('不夜港'), findsOneWidget);
+
+      // Apply category filter from filter sheet.
+      await tester.tap(find.text('篩選'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('剧情'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('套用篩選'));
+      await tester.pumpAndSettle();
+      expect(requested.any((u) => u.contains('/show/2-%E5%89%A7%E6%83%85-----1.html')), isTrue);
 
       // Detail page with both source lines and episodes.
       await tester.tap(find.text('不夜港').first);

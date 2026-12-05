@@ -97,5 +97,51 @@ void main() {
       // Verify player screen loaded
       expect(find.text('綜藝玩很大 2026-11-20'), findsOneWidget);
     });
+
+    testWidgets('NativePlayerScreen exposes recommendations sheet in player OSD',
+        (WidgetTester tester) async {
+      final ep1 = CatalogEpisode(
+        id: 'kkys_1',
+        title: '現正播放影片',
+        date: '2026',
+        url: 'https://www.kkys20.com/detail/1.html',
+        showId: 'kkys20',
+        showName: '可可影視',
+        parts: [
+          CatalogPart(label: '正片', url: 'https://www.kkys20.com/play/1-1-1.html'),
+        ],
+      );
+      final rec1 = CatalogEpisode(
+        id: 'kkys_4954',
+        title: '播放器推薦測試片',
+        date: '豆瓣8.4',
+        url: 'https://www.kkys20.com/detail/4954.html',
+        showId: 'kkys20',
+        showName: '可可影視',
+      );
+      CatalogEpisode? tapped;
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(
+          episode: ep1,
+          initialPartIndex: 0,
+          recommendations: [rec1],
+          onRecommendationSelected: (rec) => tapped = rec,
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      final recBtn = find.byKey(const ValueKey('player_recommendations_btn'));
+      expect(recBtn, findsOneWidget);
+      await tester.tap(recBtn);
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('player_recommendations_sheet')), findsOneWidget);
+      expect(find.text('播放器推薦測試片'), findsOneWidget);
+
+      await tester.tap(find.text('播放器推薦測試片'));
+      await tester.pumpAndSettle();
+      expect(tapped?.id, 'kkys_4954');
+    });
   });
 }

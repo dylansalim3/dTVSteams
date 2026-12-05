@@ -104,12 +104,34 @@ export const KKYS20_CATEGORIES = [
   { id: "new", name: "今日更新", path: "/label/new.html" },
 ];
 
-function buildKkys20CategoryPath(catId, page) {
+function safeDecodeUriComponent(raw) {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+export function buildKkys20CategoryPath(catId, page = 1, filters = {}) {
   const id = String(catId || "").trim();
   if (!id || id === "home") return "/";
-  if (id === "new") return "/label/new.html";
   const p = Math.max(1, page || 1);
-  return p <= 1 ? `/channel/${id}.html` : `/channel/${id}-${p}.html`;
+  if (id === "new") return p <= 1 ? "/label/new.html" : `/new/${p}.html`;
+  const cls = String(filters.vodClass ?? filters.class ?? filters.genre ?? filters.subtype ?? "").trim();
+  const area = String(filters.area ?? filters.country ?? filters.region ?? "").trim();
+  const lang = String(filters.lang ?? filters.language ?? "").trim();
+  const year = String(filters.year ?? "").trim();
+  const rawSort = String(filters.by ?? filters.sortBy ?? filters.sort ?? "").trim();
+  const sort =
+    rawSort === "hits"
+      ? "3"
+      : rawSort === "time"
+        ? "2"
+        : rawSort === "score"
+          ? "4"
+          : rawSort;
+  const seg = (val) => (val ? encodeURIComponent(val) : "");
+  return `/show/${encodeURIComponent(id)}-${seg(cls)}-${seg(area)}-${seg(lang)}-${seg(year)}-${seg(sort)}-${p}.html`;
 }
 
 function parseVItemCards(html) {
@@ -202,10 +224,61 @@ export function parseKkys20HomeHtml(html) {
   return sections;
 }
 
-function computeTotalPages(itemCount, page) {
-  // kkys20 renders 47–48 cards on listed pages and no HTML pagination markup.
+function computeTotalPages(itemCount, page, html = "") {
+  if (/class="[^"]*page-item-next[^"]*"/.test(html)) {
+    return page + 1;
+  }
   if (itemCount <= 0) return page;
   return itemCount >= 40 ? page + 1 : page;
+}
+
+function mapKkys20FilterGroupMeta(rawTitle) {
+  const clean = cleanText(rawTitle).replace(/[:：]/g, "").trim();
+  if (/^(类型|類型)$/.test(clean)) return { key: "class", title: "類型", slot: 1 };
+  if (/^(地区|地區)$/.test(clean)) return { key: "area", title: "地區", slot: 2 };
+  if (/^(语言|語言)$/.test(clean)) return { key: "lang", title: "語言", slot: 3 };
+  if (/^年份$/.test(clean)) return { key: "year", title: "年份", slot: 4 };
+  return null;
+}
+
+export function parseKkys20FilterGroups(html) {
+  const filterGroups = [];
+  const rowRe =
+    /<div class="filter-row">\s*<div class="filter-row-side">([\s\S]*?)<\/div>\s*<div class="filter-row-main">([\s\S]*?)<\/div>/g;
+  for (const row of html.matchAll(rowRe)) {
+    const meta = mapKkys20FilterGroupMeta(row[1]);
+    if (!meta) continue;
+    const options = [];
+    const seen = new Set();
+    for (const a of row[2].matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)) {
+      const attrs = a[1] || "";
+      const hrefMatch = attrs.match(/href="([^"]+)"/i);
+      const href = hrefMatch ? hrefMatch[1].trim() : "";
+      const rawLabel = cleanText(a[2]);
+      if (!rawLabel) continue;
+      let val = "";
+      if (href) {
+        const showSlug = href.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/?show\//i, "").replace(/\.html$/i, "");
+        const parts = showSlug.split("-");
+        if (parts.length >= 7) {
+          val = safeDecodeUriComponent(parts[meta.slot] || "").trim();
+        }
+      }
+      const label =
+        !val && /^(类型|類型|地区|地區|语言|語言|年份)$/.test(rawLabel) ? "全部" : rawLabel;
+      if (seen.has(val)) continue;
+      seen.add(val);
+      options.push({ label, value: val });
+    }
+    if (options.length > 0) {
+      filterGroups.push({
+        key: meta.key,
+        title: meta.title,
+        options,
+      });
+    }
+  }
+  return filterGroups;
 }
 
 export function parseKkys20CategoryHtml(html, page = 1) {
@@ -213,8 +286,8 @@ export function parseKkys20CategoryHtml(html, page = 1) {
   return {
     items,
     currentPage: page,
-    totalPages: computeTotalPages(items.length, page),
-    filterGroups: [],
+    totalPages: computeTotalPages(items.length, page, html),
+    filterGroups: parseKkys20FilterGroups(html),
   };
 }
 
@@ -333,6 +406,22 @@ export function parseKkys20DetailHtml(html, vodId) {
     });
   }
 
+  // Extract recommended items ("好片推荐" / "相关推荐") section from the detail page.
+  let relatedItems = [];
+  const relSectionRe =
+    /<div class="section-box[^"]*">([\s\S]*?)(?=<div class="section-box|<div id="units_footer"|<\/div>\s*<\/div>\s*<div class="footer"|$)/g;
+  for (const m of html.matchAll(relSectionRe)) {
+    const block = m[1];
+    const hMatch = block.match(/<div class="section-header-title"[^>]*>([\s\S]*?)<\/div>/);
+    const secTitle = cleanText(hMatch ? hMatch[1] : "");
+    if (!/推荐|推薦|相关|相關|猜你/.test(secTitle)) continue;
+    const candidates = parseVItemCards(block).filter((it) => it.id !== cleanId);
+    if (candidates.length > 0) {
+      relatedItems = candidates.slice(0, 12);
+      break;
+    }
+  }
+
   return {
     id: cleanId,
     title,
@@ -347,8 +436,8 @@ export function parseKkys20DetailHtml(html, vodId) {
     status,
     updatedAt: "",
     sourceGroups,
-    relatedTitle: "",
-    relatedItems: [],
+    relatedTitle: relatedItems.length > 0 ? "好片推薦" : "",
+    relatedItems,
   };
 }
 
@@ -444,7 +533,38 @@ export async function onRequestGet({ request }) {
     if (action === "category") {
       const catId = (reqUrl.searchParams.get("typeId") || "home").trim();
       const page = Math.max(1, Number(reqUrl.searchParams.get("page") || "1") || 1);
-      const url = `${KKYS20_BASE}${buildKkys20CategoryPath(catId, page)}`;
+      const vodClass = (
+        reqUrl.searchParams.get("class") ||
+        reqUrl.searchParams.get("vodClass") ||
+        reqUrl.searchParams.get("genre") ||
+        reqUrl.searchParams.get("subtype") ||
+        ""
+      ).trim();
+      const area = (
+        reqUrl.searchParams.get("area") ||
+        reqUrl.searchParams.get("country") ||
+        reqUrl.searchParams.get("region") ||
+        ""
+      ).trim();
+      const lang = (
+        reqUrl.searchParams.get("lang") ||
+        reqUrl.searchParams.get("language") ||
+        ""
+      ).trim();
+      const year = (reqUrl.searchParams.get("year") || "").trim();
+      const by = (
+        reqUrl.searchParams.get("by") ||
+        reqUrl.searchParams.get("sortBy") ||
+        reqUrl.searchParams.get("sort") ||
+        ""
+      ).trim();
+      const url = `${KKYS20_BASE}${buildKkys20CategoryPath(catId, page, {
+        vodClass,
+        area,
+        lang,
+        year,
+        by,
+      })}`;
       const html = await fetchKkys20Html(url);
       const result = parseKkys20CategoryHtml(html, page);
       return new Response(JSON.stringify({ ok: true, ...result }), {

@@ -1484,12 +1484,40 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
 
     final safeIndex = episodeIndex.clamp(0, group.episodes.length - 1);
     final catalogEpisode = _buildCatalogEpisode();
+    final relById = <String, KubbVodItem>{
+      for (final rel in detail.relatedItems) rel.key: rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: rel.key,
+            title: rel.title,
+            date: rel.status,
+            url: '',
+            showId: 'kubb',
+            showName: '酷播影視',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
 
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: catalogEpisode,
           initialPartIndex: safeIndex,
+          recommendations: recs,
+          recommendationsTitle: '相關推薦',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => KubbDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

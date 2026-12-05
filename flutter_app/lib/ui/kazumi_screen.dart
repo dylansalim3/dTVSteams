@@ -1090,11 +1090,39 @@ class _KazumiDetailScreenState extends State<KazumiDetailScreen> {
     if (detail == null || detail.sourceGroups.isEmpty) return;
     final group = detail.sourceGroups[_selectedGroupIndex.clamp(0, detail.sourceGroups.length - 1)];
     if (group.episodes.isEmpty) return;
+    final relById = <String, KazumiVodItem>{
+      for (final rel in detail.relatedItems) 'kzmi_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'kzmi_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'kazumi',
+            showName: 'Kazumi 動漫',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: _buildCatalogEpisode(),
           initialPartIndex: epIdx.clamp(0, group.episodes.length - 1),
+          recommendations: recs,
+          recommendationsTitle: '相關推薦',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => KazumiDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

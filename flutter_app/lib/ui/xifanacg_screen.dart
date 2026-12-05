@@ -1081,11 +1081,39 @@ class _XifanacgDetailScreenState extends State<XifanacgDetailScreen> {
     if (detail == null || detail.sourceGroups.isEmpty) return;
     final group = detail.sourceGroups[_selectedGroupIndex.clamp(0, detail.sourceGroups.length - 1)];
     if (group.episodes.isEmpty) return;
+    final relById = <String, XifanacgVodItem>{
+      for (final rel in detail.relatedItems) 'xfan_${rel.id}': rel,
+    };
+    final recs = detail.relatedItems
+        .map(
+          (rel) => CatalogEpisode(
+            id: 'xfan_${rel.id}',
+            title: rel.title,
+            date: rel.status,
+            url: rel.detailUrl,
+            showId: 'xifanacg',
+            showName: '稀飯動漫',
+            poster: rel.posterUrl,
+          ),
+        )
+        .toList();
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: _buildCatalogEpisode(),
           initialPartIndex: epIdx.clamp(0, group.episodes.length - 1),
+          recommendations: recs,
+          recommendationsTitle: '系列與相關推薦',
+          onRecommendationSelected: (rec) {
+            final target = relById[rec.id];
+            if (target != null && mounted) {
+              Navigator.of(context).pushReplacement(
+                MaterialPageRoute(
+                  builder: (_) => XifanacgDetailScreen(item: target, service: _service),
+                ),
+              );
+            }
+          },
         ),
       ),
     );

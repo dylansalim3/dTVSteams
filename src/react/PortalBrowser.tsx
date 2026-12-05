@@ -223,7 +223,12 @@ const KKYS20_CATEGORIES: PortalCategoryDef[] = [
   { id: "new", label: "今日更新" },
 ];
 
-const KKYS20_SORT_OPTIONS = [{ label: "最新", value: "" }];
+const KKYS20_SORT_OPTIONS = [
+  { label: "最熱", value: "" },
+  { label: "最新", value: "2" },
+  { label: "評分", value: "4" },
+  { label: "綜合", value: "1" },
+];
 
 const GIRIGIRI_CATEGORIES: PortalCategoryDef[] = [
   { id: "home", label: "精選" },
@@ -860,9 +865,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isXiaobao) {
           const typeId = Number(catId) || 202;
           const res = desktopRuntime
@@ -889,9 +892,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isNunuyy) {
           const typeSlug = catId && catId !== "home" ? catId : "tv";
           const res = desktopRuntime
@@ -916,24 +917,33 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isKkys20) {
           const res = desktopRuntime
-            ? await desktopFetchKkys20Category({ typeId: catId, page })
+            ? await desktopFetchKkys20Category({
+                typeId: catId,
+                page,
+                vodClass: f.class || "",
+                area: f.area || "",
+                lang: f.lang || "",
+                year: f.year || "",
+                by: sort || "",
+              })
             : await fetchJson(
                 `/api/kkys20?${new URLSearchParams({
                   action: "category",
                   typeId: catId,
                   page: String(page),
+                  ...(sort ? { by: sort } : {}),
+                  ...(f.class ? { class: f.class } : {}),
+                  ...(f.area ? { area: f.area } : {}),
+                  ...(f.lang ? { lang: f.lang } : {}),
+                  ...(f.year ? { year: f.year } : {}),
                 }).toString()}`,
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isGirigiri) {
           const typeId = catId && catId !== "home" ? catId : "2";
           const res = desktopRuntime
@@ -964,9 +974,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isKazumi) {
           const typeId = catId && catId !== "home" ? catId : "tv";
           const res = desktopRuntime
@@ -989,9 +997,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isXifanacg) {
           const typeId = catId && catId !== "home" ? catId : "1";
           const res = desktopRuntime
@@ -1016,9 +1022,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else if (isHuarenok) {
           const typeId = catId && catId !== "home" ? catId : "1";
           const res = desktopRuntime
@@ -1045,9 +1049,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               );
           setItems(res.items || []);
           setTotalPages(Math.max(1, res.totalPages || 1));
-          if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
-            setFilterGroups(res.filterGroups);
-          }
+          setFilterGroups(Array.isArray(res.filterGroups) ? res.filterGroups : []);
         } else {
           // Kubb category
           const [res, conds] = await Promise.all([
@@ -2772,7 +2774,13 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               <CloseButton onClick={() => setIsFilterModalOpen(false)} aria-label="關閉篩選" />
             </div>
             <div className="flex flex-1 flex-col gap-3 overflow-y-auto pe-1">
-              {filterGroups.map((grp) => (
+              {filterGroups
+                .filter((grp) => {
+                  if (grp.key === "by" && sortOptions.length > 1) return false;
+                  if (isDuboku && grp.key === "type") return false;
+                  return true;
+                })
+                .map((grp) => (
                 <div key={grp.key} className="flex flex-col gap-1.5">
                   <span className="text-caption-1-semibold text-text-secondary">{grp.title}</span>
                   <div className="flex flex-wrap gap-1.5">

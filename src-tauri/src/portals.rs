@@ -4849,19 +4849,55 @@ pub fn normalize_kkys20_play_path(input: &str, vod_id: &str) -> String {
 }
 
 pub fn build_kkys20_category_path(type_id: &str, page: u32) -> String {
+    build_kkys20_category_path_with_filters(type_id, page, "", "", "", "", "")
+}
+
+pub fn build_kkys20_category_path_with_filters(
+    type_id: &str,
+    page: u32,
+    vod_class: &str,
+    area: &str,
+    lang: &str,
+    year: &str,
+    by: &str,
+) -> String {
     let id = type_id.trim();
     if id.is_empty() || id == "home" {
         return "/".to_string();
     }
-    if id == "new" {
-        return "/label/new.html".to_string();
-    }
     let safe_page = page.max(1);
-    if safe_page <= 1 {
-        format!("/channel/{}.html", id)
-    } else {
-        format!("/channel/{}-{}.html", id, safe_page)
+    if id == "new" {
+        return if safe_page <= 1 {
+            "/label/new.html".to_string()
+        } else {
+            format!("/new/{}.html", safe_page)
+        };
     }
+    let raw_sort = by.trim();
+    let sort = match raw_sort {
+        "hits" => "3",
+        "time" => "2",
+        "score" => "4",
+        other => other,
+    };
+    let enc = |v: &str| {
+        let trimmed = v.trim();
+        if trimmed.is_empty() {
+            String::new()
+        } else {
+            urlencoding::encode(trimmed).into_owned()
+        }
+    };
+    format!(
+        "/show/{}-{}-{}-{}-{}-{}-{}.html",
+        urlencoding::encode(id),
+        enc(vod_class),
+        enc(area),
+        enc(lang),
+        enc(year),
+        enc(sort),
+        safe_page
+    )
 }
 
 fn kkys20_decode_entities(input: &str) -> String {
@@ -5020,9 +5056,14 @@ fn parse_kkys20_v_item_cards(html: &str) -> Vec<PortalVodItem> {
     items
 }
 
-fn compute_kkys20_total_pages(item_count: usize, page: u32) -> u32 {
-    // kkys20 renders 47–48 cards per listed page and has no pagination markup.
+fn compute_kkys20_total_pages(item_count: usize, page: u32, html: &str) -> u32 {
     let safe_page = page.max(1);
+    if Regex::new(r#"class="[^"]*page-item-next[^"]*""#)
+        .ok()
+        .is_some_and(|re| re.is_match(html))
+    {
+        return safe_page + 1;
+    }
     if item_count == 0 {
         return safe_page;
     }
@@ -5031,6 +5072,90 @@ fn compute_kkys20_total_pages(item_count: usize, page: u32) -> u32 {
     } else {
         safe_page
     }
+}
+
+fn kkys20_filter_group_meta(raw_title: &str) -> Option<(&'static str, &'static str, usize)> {
+    let clean = kkys20_clean_text(raw_title)
+        .replace([':', '：'], "")
+        .trim()
+        .to_string();
+    match clean.as_str() {
+        "类型" | "類型" => Some(("class", "類型", 1)),
+        "地区" | "地區" => Some(("area", "地區", 2)),
+        "语言" | "語言" => Some(("lang", "語言", 3)),
+        "年份" => Some(("year", "年份", 4)),
+        _ => None,
+    }
+}
+
+pub fn parse_kkys20_filter_groups(html: &str) -> Vec<PortalFilterGroup> {
+    let row_re = Regex::new(
+        r#"(?s)<div class="filter-row">\s*<div class="filter-row-side">([\s\S]*?)</div>\s*<div class="filter-row-main">([\s\S]*?)</div>"#,
+    )
+    .unwrap();
+    let link_re = Regex::new(r#"(?s)<a\b([^>]*)>([\s\S]*?)</a>"#).unwrap();
+    let href_re = Regex::new(r#"href="([^"]+)""#).unwrap();
+    let origin_re = Regex::new(r"(?i)^https?://[^/]+").unwrap();
+
+    let mut groups = Vec::new();
+    for row in row_re.captures_iter(html) {
+        let Some((key, title, slot)) = kkys20_filter_group_meta(&row[1]) else {
+            continue;
+        };
+        let mut options = Vec::new();
+        let mut seen = HashSet::new();
+        for link in link_re.captures_iter(&row[2]) {
+            let attrs = link.get(1).map(|m| m.as_str()).unwrap_or("");
+            let raw_label = kkys20_clean_text(&link[2]);
+            if raw_label.is_empty() {
+                continue;
+            }
+            let href = href_re
+                .captures(attrs)
+                .map(|c| kkys20_decode_entities(c[1].trim()))
+                .unwrap_or_default();
+            let mut val = String::new();
+            if !href.is_empty() {
+                let without_origin = origin_re.replace(&href, "");
+                let slug = without_origin
+                    .trim_start_matches('/')
+                    .strip_prefix("show/")
+                    .unwrap_or(&without_origin)
+                    .strip_suffix(".html")
+                    .unwrap_or(&without_origin);
+                let parts: Vec<&str> = slug.split('-').collect();
+                if parts.len() >= 7 {
+                    let raw_seg = parts[slot];
+                    val = urlencoding::decode(raw_seg)
+                        .map(|s| s.into_owned())
+                        .unwrap_or_else(|_| raw_seg.to_string())
+                        .trim()
+                        .to_string();
+                }
+            }
+            let label = if val.is_empty()
+                && matches!(
+                    raw_label.as_str(),
+                    "类型" | "類型" | "地区" | "地區" | "语言" | "語言" | "年份"
+                ) {
+                "全部".to_string()
+            } else {
+                raw_label
+            };
+            if !seen.insert(val.clone()) {
+                continue;
+            }
+            options.push(PortalFilterOption { label, value: val });
+        }
+        if !options.is_empty() {
+            groups.push(PortalFilterGroup {
+                title: title.to_string(),
+                key: key.to_string(),
+                options,
+            });
+        }
+    }
+    groups
 }
 
 fn kkys20_section_type_id(title: &str) -> Option<Value> {
@@ -5111,13 +5236,14 @@ pub fn parse_kkys20_home_html(html: &str) -> Vec<PortalHomeSection> {
 pub fn parse_kkys20_category_html(html: &str, current_page: u32) -> PortalPageResult {
     let items = parse_kkys20_v_item_cards(html);
     let safe_page = current_page.max(1);
-    let total_pages = compute_kkys20_total_pages(items.len(), safe_page);
+    let total_pages = compute_kkys20_total_pages(items.len(), safe_page, html);
+    let filter_groups = parse_kkys20_filter_groups(html);
     PortalPageResult {
         items,
         current_page: safe_page,
         total_pages,
         total_count: None,
-        filter_groups: Vec::new(),
+        filter_groups,
     }
 }
 
@@ -5181,7 +5307,7 @@ pub fn parse_kkys20_search_html(html: &str, current_page: u32) -> PortalPageResu
     }
 
     let safe_page = current_page.max(1);
-    let total_pages = compute_kkys20_total_pages(items.len(), safe_page);
+    let total_pages = compute_kkys20_total_pages(items.len(), safe_page, html);
     PortalPageResult {
         items,
         current_page: safe_page,
@@ -5368,6 +5494,36 @@ pub fn parse_kkys20_detail_html(html: &str, fallback_id: &str) -> PortalVodDetai
         });
     }
 
+    let mut related_items = Vec::new();
+    let sec_marker = r#"<div class="section-box"#;
+    let sec_title_re = Regex::new(r#"(?s)<div class="section-header-title"[^>]*>([\s\S]*?)</div>"#).unwrap();
+    let sec_positions: Vec<usize> = html.match_indices(sec_marker).map(|(idx, _)| idx).collect();
+    for (idx, &start) in sec_positions.iter().enumerate() {
+        let end = sec_positions.get(idx + 1).copied().unwrap_or(html.len());
+        let block = &html[start..end];
+        let sec_title = sec_title_re
+            .captures(block)
+            .map(|c| kkys20_clean_text(&c[1]))
+            .unwrap_or_default();
+        if !(sec_title.contains("推荐")
+            || sec_title.contains("推薦")
+            || sec_title.contains("相关")
+            || sec_title.contains("相關")
+            || sec_title.contains("猜你"))
+        {
+            continue;
+        }
+        let candidates: Vec<PortalVodItem> = parse_kkys20_v_item_cards(block)
+            .into_iter()
+            .filter(|it| it.id != clean_id)
+            .take(12)
+            .collect();
+        if !candidates.is_empty() {
+            related_items = candidates;
+            break;
+        }
+    }
+
     PortalVodDetail {
         id: clean_id,
         title,
@@ -5384,8 +5540,12 @@ pub fn parse_kkys20_detail_html(html: &str, fallback_id: &str) -> PortalVodDetai
         lang: String::new(),
         cid: String::new(),
         source_groups,
-        related_title: String::new(),
-        related_items: Vec::new(),
+        related_title: if related_items.is_empty() {
+            String::new()
+        } else {
+            "好片推薦".to_string()
+        },
+        related_items,
     }
 }
 
@@ -5491,12 +5651,26 @@ pub async fn fetch_kkys20_home() -> Result<Vec<PortalHomeSection>, String> {
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn fetch_kkys20_category(
     type_id: String,
     page: Option<u32>,
+    vod_class: Option<String>,
+    area: Option<String>,
+    lang: Option<String>,
+    year: Option<String>,
+    by: Option<String>,
 ) -> Result<PortalPageResult, String> {
     let safe_page = page.unwrap_or(1).max(1);
-    let path = build_kkys20_category_path(&type_id, safe_page);
+    let path = build_kkys20_category_path_with_filters(
+        &type_id,
+        safe_page,
+        vod_class.as_deref().unwrap_or(""),
+        area.as_deref().unwrap_or(""),
+        lang.as_deref().unwrap_or(""),
+        year.as_deref().unwrap_or(""),
+        by.as_deref().unwrap_or(""),
+    );
     let html = kkys20_fetch_html(&path, None).await?;
     Ok(parse_kkys20_category_html(&html, safe_page))
 }
@@ -6214,7 +6388,40 @@ pub async fn fetch_girigiri_detail(id: String) -> Result<PortalVodDetail, String
         urlencoding::encode(&vod_id)
     ))
     .await?;
-    Ok(parse_girigiri_detail_payload(&payload, &vod_id))
+    let mut detail = parse_girigiri_detail_payload(&payload, &vod_id);
+    let raw_type_id = payload
+        .get("info")
+        .and_then(|v| v.get("type_id"))
+        .and_then(|v| {
+            v.as_str()
+                .map(|s| s.trim().to_string())
+                .or_else(|| v.as_i64().map(|n| n.to_string()))
+        })
+        .filter(|s| !s.is_empty() && s != "0")
+        .unwrap_or_else(|| "2".to_string());
+    if let Ok(rel_payload) = girigiri_fetch_json(&format!(
+        "/Vod/get_list?type_id={}&offset=0&limit=13&orderby=hits",
+        urlencoding::encode(&raw_type_id)
+    ))
+    .await
+    {
+        let fallback_cat = if detail.category_name.is_empty() {
+            girigiri_category_name(&raw_type_id)
+        } else {
+            detail.category_name.as_str()
+        };
+        let related: Vec<PortalVodItem> = parse_girigiri_list_payload(&rel_payload, 1, 13, fallback_cat)
+            .items
+            .into_iter()
+            .filter(|it| it.id != vod_id)
+            .take(12)
+            .collect();
+        if !related.is_empty() {
+            detail.related_title = "相關推薦".to_string();
+            detail.related_items = related;
+        }
+    }
+    Ok(detail)
 }
 
 #[tauri::command]
@@ -8028,8 +8235,43 @@ mod tests {
             "337538-4-2118510"
         );
         assert_eq!(build_kkys20_category_path("home", 1), "/");
-        assert_eq!(build_kkys20_category_path("2", 3), "/channel/2-3.html");
+        assert_eq!(build_kkys20_category_path("2", 3), "/show/2------3.html");
+        assert_eq!(
+            build_kkys20_category_path_with_filters("1", 2, "剧情", "中国大陆", "国语", "2025", "4"),
+            "/show/1-%E5%89%A7%E6%83%85-%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86-%E5%9B%BD%E8%AF%AD-2025-4-2.html"
+        );
         assert_eq!(build_kkys20_category_path("new", 1), "/label/new.html");
+        assert_eq!(build_kkys20_category_path("new", 2), "/new/2.html");
+
+        let show_html = r##"
+        <div class="filter-box fs-margin-section">
+          <div class="filter-row">
+            <div class="filter-row-side"><strong>类型:</strong></div>
+            <div class="filter-row-main">
+              <a href="/show/1-----3-1.html" class="filter-item filter-item-active">类型</a>
+              <a href="/show/1-%E5%89%A7%E6%83%85----3-1.html" class="filter-item ">剧情</a>
+            </div>
+          </div>
+          <div class="filter-row">
+            <div class="filter-row-side"><strong>地区:</strong></div>
+            <div class="filter-row-main">
+              <a href="/show/1-----3-1.html" class="filter-item filter-item-active">地区</a>
+              <a href="/show/1--%E4%B8%AD%E5%9B%BD%E5%A4%A7%E9%99%86---3-1.html" class="filter-item ">大陆</a>
+            </div>
+          </div>
+        </div>
+        <a href="/detail/337538.html" class="v-item"><div class="v-item-title">泥面人</div></a>
+        <div class="pagenation-box fs-margin-section"><a href="/show/1-----3-2.html" class="page-item-next">下一页</a></div>
+        "##;
+        let show_res = parse_kkys20_category_html(show_html, 1);
+        assert_eq!(show_res.total_pages, 2);
+        assert_eq!(show_res.filter_groups.len(), 2);
+        assert_eq!(show_res.filter_groups[0].key, "class");
+        assert_eq!(show_res.filter_groups[0].options[0].label, "全部");
+        assert_eq!(show_res.filter_groups[0].options[1].value, "剧情");
+        assert_eq!(show_res.filter_groups[1].key, "area");
+        assert_eq!(show_res.filter_groups[1].options[1].label, "大陆");
+        assert_eq!(show_res.filter_groups[1].options[1].value, "中国大陆");
 
         let detail_html = r##"
         <html><head><title>不夜港-可可影視</title></head><body>
@@ -8047,6 +8289,11 @@ mod tests {
         </div>
         <div class="episode-list"><a href="/play/337538-4-2118510.html" class="episode-item"><span>第01集</span></a></div>
         <div class="episode-list"><a href="/play/337538-5-2118510.html" class="episode-item"><span>第01集</span></a></div>
+        <div class="section-box fs-margin-section">
+          <div class="section-header-title">好片推荐</div>
+          <a href="/detail/337538.html" class="v-item"><div class="v-item-title">不夜港</div></a>
+          <a href="/detail/4954.html" class="v-item"><div class="v-item-title">可可好片推薦</div></a>
+        </div>
         </body></html>"##;
         let detail = parse_kkys20_detail_html(detail_html, "kkys_337538");
         assert_eq!(detail.id, "337538");
@@ -8062,6 +8309,10 @@ mod tests {
         assert_eq!(detail.actors, "阳兵卓, 田轩宁");
         assert_eq!(detail.category_name, "都市");
         assert_eq!(detail.updated_at, "更新至14集");
+        assert_eq!(detail.related_title, "好片推薦");
+        assert_eq!(detail.related_items.len(), 1);
+        assert_eq!(detail.related_items[0].id, "4954");
+        assert_eq!(detail.related_items[0].title, "可可好片推薦");
         assert_eq!(detail.source_groups.len(), 2);
         assert_eq!(detail.source_groups[0].name, "4K APP");
         assert_eq!(detail.source_groups[1].name, "蓝光1");

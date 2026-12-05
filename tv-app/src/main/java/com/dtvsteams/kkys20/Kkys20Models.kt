@@ -34,18 +34,34 @@ data class Kkys20FilterGroup(
     val options: List<Kkys20FilterOption>
 )
 
-/**
- * The site exposes no HTML filter widget (filterGroups is always empty), so the
- * only knob is the (currently single-valued) sort selector.
- */
 data class Kkys20FilterState(
-    val sortBy: String = "" // only "" (最新) is supported by the site
+    val vodClass: String = "",
+    val area: String = "",
+    val lang: String = "",
+    val year: String = "",
+    val sortBy: String = "" // "" = 最熱(預設3), "2" = 最新, "4" = 評分, "1" = 綜合
 ) {
     val hasActiveFilters: Boolean
-        get() = false
+        get() = vodClass.isNotEmpty() || area.isNotEmpty() || lang.isNotEmpty() || year.isNotEmpty()
 
     val cacheSignature: String
-        get() = sortBy
+        get() = "$vodClass|$area|$lang|$year|$sortBy"
+
+    fun valueForKey(key: String): String = when (key) {
+        "class", "genre" -> vodClass
+        "area", "country" -> area
+        "lang", "language" -> lang
+        "year" -> year
+        else -> ""
+    }
+
+    fun copyWithKey(key: String, value: String): Kkys20FilterState = when (key) {
+        "class", "genre" -> copy(vodClass = value)
+        "area", "country" -> copy(area = value)
+        "lang", "language" -> copy(lang = value)
+        "year" -> copy(year = value)
+        else -> this
+    }
 }
 
 data class Kkys20VodItem(

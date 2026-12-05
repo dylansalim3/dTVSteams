@@ -1537,7 +1537,17 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
                   episodes: [{ label: "HD中字", playPath: "337538-4-2118510" }],
                 },
               ],
-              relatedItems: [],
+              relatedTitle: "好片推薦",
+              relatedItems: [
+                {
+                  id: "4954",
+                  title: "可可推薦好片測試",
+                  detailUrl: "https://www.kkys20.com/detail/4954.html",
+                  posterUrl: "https://vres.jzxjlj.com/vod1/4954.webp",
+                  score: "8.4",
+                  status: "正片",
+                },
+              ],
             },
           }),
           { status: 200 },
@@ -1565,6 +1575,8 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     await waitFor(() => {
       expect(screen.getByText("泥面人刷新測試")).toBeTruthy();
+      expect(screen.getByText("好片推薦")).toBeTruthy();
+      expect(screen.getByText("可可推薦好片測試")).toBeTruthy();
       // Tried the APP-only line first, then auto-advanced to the FF线路 episode.
       expect(
         kkys20Fetch.mock.calls.some(([u]) =>
@@ -1617,7 +1629,17 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
                   ],
                 },
               ],
-              relatedItems: [],
+              relatedTitle: "相關推薦",
+              relatedItems: [
+                {
+                  id: "27118",
+                  title: "Giri推薦番劇測試",
+                  detailUrl: "https://ani.girigirilove.com/detail/27118",
+                  posterUrl: "https://jpg.girigirilove.com/upload/vod/27118.webp",
+                  score: "9.0",
+                  status: "全12話",
+                },
+              ],
             },
           }),
           { status: 200 },
@@ -1641,6 +1663,8 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     await waitFor(() => {
       expect(screen.getByText("我家的弟弟们刷新測試")).toBeTruthy();
+      expect(screen.getByText("相關推薦")).toBeTruthy();
+      expect(screen.getByText("Giri推薦番劇測試")).toBeTruthy();
       expect(
         girigiriFetch.mock.calls.some(([u]) =>
           String(u).includes("/api/girigiri?action=detail&id=27117"),
@@ -1956,5 +1980,103 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(screen.getByRole("switch", { name: "切換全局搜索" }).getAttribute("aria-checked")).toBe("false");
     expect(screen.queryByText("Giri全局測試動畫")).toBeNull();
     expect(localStorage.getItem("dtv_global_search_enabled")).toBe("false");
+  });
+
+  it("supports category filtering and sorting in KKYS20 category tabs", async () => {
+    cleanup();
+    window.history.replaceState({}, "", "/kkys20/c/1");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/kkys20?action=category")) {
+        const parsed = new URL(url, "https://dtvsteams.pages.dev");
+        const isNew = parsed.searchParams.get("typeId") === "new";
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            items: [
+              {
+                id: "999",
+                title: parsed.searchParams.get("class") ? "篩選電影結果" : "預設電影結果",
+                detailUrl: "https://www.kkys20.com/detail/999.html",
+                posterUrl: "https://vres.jzxjlj.com/vod1/999.webp",
+                score: "豆瓣:8.4分",
+                status: "HD",
+                actors: "",
+                director: "",
+                categoryName: "",
+                region: "",
+                year: "",
+                overview: "",
+              },
+            ],
+            currentPage: 1,
+            totalPages: 2,
+            filterGroups: isNew
+              ? []
+              : [
+                  {
+                    key: "class",
+                    title: "類型",
+                    options: [
+                      { label: "全部", value: "" },
+                      { label: "劇情", value: "剧情" },
+                    ],
+                  },
+                  {
+                    key: "area",
+                    title: "地區",
+                    options: [
+                      { label: "全部", value: "" },
+                      { label: "大陸", value: "中国大陆" },
+                    ],
+                  },
+                ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, items: [], totalPages: 1, filterGroups: [] }), {
+        status: 200,
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    await waitFor(() => {
+      expect(screen.getByText("預設電影結果")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "進階篩選" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "進階篩選" }));
+    const genreBtn = await screen.findByRole("button", { name: "劇情" });
+    fireEvent.click(genreBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("篩選電影結果")).toBeTruthy();
+      expect(
+        fetchMock.mock.calls.some(([u]) => {
+          const s = String(u);
+          return s.includes("/api/kkys20") && s.includes("class=%E5%89%A7%E6%83%85");
+        }),
+      ).toBe(true);
+    });
+
+    // Switching sort sends by=4
+    fireEvent.click(screen.getByRole("button", { name: "評分" }));
+    await waitFor(() => {
+      expect(
+        fetchMock.mock.calls.some(([u]) => {
+          const s = String(u);
+          return s.includes("/api/kkys20") && s.includes("by=4") && s.includes("class=%E5%89%A7%E6%83%85");
+        }),
+      ).toBe(true);
+    });
+
+    // Switching to 今日更新 (new) clears filter groups
+    fireEvent.click(screen.getByRole("button", { name: "今日更新" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "進階篩選" })).toBeNull();
+    });
   });
 });
