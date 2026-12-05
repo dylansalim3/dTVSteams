@@ -473,14 +473,42 @@ class NunuyyService {
     );
   }
 
+  static int _cdnRank(String site, String url) {
+    final s = site.toLowerCase();
+    final u = url.toLowerCase();
+    if (u.contains('top.1080pzy.co') ||
+        u.contains('pptv.qqqrst.com') ||
+        u.contains('hd.ijycnd.com') ||
+        u.contains('play.jisuzyv.com') ||
+        u.contains('suonizy') ||
+        s == 'sdzy2' ||
+        s == 'jyzy' ||
+        s == 'jszy' ||
+        s == 'snzy') {
+      return 250;
+    }
+    if (s == 'lzzy' || u.contains('lzcdn') || u.contains('cdnlz')) return 10;
+    if (s == 'bfzy' || u.contains('fengbao')) return 20;
+    if (s == 'gszy' || u.contains('gsuus')) return 30;
+    if (s == 'ffzy' || u.contains('ffzy') || u.contains('feifei')) return 40;
+    if (s == 'hnzy' || u.contains('bfvvs')) return 50;
+    if (s == 'ikzy' || u.contains('bfikuncdn')) return 60;
+    if (s == 'xlzy' || u.contains('xluuss')) return 70;
+    if (s == 'mdzy' || u.contains('modujx')) return 80;
+    if (s.startsWith('wjzy')) return 90;
+    if (s == 'ukzy' || s == 'yhzy') return 110;
+    return 100;
+  }
+
   static String? parsePlayJson(String jsonBody) {
     final decoded = jsonDecode(jsonBody);
     if (decoded is! Map) return null;
     final plays = decoded['video_plays'];
     if (plays is! List) return null;
 
-    final candidates = <String>[];
-    for (final item in plays) {
+    final candidates = <({int rank, int idx, String url})>[];
+    for (var i = 0; i < plays.length; i++) {
+      final item = plays[i];
       if (item is! Map) continue;
       var raw = (item['play_data'] ?? '').toString().trim();
       if (raw.isEmpty) continue;
@@ -491,13 +519,17 @@ class NunuyyService {
       }
       final abs = resolveAbsoluteUrl(raw);
       if (abs.startsWith('http://') || abs.startsWith('https://')) {
-        candidates.add(abs);
+        final site = (item['src_site'] ?? '').toString();
+        final hlsPenalty = abs.toLowerCase().contains('.m3u8') ? 0 : 150;
+        candidates.add((rank: _cdnRank(site, abs) + hlsPenalty, idx: i, url: abs));
       }
     }
 
-    for (final u in candidates) {
-      if (u.toLowerCase().contains('.m3u8')) return u;
-    }
-    return candidates.isNotEmpty ? candidates.first : null;
+    if (candidates.isEmpty) return null;
+    candidates.sort((a, b) {
+      final cmp = a.rank.compareTo(b.rank);
+      return cmp != 0 ? cmp : a.idx.compareTo(b.idx);
+    });
+    return candidates.first.url;
   }
 }

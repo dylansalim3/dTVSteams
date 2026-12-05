@@ -147,7 +147,7 @@ void main() {
       expect(detail.sourceGroups.first.episodes.first.playPath, '202620131-ep1');
 
       const playJson =
-          '{"video_plays":[{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}';
+          '{"video_plays":[{"play_data":"https://pptv.qqqrst.com/bad/index.m3u8","src_site":"sdzy2"},{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}';
       expect(NunuyyService.parsePlayJson(playJson), 'https://v.fengbao14.com/video/index.m3u8');
     });
 

@@ -150,7 +150,7 @@ class ParityFeaturesTest {
         assertEquals(1, detail.sourceGroups[0].episodes.size)
         assertEquals("202620131-ep1", detail.sourceGroups[0].episodes[0].playPath)
 
-        val playJson = """{"video_plays":[{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}"""
+        val playJson = """{"video_plays":[{"play_data":"https://pptv.qqqrst.com/bad/index.m3u8","src_site":"sdzy2"},{"play_data":"https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8","src_site":"bfzy"}]}"""
         assertEquals("https://v.fengbao14.com/video/index.m3u8", NunuyyService.parsePlayJson(playJson))
     }
 

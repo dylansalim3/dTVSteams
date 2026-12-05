@@ -360,10 +360,35 @@ class NunuyyService {
             )
         }
 
+        private fun cdnRank(site: String, url: String): Int {
+            val s = site.lowercase()
+            val u = url.lowercase()
+            if (u.contains("top.1080pzy.co") ||
+                u.contains("pptv.qqqrst.com") ||
+                u.contains("hd.ijycnd.com") ||
+                u.contains("play.jisuzyv.com") ||
+                u.contains("suonizy") ||
+                s in setOf("sdzy2", "jyzy", "jszy", "snzy")
+            ) {
+                return 250
+            }
+            if (s == "lzzy" || u.contains("lzcdn") || u.contains("cdnlz")) return 10
+            if (s == "bfzy" || u.contains("fengbao")) return 20
+            if (s == "gszy" || u.contains("gsuus")) return 30
+            if (s == "ffzy" || u.contains("ffzy") || u.contains("feifei")) return 40
+            if (s == "hnzy" || u.contains("bfvvs")) return 50
+            if (s == "ikzy" || u.contains("bfikuncdn")) return 60
+            if (s == "xlzy" || u.contains("xluuss")) return 70
+            if (s == "mdzy" || u.contains("modujx")) return 80
+            if (s.startsWith("wjzy")) return 90
+            if (s == "ukzy" || s == "yhzy") return 110
+            return 100
+        }
+
         fun parsePlayJson(jsonBody: String): String? {
             val root = runCatching { JSONObject(jsonBody) }.getOrNull() ?: return null
             val plays = root.optJSONArray("video_plays") ?: return null
-            val candidates = mutableListOf<String>()
+            val candidates = mutableListOf<Triple<Int, Int, String>>()
             for (i in 0 until plays.length()) {
                 val obj = plays.optJSONObject(i) ?: continue
                 var raw = obj.optString("play_data", "").trim()
@@ -373,11 +398,14 @@ class NunuyyService {
                 }
                 val abs = resolveAbsoluteUrl(raw)
                 if (abs.startsWith("http://") || abs.startsWith("https://")) {
-                    candidates.add(abs)
+                    val site = obj.optString("src_site", "")
+                    val hlsPenalty = if (abs.contains(".m3u8", ignoreCase = true)) 0 else 150
+                    candidates.add(Triple(cdnRank(site, abs) + hlsPenalty, i, abs))
                 }
             }
-            return candidates.firstOrNull { it.contains(".m3u8", ignoreCase = true) }
-                ?: candidates.firstOrNull()
+            return candidates
+                .minWithOrNull(compareBy<Triple<Int, Int, String>> { it.first }.thenBy { it.second })
+                ?.third
         }
     }
 

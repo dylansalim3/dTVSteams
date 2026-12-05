@@ -453,47 +453,115 @@ function decodePlayUrl(raw) {
   return absolutizeUrl(url);
 }
 
+const NUNUYY_SITE_LABELS = {
+  lzzy: "量子雲",
+  bfzy: "暴風雲",
+  gszy: "光速雲",
+  ffzy: "非凡雲",
+  hnzy: "紅牛雲",
+  ikzy: "愛坤雲",
+  xlzy: "新浪雲",
+  mdzy: "魔都雲",
+  wjzy2: "無盡雲",
+  wjzy: "無盡雲",
+  ukzy: "UK雲",
+  yhzy: "櫻花雲",
+  jszy: "極速雲",
+  jyzy: "金鷹雲",
+  snzy: "索尼雲",
+  sdzy2: "閃電雲",
+};
+
+function nunuyyCdnRank(site, url) {
+  const s = String(site || "").toLowerCase();
+  const u = String(url || "").toLowerCase();
+  // Penalize known broken / non-CORS / slow hosts
+  if (
+    u.includes("top.1080pzy.co") ||
+    u.includes("pptv.qqqrst.com") ||
+    u.includes("hd.ijycnd.com") ||
+    u.includes("play.jisuzyv.com") ||
+    u.includes("suonizy") ||
+    s === "sdzy2" ||
+    s === "jyzy" ||
+    s === "jszy" ||
+    s === "snzy"
+  ) {
+    return 250;
+  }
+  if (s === "lzzy" || u.includes("lzcdn") || u.includes("cdnlz")) return 10;
+  if (s === "bfzy" || u.includes("fengbao")) return 20;
+  if (s === "gszy" || u.includes("gsuus")) return 30;
+  if (s === "ffzy" || u.includes("ffzy") || u.includes("feifei")) return 40;
+  if (s === "hnzy" || u.includes("bfvvs")) return 50;
+  if (s === "ikzy" || u.includes("bfikuncdn")) return 60;
+  if (s === "xlzy" || u.includes("xluuss")) return 70;
+  if (s === "mdzy" || u.includes("modujx")) return 80;
+  if (s.startsWith("wjzy")) return 90;
+  if (s === "ukzy" || s === "yhzy") return 110;
+  return 100;
+}
+
 export function parseNunuyyPlayJson(jsonData, playPath = "") {
   const plays = Array.isArray(jsonData?.video_plays) ? jsonData.video_plays : [];
-  const validUrls = plays
-    .map((entry) => ({
-      url: decodePlayUrl(entry?.play_data),
-      site: String(entry?.src_site || "").trim(),
-    }))
-    .filter((entry) => /^https?:\/\//i.test(entry.url));
+  const seenUrls = new Set();
+  const validUrls = [];
+  for (let i = 0; i < plays.length; i += 1) {
+    const entry = plays[i];
+    const url = decodePlayUrl(entry?.play_data);
+    if (!/^https?:\/\//i.test(url) || seenUrls.has(url)) continue;
+    seenUrls.add(url);
+    const site = String(entry?.src_site || "").trim();
+    const isHlsUrl = /\.m3u8(?:$|\?)/i.test(url);
+    validUrls.push({
+      url,
+      site,
+      label: NUNUYY_SITE_LABELS[site.toLowerCase()] || (site ? site.toUpperCase() : `線路 ${validUrls.length + 1}`),
+      rank: nunuyyCdnRank(site, url) + (isHlsUrl ? 0 : 150),
+      origIdx: i,
+    });
+  }
 
   if (validUrls.length === 0) {
     return {
       streamUrl: "",
       fallbackStreamUrl: "",
+      lines: [],
       isHls: false,
       referer: NUNUYY_BASE,
     };
   }
 
   const hashIdxMatch = String(playPath).match(/#(\d+)$/);
-  let primary = validUrls[0];
+  const ranked = [...validUrls].sort((a, b) => a.rank - b.rank || a.origIdx - b.origIdx);
+
+  let primary = ranked[0];
   if (hashIdxMatch) {
     const idx = Number(hashIdxMatch[1]);
-    if (Number.isInteger(idx) && idx >= 0 && idx < validUrls.length) {
-      primary = validUrls[idx];
-    }
-  } else {
-    const hlsEntry = validUrls.find((v) => /\.m3u8(?:$|\?)/i.test(v.url));
-    if (hlsEntry) primary = hlsEntry;
+    const matched = validUrls.find((v) => v.origIdx === idx);
+    if (matched) primary = matched;
   }
 
-  const fallback = validUrls.find((v) => v.url !== primary.url);
+  const fallback = ranked.find((v) => v.url !== primary.url);
   const streamUrl = primary.url;
   const fallbackStreamUrl = fallback ? fallback.url : "";
   const isHls = /\.m3u8(?:$|\?)/i.test(streamUrl) || !/\.(?:mp4|webm|mkv)(?:$|\?)/i.test(streamUrl);
   const vodId = extractNunuyyVodId(playPath);
+  const referer = vodId ? `${NUNUYY_BASE}/vod/${vodId}.html` : NUNUYY_BASE;
+
+  const lines = ranked.slice(0, 6).map((item, idx) => ({
+    site: item.site || `line${idx}`,
+    label: item.label,
+    streamUrl: item.url,
+    proxyUrl: `/api/nunuyy?action=hls&url=${encodeURIComponent(item.url)}&ref=${encodeURIComponent(referer)}`,
+  }));
 
   return {
     streamUrl,
     fallbackStreamUrl,
+    lines,
     isHls,
-    referer: vodId ? `${NUNUYY_BASE}/vod/${vodId}.html` : NUNUYY_BASE,
+    referer,
   };
 }
 
@@ -527,7 +595,7 @@ export async function onRequestGet({ request }) {
       const html = await fetchNunuyyHtml(`${NUNUYY_BASE}/`);
       return new Response(
         JSON.stringify({ ok: true, sections: parseNunuyyHomeHtml(html) }),
-        { status: 200, headers: JSON_CORS_HEADERS },
+        { status: 200, headers: { ...JSON_CORS_HEADERS, "Cache-Control": "public, max-age=120" } },
       );
     }
 
@@ -636,10 +704,11 @@ export async function onRequestGet({ request }) {
           streamUrl: parsed.streamUrl,
           proxyUrl,
           fallbackStreamUrl: parsed.fallbackStreamUrl,
+          lines: parsed.lines,
           isHls: parsed.isHls,
           referer: parsed.referer,
         }),
-        { status: 200, headers: JSON_CORS_HEADERS },
+        { status: 200, headers: { ...JSON_CORS_HEADERS, "Cache-Control": "public, max-age=120" } },
       );
     }
 

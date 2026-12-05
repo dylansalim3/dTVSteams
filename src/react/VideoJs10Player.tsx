@@ -499,6 +499,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     const hls = new Hls({
       enableWorker: true,
       lowLatencyMode: false,
+      startFragPrefetch: true,
       maxBufferLength: isPrecacheActive ? 180 : 20,
       maxMaxBufferLength: isPrecacheActive ? 600 : 30,
       backBufferLength: isPrecacheActive ? 30 : 15,

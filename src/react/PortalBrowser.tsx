@@ -279,6 +279,10 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const [isEpisodesReversed, setIsEpisodesReversed] = useState<boolean>(false);
   const [resolvedStreamUrl, setResolvedStreamUrl] = useState<string>("");
   const [resolvedAlternateUrl, setResolvedAlternateUrl] = useState<string>("");
+  const [nunuyyLines, setNunuyyLines] = useState<
+    Array<{ site: string; label: string; streamUrl: string; proxyUrl: string }>
+  >([]);
+  const [activeNunuyyLineIdx, setActiveNunuyyLineIdx] = useState<number>(0);
   const [isResolvingStream, setIsResolvingStream] = useState<boolean>(false);
   const [streamError, setStreamError] = useState<string | null>(null);
 
@@ -636,17 +640,56 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           // Xiaobao & Nunuyy CDNs support direct browser CORS (ACAO=*) while blocking Cloudflare Worker IPs;
           // Kubb CDN rejects non-kubb.tv browser Origins (HTTP 520) and Duboku CDN lacks ACAO directly,
           // so Kubb & Duboku route through the same-origin /api/<mode>?action=hls proxy first.
+          const rawLines: Array<{ site: string; label: string; streamUrl: string; proxyUrl: string }> =
+            Array.isArray(data.lines) ? data.lines : [];
+          setNunuyyLines(isNunuyy ? rawLines : []);
+
+          let chosenIdx = 0;
+          if (isNunuyy && rawLines.length > 1) {
+            const topCandidates = rawLines.slice(0, 3);
+            const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+            let timerId: ReturnType<typeof setTimeout> | null = null;
+            try {
+              const raceWin = Promise.any(
+                topCandidates.map(async (line, idx) => {
+                  const res = await fetch(line.streamUrl, { signal: ctrl?.signal });
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const txt = await res.text();
+                  if (!txt.includes("#EXTM3U")) throw new Error("Not M3U8");
+                  return idx;
+                }),
+              );
+              const timeout = new Promise<number>((resolve) => {
+                timerId = setTimeout(() => resolve(0), 1400);
+              });
+              chosenIdx = await Promise.race([raceWin.catch(() => 0), timeout]);
+            } finally {
+              if (timerId !== null) clearTimeout(timerId);
+              ctrl?.abort();
+            }
+            if (playRequestSeqRef.current !== reqId) return;
+          }
+          setActiveNunuyyLineIdx(chosenIdx);
+
+          const chosenLine = isNunuyy && rawLines[chosenIdx] ? rawLines[chosenIdx] : null;
+          const backupLine =
+            isNunuyy && rawLines.length > 1
+              ? rawLines.find((_, idx) => idx !== chosenIdx) || null
+              : null;
+
+          const effectiveStreamUrl = chosenLine?.streamUrl || data.streamUrl || "";
+          const effectiveProxyUrl = chosenLine?.proxyUrl || data.proxyUrl || "";
           const preferDirect =
             (isXiaobao || isNunuyy) &&
-            typeof data.streamUrl === "string" &&
-            data.streamUrl.startsWith("http");
+            typeof effectiveStreamUrl === "string" &&
+            effectiveStreamUrl.startsWith("http");
           const primary = preferDirect
-            ? data.streamUrl
-            : data.proxyUrl || data.streamUrl || "";
+            ? effectiveStreamUrl
+            : effectiveProxyUrl || effectiveStreamUrl || "";
           const alternate = preferDirect
-            ? data.proxyUrl || ""
-            : data.streamUrl && data.streamUrl !== primary
-              ? data.streamUrl
+            ? backupLine?.streamUrl || effectiveProxyUrl || ""
+            : effectiveStreamUrl && effectiveStreamUrl !== primary
+              ? effectiveStreamUrl
               : "";
           setResolvedAlternateUrl(alternate);
           setResolvedStreamUrl(primary);
@@ -671,6 +714,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       setIsLoadingDetail(true);
       setDetailError(null);
       setResolvedStreamUrl("");
+      setResolvedAlternateUrl("");
+      setNunuyyLines([]);
+      setActiveNunuyyLineIdx(0);
       setStreamError(null);
       setIsEpisodesReversed(false);
 
@@ -1212,7 +1258,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           : undefined
                       }
                       onSwitchFallbackStream={() => {
-                        if (selectedDetail.sourceGroups.length > 1) {
+                        if (isNunuyy && nunuyyLines.length > 1) {
+                          const nextIdx = (activeNunuyyLineIdx + 1) % nunuyyLines.length;
+                          const nextLine = nunuyyLines[nextIdx];
+                          setActiveNunuyyLineIdx(nextIdx);
+                          setResolvedAlternateUrl(nextLine.proxyUrl || "");
+                          setResolvedStreamUrl(nextLine.streamUrl);
+                          showToast(`已切換播放線路：${nextLine.label}`);
+                        } else if (selectedDetail.sourceGroups.length > 1) {
                           const nextGroupIdx =
                             (selectedGroupIdx + 1) % selectedDetail.sourceGroups.length;
                           const nextGroup = selectedDetail.sourceGroups[nextGroupIdx];
@@ -1325,6 +1378,27 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         {grp.name} ({grp.episodes.length})
                       </button>
                     ))}
+                    {isNunuyy && nunuyyLines.length > 1 &&
+                      nunuyyLines.map((line, lIdx) => (
+                        <button
+                          key={`${line.site}-${lIdx}`}
+                          type="button"
+                          onClick={() => {
+                            setActiveNunuyyLineIdx(lIdx);
+                            setResolvedAlternateUrl(line.proxyUrl || "");
+                            setResolvedStreamUrl(line.streamUrl);
+                            showToast(`已切換播放線路：${line.label}`);
+                          }}
+                          className={cx(
+                            "cursor-pointer rounded-full border px-2.5 py-1 text-caption-1-medium transition-colors",
+                            lIdx === activeNunuyyLineIdx
+                              ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                              : "border-separator-border bg-background-primary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
+                          )}
+                        >
+                          {line.label}
+                        </button>
+                      ))}
                   </div>
                   <Button
                     variant="secondary"

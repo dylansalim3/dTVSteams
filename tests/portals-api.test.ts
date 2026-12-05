@@ -269,12 +269,14 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
 
     const play = parseNunuyyPlayJson({
       video_plays: [
+        { play_data: "https://pptv.qqqrst.com/bad/index.m3u8", src_site: "sdzy2" },
         { play_data: "https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8", src_site: "bfzy" },
-        { play_data: "https://backup.cdn.test/index.m3u8", src_site: "mdzy" },
+        { play_data: "https://v.lzcdn27.com/2025/index.m3u8", src_site: "lzzy" },
       ],
     }, "202620131-ep1");
-    expect(play.streamUrl).toBe("https://v.fengbao14.com/video/index.m3u8");
-    expect(play.fallbackStreamUrl).toBe("https://backup.cdn.test/index.m3u8");
+    expect(play.streamUrl).toBe("https://v.lzcdn27.com/2025/index.m3u8");
+    expect(play.fallbackStreamUrl).toBe("https://v.fengbao14.com/video/index.m3u8");
+    expect(play.lines?.map((l: { site: string }) => l.site)).toEqual(["lzzy", "bfzy", "sdzy2"]);
     expect(play.isHls).toBe(true);
 
     vi.stubGlobal(

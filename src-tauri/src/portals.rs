@@ -3518,10 +3518,55 @@ pub fn parse_nunuyy_detail_html(html: &str, fallback_id: &str) -> PortalVodDetai
     }
 }
 
+fn nunuyy_cdn_rank(site: &str, url: &str) -> u32 {
+    let s = site.to_lowercase();
+    let u = url.to_lowercase();
+    if u.contains("top.1080pzy.co")
+        || u.contains("pptv.qqqrst.com")
+        || u.contains("hd.ijycnd.com")
+        || u.contains("play.jisuzyv.com")
+        || u.contains("suonizy")
+        || matches!(s.as_str(), "sdzy2" | "jyzy" | "jszy" | "snzy")
+    {
+        return 250;
+    }
+    if s == "lzzy" || u.contains("lzcdn") || u.contains("cdnlz") {
+        return 10;
+    }
+    if s == "bfzy" || u.contains("fengbao") {
+        return 20;
+    }
+    if s == "gszy" || u.contains("gsuus") {
+        return 30;
+    }
+    if s == "ffzy" || u.contains("ffzy") || u.contains("feifei") {
+        return 40;
+    }
+    if s == "hnzy" || u.contains("bfvvs") {
+        return 50;
+    }
+    if s == "ikzy" || u.contains("bfikuncdn") {
+        return 60;
+    }
+    if s == "xlzy" || u.contains("xluuss") {
+        return 70;
+    }
+    if s == "mdzy" || u.contains("modujx") {
+        return 80;
+    }
+    if s.starts_with("wjzy") {
+        return 90;
+    }
+    if s == "ukzy" || s == "yhzy" {
+        return 110;
+    }
+    100
+}
+
 pub fn parse_nunuyy_play_json(json: &Value) -> Option<String> {
     let plays = json.get("video_plays")?.as_array()?;
-    let mut candidates = Vec::new();
-    for item in plays {
+    let mut candidates: Vec<(u32, usize, String)> = Vec::new();
+    for (idx, item) in plays.iter().enumerate() {
         let Some(raw) = item.get("play_data").and_then(|v| v.as_str()) else {
             continue;
         };
@@ -3533,14 +3578,14 @@ pub fn parse_nunuyy_play_json(json: &Value) -> Option<String> {
         }
         let abs = resolve_abs(&decoded, NUNUYY_BASE);
         if abs.starts_with("http://") || abs.starts_with("https://") {
-            candidates.push(abs);
+            let site = item.get("src_site").and_then(|v| v.as_str()).unwrap_or("");
+            let hls_penalty = if abs.to_lowercase().contains(".m3u8") { 0 } else { 150 };
+            let rank = nunuyy_cdn_rank(site, &abs) + hls_penalty;
+            candidates.push((rank, idx, abs));
         }
     }
-    candidates
-        .iter()
-        .find(|u| u.to_lowercase().contains(".m3u8"))
-        .cloned()
-        .or_else(|| candidates.into_iter().next())
+    candidates.sort_by_key(|(rank, idx, _)| (*rank, *idx));
+    candidates.into_iter().map(|(_, _, u)| u).next()
 }
 
 #[tauri::command]
@@ -3905,6 +3950,7 @@ mod tests {
 
         let play_json = json!({
             "video_plays": [
+                { "play_data": "https://pptv.qqqrst.com/bad/index.m3u8", "src_site": "sdzy2" },
                 { "play_data": "https%3A%2F%2Fv.fengbao14.com%2Fvideo%2Findex.m3u8", "src_site": "bfzy" }
             ]
         });
