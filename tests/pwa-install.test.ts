@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { resolvePwaPlatform } from "../src/react/usePwaInstall.js";
 
@@ -38,5 +40,17 @@ describe("PWA install platform detection", () => {
     expect(resolvePwaPlatform("")).toBe("desktop");
     // @ts-expect-error intentional runtime guard check
     expect(resolvePwaPlatform(undefined)).toBe("desktop");
+  });
+
+  it("configures sw.js for network-first bundle updates and auto-bumps cache in build.mjs", () => {
+    const sw = fs.readFileSync(path.resolve("public/sw.js"), "utf-8");
+    expect(sw).toContain('url.pathname === "/bundle.js"');
+    expect(sw).toContain('url.pathname === "/bundle.css"');
+    expect(sw).toContain("self.skipWaiting()");
+    expect(sw).toContain("self.clients.claim()");
+
+    const buildScript = fs.readFileSync(path.resolve("scripts/build.mjs"), "utf-8");
+    expect(buildScript).toContain("dtv-pwa-${buildId}");
+    expect(buildScript).toContain("_headers");
   });
 });

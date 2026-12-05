@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import crypto from "node:crypto";
 import { execSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
@@ -48,6 +49,33 @@ for (const asset of [
     fs.copyFileSync(srcAsset, path.join(dist, asset));
   }
 }
+// Auto-bump dist/sw.js CACHE version from bundle content hash so returning PWA visitors get updates immediately
+const distSwPath = path.join(dist, "sw.js");
+if (fs.existsSync(distSwPath)) {
+  const hash = crypto.createHash("sha256");
+  for (const rel of ["bundle.js", "bundle.css", "index.html"]) {
+    const p = path.join(dist, rel);
+    if (fs.existsSync(p)) hash.update(fs.readFileSync(p));
+  }
+  const buildId = hash.digest("hex").slice(0, 12);
+  const swSrc = fs.readFileSync(distSwPath, "utf-8");
+  const stampedSw = swSrc.replace(
+    /const\s+CACHE\s*=\s*"[^"]*"/,
+    `const CACHE = "dtv-pwa-${buildId}"`,
+  );
+  fs.writeFileSync(distSwPath, stampedSw, "utf-8");
+}
+// Ensure Cloudflare Pages serves sw.js and core bundles with immediate revalidation
+const cfHeaders = `/sw.js
+  Cache-Control: no-cache, no-store, must-revalidate
+/index.html
+  Cache-Control: no-cache, must-revalidate
+/bundle.js
+  Cache-Control: no-cache, must-revalidate
+/bundle.css
+  Cache-Control: no-cache, must-revalidate
+`;
+fs.writeFileSync(path.join(dist, "_headers"), cfHeaders, "utf-8");
 copyDirSync(path.join(publicDir, "media"), path.join(dist, "media"));
 console.log("✓ Hydrated dist/ with public catalog, media, favicons, and PWA assets");
 

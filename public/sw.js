@@ -3,7 +3,7 @@
 // service worker with a fetch handler) and the shell loads offline. Network
 // requests to /api/* are always passed through (never cached) so playback and
 // catalog parsing stay live.
-const CACHE = "dtv-pwa-v1";
+const CACHE = "dtv-pwa-v2";
 const SHELL = ["/", "/index.html", "/bundle.js", "/bundle.css", "/favicon.png", "/manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
@@ -33,10 +33,28 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/")) return;
 
-  // SPA navigations: network-first, fall back to cached shell offline.
-  if (req.mode === "navigate") {
+  // SPA navigations & core app bundles: network-first so deployments take effect immediately, falling back to cache offline.
+  if (
+    req.mode === "navigate" ||
+    url.pathname === "/" ||
+    url.pathname === "/index.html" ||
+    url.pathname === "/bundle.js" ||
+    url.pathname === "/bundle.css"
+  ) {
     event.respondWith(
-      fetch(req).catch(() => caches.match("/index.html").then((r) => r || Response.error())),
+      fetch(req)
+        .then((res) => {
+          if (res.ok && (res.type === "basic" || res.type === "default")) {
+            const clone = res.clone();
+            caches.open(CACHE).then((cache) => cache.put(req, clone)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() =>
+          caches.match(req).then(
+            (cached) => cached || (req.mode === "navigate" ? caches.match("/index.html") : undefined) || Response.error(),
+          ),
+        ),
     );
     return;
   }
