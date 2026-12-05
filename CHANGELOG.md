@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.26.1](https://github.com/dylansalim3/dTVSteams/compare/v1.26.0...v1.26.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **xifanacg,kazumi:** rotate 4 playback mirrors, strip moedot referer, and cache/parallelize Kazumi ([61ecb51](https://github.com/dylansalim3/dTVSteams/commit/61ecb51c213594cd588885420a01153c4df36101))
+
 ## [1.26.0](https://github.com/dylansalim3/dTVSteams/compare/v1.25.0...v1.26.0) (2026-12-05)
 
 
