@@ -292,7 +292,10 @@ export function buildGirigiriFilterGroups({
 
 async function fetchGirigiriJson(path) {
   const url = `${GIRIGIRI_API_BASE}${path.startsWith("/") ? path : `/${path}`}`;
-  const res = await fetch(url, { headers: DEFAULT_HEADERS });
+  const res = await fetch(url, {
+    headers: DEFAULT_HEADERS,
+    signal: AbortSignal.timeout(12000),
+  });
   if (!res.ok) {
     throw new Error(`GiriGiri API HTTP ${res.status}`);
   }
@@ -358,20 +361,30 @@ export async function onRequestGet({ request }) {
     }
 
     if (action === "home") {
-      const [recentJp, hotJp, movies, usAnime, liveAction] = await Promise.all([
-        fetchGirigiriJson("/Vod/get_list?type_id=2&offset=0&limit=12"),
-        fetchGirigiriJson("/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits"),
-        fetchGirigiriJson("/Vod/get_list?type_id=21&offset=0&limit=12"),
-        fetchGirigiriJson("/Vod/get_list?type_id=3&offset=0&limit=12"),
-        fetchGirigiriJson("/Vod/get_list?type_id=20&offset=0&limit=12"),
-      ]);
-      const sections = [
-        { title: "日番更新", typeId: "2", items: parseGirigiriListPayload(recentJp, 1, 12, "日番").items },
-        { title: "熱門日番", typeId: "2", items: parseGirigiriListPayload(hotJp, 1, 12, "日番").items },
-        { title: "劇場版", typeId: "21", items: parseGirigiriListPayload(movies, 1, 12, "劇場版").items },
-        { title: "美番精選", typeId: "3", items: parseGirigiriListPayload(usAnime, 1, 12, "美番").items },
-        { title: "真人番劇", typeId: "20", items: parseGirigiriListPayload(liveAction, 1, 12, "真人番劇").items },
-      ].filter((sec) => sec.items.length > 0);
+      const specs = [
+        { title: "日番更新", typeId: "2", catName: "日番", path: "/Vod/get_list?type_id=2&offset=0&limit=12" },
+        { title: "熱門日番", typeId: "2", catName: "日番", path: "/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits" },
+        { title: "劇場版", typeId: "21", catName: "劇場版", path: "/Vod/get_list?type_id=21&offset=0&limit=12" },
+        { title: "美番精選", typeId: "3", catName: "美番", path: "/Vod/get_list?type_id=3&offset=0&limit=12" },
+        { title: "真人番劇", typeId: "20", catName: "真人番劇", path: "/Vod/get_list?type_id=20&offset=0&limit=12" },
+      ];
+      const settled = await Promise.allSettled(specs.map((s) => fetchGirigiriJson(s.path)));
+      let sections = specs
+        .map((s, idx) => {
+          const r = settled[idx];
+          if (r.status !== "fulfilled") return null;
+          const items = parseGirigiriListPayload(r.value, 1, 12, s.catName).items;
+          return items.length > 0 ? { title: s.title, typeId: s.typeId, items } : null;
+        })
+        .filter(Boolean);
+
+      if (sections.length === 0) {
+        const fallbackData = await fetchGirigiriJson("/Vod/get_list?offset=0&limit=24");
+        const fallbackItems = parseGirigiriListPayload(fallbackData, 1, 24, "日番").items;
+        if (fallbackItems.length > 0) {
+          sections = [{ title: "精選動畫", typeId: "2", items: fallbackItems }];
+        }
+      }
       return jsonResponse({ ok: true, sections }, 200, { "Cache-Control": "public, max-age=120" });
     }
 

@@ -445,8 +445,26 @@ class HuarenokService {
     }
 
     suspend fun fetchHome(): List<HuarenokHomeSection> {
-        val body = fetchHtmlWithFallback("/")
-        return parseHomeHtml(body)
+        var lastErr: Throwable? = null
+        for (base in FALLBACK_BASES) {
+            try {
+                val body = fetchHtmlWithFallback("$base/", referer = "$base/")
+                val secs = parseHomeHtml(body)
+                if (secs.isNotEmpty()) return secs
+            } catch (t: Throwable) {
+                lastErr = t
+            }
+        }
+        val fallback = mutableListOf<HuarenokHomeSection>()
+        for ((title, tid) in listOf("最新電影" to "1", "最新劇集" to "2")) {
+            val page = runCatching { fetchCategory(tid, 1) }.getOrNull()
+            if (page != null && page.items.isNotEmpty()) {
+                fallback.add(HuarenokHomeSection(title, tid, page.items.take(18)))
+            }
+        }
+        if (fallback.isNotEmpty()) return fallback
+        if (lastErr != null) throw lastErr
+        return emptyList()
     }
 
     suspend fun fetchCategory(

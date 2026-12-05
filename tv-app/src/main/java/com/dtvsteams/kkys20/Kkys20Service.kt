@@ -421,8 +421,24 @@ class Kkys20Service {
     }
 
     suspend fun fetchHome(): List<Kkys20HomeSection> {
-        val body = fetchHtml("$BASE_URL/")
-        return parseHomeHtml(body)
+        var lastErr: Throwable? = null
+        try {
+            val body = fetchHtml("$BASE_URL/")
+            val secs = parseHomeHtml(body)
+            if (secs.isNotEmpty()) return secs
+        } catch (t: Throwable) {
+            lastErr = t
+        }
+        val fallback = mutableListOf<Kkys20HomeSection>()
+        for ((title, tid) in listOf("今日更新" to "new", "近期熱門電影" to "1", "近期熱門劇集" to "2")) {
+            val page = runCatching { fetchCategory(tid, 1) }.getOrNull()
+            if (page != null && page.items.isNotEmpty()) {
+                fallback.add(Kkys20HomeSection(title, tid, page.items.take(18)))
+            }
+        }
+        if (fallback.isNotEmpty()) return fallback
+        if (lastErr != null) throw lastErr
+        return emptyList()
     }
 
     suspend fun fetchCategory(

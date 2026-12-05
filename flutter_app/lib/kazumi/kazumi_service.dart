@@ -245,11 +245,12 @@ class KazumiService {
     if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
       return cached.data;
     }
+    final emptyPage = const KazumiPageResult(items: [], currentPage: 1, totalPages: 1);
     final results = await Future.wait([
       _bgmGet('/calendar').catchError((_) => const []),
-      _postBgmSearch(sort: 'heat', page: 1, limit: 14),
-      _postBgmSearch(sort: 'rank', page: 1, limit: 14),
-      _postBgmSearch(sort: 'heat', categoryTag: '剧场版', page: 1, limit: 12),
+      _postBgmSearch(sort: 'heat', page: 1, limit: 14).catchError((_) => emptyPage),
+      _postBgmSearch(sort: 'rank', page: 1, limit: 14).catchError((_) => emptyPage),
+      _postBgmSearch(sort: 'heat', categoryTag: '剧场版', page: 1, limit: 12).catchError((_) => emptyPage),
     ]);
     final sections = <KazumiHomeSection>[];
     final calRaw = results[0];

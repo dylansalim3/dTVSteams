@@ -170,11 +170,11 @@ class XifanacgService {
 
   Future<List<XifanacgHomeSection>> fetchHome() async {
     final results = await Future.wait([
-      _rpcPost('search_animes', {'filter_type_id': 1, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}),
-      _rpcPost('search_animes', {'page_number': 1, 'items_per_page': 12, 'sort_by': 'view_count', 'sort_order': 'desc'}),
-      _rpcPost('search_animes', {'filter_type_id': 3, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}),
-      _rpcPost('search_animes', {'filter_type_id': 2, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'bangumi_score', 'sort_order': 'desc'}),
-      _rpcPost('search_animes', {'filter_type_id': 4, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}),
+      _rpcPost('search_animes', {'filter_type_id': 1, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}).catchError((_) => null),
+      _rpcPost('search_animes', {'page_number': 1, 'items_per_page': 12, 'sort_by': 'view_count', 'sort_order': 'desc'}).catchError((_) => null),
+      _rpcPost('search_animes', {'filter_type_id': 3, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}).catchError((_) => null),
+      _rpcPost('search_animes', {'filter_type_id': 2, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'bangumi_score', 'sort_order': 'desc'}).catchError((_) => null),
+      _rpcPost('search_animes', {'filter_type_id': 4, 'page_number': 1, 'items_per_page': 12, 'sort_by': 'updated_at', 'sort_order': 'desc'}).catchError((_) => null),
     ]);
     final specs = <(String, String, dynamic, String)>[
       ('連載新番', '1', results[0], '連載新番'),
@@ -193,6 +193,24 @@ class XifanacgService {
             .toList();
         if (items.isNotEmpty) {
           sections.add(XifanacgHomeSection(title: title, typeId: typeId, items: items));
+        }
+      }
+    }
+    if (sections.isEmpty) {
+      final fallbackRaw = await _rpcPost('search_animes', {
+        'page_number': 1,
+        'items_per_page': 12,
+        'sort_by': 'updated_at',
+        'sort_order': 'desc',
+      });
+      if (fallbackRaw is List) {
+        final items = fallbackRaw
+            .whereType<Map>()
+            .map((r) => mapAnimeRow(Map<String, dynamic>.from(r), fallbackCategory: '連載新番'))
+            .whereType<XifanacgVodItem>()
+            .toList();
+        if (items.isNotEmpty) {
+          sections.add(XifanacgHomeSection(title: '連載新番', typeId: '1', items: items));
         }
       }
     }

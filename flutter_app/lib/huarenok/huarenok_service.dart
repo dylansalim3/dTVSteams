@@ -479,8 +479,34 @@ class HuarenokService {
   }
 
   Future<List<HuarenokHomeSection>> fetchHome() async {
-    final html = await _fetchHtml('/');
-    return parseHomeHtml(html);
+    Object? lastErr;
+    for (final base in fallbackBases) {
+      try {
+        final html = await _fetchHtml('$base/', referer: '$base/');
+        final secs = parseHomeHtml(html);
+        if (secs.isNotEmpty) return secs;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    final fallback = <HuarenokHomeSection>[];
+    for (final (title, tid) in const [('最新電影', '1'), ('最新劇集', '2')]) {
+      try {
+        final page = await fetchCategory(tid, page: 1);
+        if (page.items.isNotEmpty) {
+          fallback.add(HuarenokHomeSection(
+            title: title,
+            typeId: tid,
+            items: page.items.take(18).toList(),
+          ));
+        }
+      } catch (e) {
+        lastErr ??= e;
+      }
+    }
+    if (fallback.isNotEmpty) return fallback;
+    if (lastErr != null) throw lastErr;
+    return const [];
   }
 
   Future<HuarenokPageResult> fetchCategory(

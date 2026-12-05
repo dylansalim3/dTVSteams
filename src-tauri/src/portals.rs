@@ -4637,8 +4637,37 @@ pub fn extract_huarenok_player_config(
 
 #[tauri::command]
 pub async fn fetch_huarenok_home() -> Result<Vec<PortalHomeSection>, String> {
-    let html = huarenok_fetch_html("/", None).await?;
-    Ok(parse_huarenok_home_html(&html))
+    let mut last_err: Option<String> = None;
+    for base in HUARENOK_BASES {
+        match huarenok_fetch_html(&format!("{}/", base), None).await {
+            Ok(html) => {
+                let secs = parse_huarenok_home_html(&html);
+                if !secs.is_empty() {
+                    return Ok(secs);
+                }
+            }
+            Err(e) => last_err = Some(e),
+        }
+    }
+    let mut fallback = Vec::new();
+    for (title, tid) in [("最新電影", "1"), ("最新劇集", "2")] {
+        let url = build_huarenok_category_url(tid, 1, "", "", "", "", "time");
+        if let Ok(html) = huarenok_fetch_html(&url, None).await {
+            let mut res = parse_huarenok_category_html(&html, 1);
+            if !res.items.is_empty() {
+                res.items.truncate(18);
+                fallback.push(PortalHomeSection {
+                    title: title.to_string(),
+                    type_id: Some(Value::String(tid.to_string())),
+                    items: res.items,
+                });
+            }
+        }
+    }
+    if !fallback.is_empty() {
+        return Ok(fallback);
+    }
+    Err(last_err.unwrap_or_else(|| "無法取得華人影院首頁內容".to_string()))
 }
 
 #[tauri::command]
@@ -5004,6 +5033,37 @@ fn compute_kkys20_total_pages(item_count: usize, page: u32) -> u32 {
     }
 }
 
+fn kkys20_section_type_id(title: &str) -> Option<Value> {
+    let tid = if title.contains("短劇") || title.contains("短剧") {
+        Some("6")
+    } else if title.contains("動漫") || title.contains("动漫") {
+        Some("3")
+    } else if title.contains("連續劇")
+        || title.contains("连续剧")
+        || title.contains("電視劇")
+        || title.contains("电视剧")
+        || title.contains("剧集")
+        || title.contains("劇集")
+        || title.contains('剧')
+        || title.contains('劇')
+    {
+        Some("2")
+    } else if title.contains("綜藝")
+        || title.contains("综艺")
+        || title.contains("紀錄")
+        || title.contains("纪录")
+    {
+        Some("4")
+    } else if title.contains("電影") || title.contains("电影") {
+        Some("1")
+    } else if title.contains("更新") {
+        Some("new")
+    } else {
+        None
+    };
+    tid.map(|s| Value::String(s.to_string()))
+}
+
 pub fn parse_kkys20_home_html(html: &str) -> Vec<PortalHomeSection> {
     let marker = r#"<div class="section-box fs-margin-section">"#;
     let title_re = Regex::new(r#"(?s)<div class="section-header-title">([\s\S]*?)</div>"#).unwrap();
@@ -5038,9 +5098,10 @@ pub fn parse_kkys20_home_html(html: &str) -> Vec<PortalHomeSection> {
         if items.is_empty() {
             continue;
         }
+        let type_id = kkys20_section_type_id(&title);
         sections.push(PortalHomeSection {
             title,
-            type_id: None,
+            type_id,
             items,
         });
     }
@@ -5398,8 +5459,35 @@ async fn kkys20_fetch_html(path_or_url: &str, referer: Option<&str>) -> Result<S
 
 #[tauri::command]
 pub async fn fetch_kkys20_home() -> Result<Vec<PortalHomeSection>, String> {
-    let html = kkys20_fetch_html("/", None).await?;
-    Ok(parse_kkys20_home_html(&html))
+    let mut last_err: Option<String> = None;
+    match kkys20_fetch_html("/", None).await {
+        Ok(html) => {
+            let secs = parse_kkys20_home_html(&html);
+            if !secs.is_empty() {
+                return Ok(secs);
+            }
+        }
+        Err(e) => last_err = Some(e),
+    }
+    let mut fallback = Vec::new();
+    for (title, tid) in [("今日更新", "new"), ("近期熱門電影", "1"), ("近期熱門劇集", "2")] {
+        let path = build_kkys20_category_path(tid, 1);
+        if let Ok(html) = kkys20_fetch_html(&path, None).await {
+            let mut res = parse_kkys20_category_html(&html, 1);
+            if !res.items.is_empty() {
+                res.items.truncate(18);
+                fallback.push(PortalHomeSection {
+                    title: title.to_string(),
+                    type_id: Some(Value::String(tid.to_string())),
+                    items: res.items,
+                });
+            }
+        }
+    }
+    if !fallback.is_empty() {
+        return Ok(fallback);
+    }
+    Err(last_err.unwrap_or_else(|| "無法取得可可影視首頁內容".to_string()))
 }
 
 #[tauri::command]
@@ -5992,22 +6080,49 @@ pub async fn fetch_girigiri_home() -> Result<Vec<PortalHomeSection>, String> {
     );
 
     let specs = [
-        ("日番更新", "2", r_jp?),
-        ("熱門日番", "2", r_hot?),
-        ("劇場版", "21", r_mov?),
-        ("美番精選", "3", r_us?),
-        ("真人番劇", "20", r_live?),
+        ("日番更新", "2", r_jp),
+        ("熱門日番", "2", r_hot),
+        ("劇場版", "21", r_mov),
+        ("美番精選", "3", r_us),
+        ("真人番劇", "20", r_live),
     ];
 
     let mut sections = Vec::new();
-    for (title, type_id, payload) in specs {
-        let items = parse_girigiri_list_payload(&payload, 1, 12, girigiri_category_name(type_id)).items;
-        if !items.is_empty() {
-            sections.push(PortalHomeSection {
-                title: title.to_string(),
-                type_id: Some(Value::String(type_id.to_string())),
-                items,
-            });
+    let mut first_err: Option<String> = None;
+    for (title, type_id, res) in specs {
+        match res {
+            Ok(payload) => {
+                let items = parse_girigiri_list_payload(&payload, 1, 12, girigiri_category_name(type_id)).items;
+                if !items.is_empty() {
+                    sections.push(PortalHomeSection {
+                        title: title.to_string(),
+                        type_id: Some(Value::String(type_id.to_string())),
+                        items,
+                    });
+                }
+            }
+            Err(e) => {
+                if first_err.is_none() {
+                    first_err = Some(e);
+                }
+            }
+        }
+    }
+    if sections.is_empty() {
+        if let Ok(payload) = girigiri_fetch_json("/Vod/get_list?offset=0&limit=24").await {
+            let items = parse_girigiri_list_payload(&payload, 1, 24, "日番").items;
+            if !items.is_empty() {
+                sections.push(PortalHomeSection {
+                    title: "精選動畫".to_string(),
+                    type_id: Some(Value::String("2".to_string())),
+                    items,
+                });
+            }
+        }
+    }
+    if sections.is_empty() {
+        if let Some(err) = first_err {
+            return Err(err);
         }
     }
     Ok(sections)
@@ -7356,6 +7471,26 @@ pub async fn fetch_xifanacg_home() -> Result<Vec<PortalHomeSection>, String> {
                 sections.push(PortalHomeSection {
                     title: title.to_string(),
                     type_id: Some(Value::String(tid.to_string())),
+                    items,
+                });
+            }
+        }
+    }
+    if sections.is_empty() {
+        if let Ok(Value::Array(rows)) = xifan_rpc_post(
+            "search_animes",
+            serde_json::json!({"page_number": 1, "items_per_page": 12, "sort_by": "updated_at", "sort_order": "desc"}),
+        )
+        .await
+        {
+            let items: Vec<PortalVodItem> = rows
+                .iter()
+                .filter_map(|r| map_xifan_anime_row(r, "連載新番"))
+                .collect();
+            if !items.is_empty() {
+                sections.push(PortalHomeSection {
+                    title: "連載新番".to_string(),
+                    type_id: Some(Value::String("1".to_string())),
                     items,
                 });
             }

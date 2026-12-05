@@ -352,11 +352,11 @@ class GirigiriService {
     }
 
     suspend fun fetchHome(): List<GirigiriHomeSection> = coroutineScope {
-        val rJp = async { fetchJsonText("/Vod/get_list?type_id=2&offset=0&limit=12") }
-        val rHot = async { fetchJsonText("/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits") }
-        val rMov = async { fetchJsonText("/Vod/get_list?type_id=21&offset=0&limit=12") }
-        val rUs = async { fetchJsonText("/Vod/get_list?type_id=3&offset=0&limit=12") }
-        val rLive = async { fetchJsonText("/Vod/get_list?type_id=20&offset=0&limit=12") }
+        val rJp = async { runCatching { fetchJsonText("/Vod/get_list?type_id=2&offset=0&limit=12") }.getOrNull() }
+        val rHot = async { runCatching { fetchJsonText("/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits") }.getOrNull() }
+        val rMov = async { runCatching { fetchJsonText("/Vod/get_list?type_id=21&offset=0&limit=12") }.getOrNull() }
+        val rUs = async { runCatching { fetchJsonText("/Vod/get_list?type_id=3&offset=0&limit=12") }.getOrNull() }
+        val rLive = async { runCatching { fetchJsonText("/Vod/get_list?type_id=20&offset=0&limit=12") }.getOrNull() }
 
         val specs = listOf(
             Triple("日番更新", "2", rJp.await()),
@@ -365,10 +365,19 @@ class GirigiriService {
             Triple("美番精選", "3", rUs.await()),
             Triple("真人番劇", "20", rLive.await())
         )
-        specs.mapNotNull { (title, typeId, json) ->
+        val sections = specs.mapNotNull { (title, typeId, json) ->
+            if (json == null) return@mapNotNull null
             val items = parseListJson(json, 1, 12, GirigiriCategories.nameForId(typeId)).items
             if (items.isNotEmpty()) GirigiriHomeSection(title, typeId, items) else null
+        }.toMutableList()
+        if (sections.isEmpty()) {
+            val fallbackJson = fetchJsonText("/Vod/get_list?offset=0&limit=24")
+            val items = parseListJson(fallbackJson, 1, 24, "日番").items
+            if (items.isNotEmpty()) {
+                sections.add(GirigiriHomeSection("精選動畫", "2", items))
+            }
         }
+        sections
     }
 
     suspend fun fetchCategory(

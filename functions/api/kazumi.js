@@ -56,7 +56,10 @@ async function withKazumiCache(cacheKey, ttlSec, loader) {
   }
 
   const payload = await loader();
-  if (!IS_VITEST_RUNTIME && payload?.ok) {
+  const hasContent =
+    Boolean(payload?.ok) &&
+    (!Array.isArray(payload.sections) || payload.sections.length > 0);
+  if (!IS_VITEST_RUNTIME && hasContent) {
     if (KAZUMI_MEM_CACHE.size > 160) {
       const oldestKey = KAZUMI_MEM_CACHE.keys().next().value;
       if (oldestKey !== undefined) KAZUMI_MEM_CACHE.delete(oldestKey);
@@ -366,6 +369,25 @@ async function handleHome() {
         typeId: "movie",
         items: movieRes.value.items,
       });
+    }
+
+    if (sections.length === 0) {
+      const [fallbackHeat, fallbackRank] = await Promise.allSettled([
+        fetchBgmJson("/v0/subjects?type=2&sort=heat&limit=14", {}, 8000),
+        fetchBgmJson("/v0/subjects?type=2&sort=rank&limit=14", {}, 8000),
+      ]);
+      const toMapped = (res) =>
+        res.status === "fulfilled" && Array.isArray(res.value?.data)
+          ? res.value.data.map(mapBgmSubjectItem).filter((item) => item.id && item.title)
+          : [];
+      const heatItems = toMapped(fallbackHeat);
+      const rankItems = toMapped(fallbackRank);
+      if (heatItems.length > 0) {
+        sections.push({ title: "熱門動畫", typeId: "tv", items: heatItems });
+      }
+      if (rankItems.length > 0) {
+        sections.push({ title: "高分經典排行", typeId: "home", items: rankItems });
+      }
     }
 
     return { ok: true, sections };

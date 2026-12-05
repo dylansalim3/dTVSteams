@@ -155,23 +155,49 @@ export function mapXifanAnimeRow(row, fallbackCategory = "") {
   };
 }
 
-async function rpcPost(fnName, body) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 12000);
-  try {
-    const res = await fetch(`${XIFANACG_API_BASE}/rest/v1/rpc/${fnName}`, {
-      method: "POST",
-      headers: xifanHeaders(),
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      throw new Error(`XifanACG HTTP ${res.status}`);
-    }
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
+const rpcCooldownUntil = new Map();
+
+function orderedXifanBases() {
+  const now = Date.now();
+  const ready = [];
+  const cooling = [];
+  for (const base of XIFANACG_API_BASES) {
+    const until = rpcCooldownUntil.get(base) || 0;
+    if (until <= now) ready.push(base);
+    else cooling.push(base);
   }
+  return [...ready, ...cooling];
+}
+
+async function rpcPost(fnName, body) {
+  let lastErr;
+  for (const base of orderedXifanBases()) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch(`${base}/rest/v1/rpc/${fnName}`, {
+        method: "POST",
+        headers: xifanHeaders(),
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      if (res.status === 429) {
+        rpcCooldownUntil.set(base, Date.now() + 60_000);
+        lastErr = new Error(`XifanACG HTTP 429 (${base})`);
+        continue;
+      }
+      if (!res.ok) {
+        lastErr = new Error(`XifanACG HTTP ${res.status}`);
+        continue;
+      }
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw lastErr || new Error("All XifanACG mirrors failed");
 }
 
 async function handleHome() {
@@ -217,13 +243,30 @@ async function handleHome() {
     return res.value.map((r) => mapXifanAnimeRow(r, catName)).filter(Boolean);
   };
 
-  const sections = [
+  let sections = [
     { title: "連載新番", typeId: "1", items: toItems(ongoing, "連載新番") },
     { title: "熱門排行榜", typeId: "2", items: toItems(hot, "動漫") },
     { title: "劇場版", typeId: "3", items: toItems(movies, "劇場版") },
     { title: "高分完結舊番", typeId: "2", items: toItems(finished, "完結舊番") },
     { title: "美漫精選", typeId: "4", items: toItems(usAnime, "美漫") },
   ].filter((sec) => sec.items.length > 0);
+
+  if (sections.length === 0) {
+    try {
+      const fallbackRows = await rpcPost("search_animes", {
+        page_number: 1,
+        items_per_page: 12,
+        sort_by: "updated_at",
+        sort_order: "desc",
+      });
+      if (Array.isArray(fallbackRows)) {
+        const items = fallbackRows.map((r) => mapXifanAnimeRow(r, "連載新番")).filter(Boolean);
+        if (items.length > 0) {
+          sections = [{ title: "連載新番", typeId: "1", items }];
+        }
+      }
+    } catch {}
+  }
 
   return jsonResponse({ ok: true, sections });
 }

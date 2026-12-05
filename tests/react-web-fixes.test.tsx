@@ -742,7 +742,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     // Click Web header button to navigate to separate Download & Setup page
     fireEvent.click(
       screen.getByRole("button", {
-        name: /安裝或下載 dTVSteams App|下載各平台 App 與安裝教學/,
+        name: /安裝 App 與各平台下載教學/,
       }),
     );
 
@@ -775,6 +775,15 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     // Verify Desktop tab lists GitHub desktop installer asset
     fireEvent.click(desktopRadio);
     expect(screen.getByText("dTVSteams_1.14.0_x64-setup.exe")).toBeTruthy();
+
+    // Web tab is a separate install route, shown only alongside the OS tabs
+    const webRadio = screen.getByRole("radio", { name: /網頁版/ });
+    expect(webRadio.className).toContain("min-w-0");
+    fireEvent.click(webRadio);
+    expect(window.location.pathname).toBe("/apps/web");
+    expect(screen.getByText("dTVSteams 網頁 App")).toBeTruthy();
+    // jsdom has no beforeinstallprompt and is not iOS: falls back to the browser link
+    expect(screen.getByRole("button", { name: "立即在瀏覽器觀看" })).toBeTruthy();
 
     // Back button returns cleanly to episode catalog
     fireEvent.click(screen.getByRole("button", { name: "返回節目清單" }));
@@ -1803,4 +1812,150 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.queryByText("找不到符合條件的影片")).toBeNull();
     },
   );
+
+  it.each([
+    ["huarenok", "華人分類備援"],
+    ["kkys20", "可可分類備援"],
+    ["girigiri", "Giri分類備援"],
+    ["kazumi", "Kazumi分類備援"],
+    ["xifanacg", "稀飯分類備援"],
+  ])(
+    "falls back to category listing when home sections are empty for /%s",
+    async (portal, fallbackItemTitle) => {
+      cleanup();
+      window.history.replaceState({}, "", `/${portal}`);
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input.toString();
+          if (url.includes(`/api/${portal}?action=home`)) {
+            return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+          }
+          if (url.includes(`/api/${portal}?action=category`)) {
+            return new Response(
+              JSON.stringify({
+                ok: true,
+                items: [
+                  {
+                    id: "2001",
+                    title: fallbackItemTitle,
+                    detailUrl: `https://example.com/${portal}/2001`,
+                    posterUrl: `https://cdn.example.com/${portal}-2001.jpg`,
+                    score: "8.8",
+                    status: "更新",
+                    actors: "",
+                    director: "",
+                    categoryName: "",
+                    region: "",
+                    year: "2026",
+                    overview: "",
+                  },
+                ],
+                totalPages: 1,
+              }),
+              { status: 200 },
+            );
+          }
+          return new Response(JSON.stringify({ ok: true, items: [], totalPages: 1 }), { status: 200 });
+        }),
+      );
+
+      render(<App />);
+      await waitFor(() => {
+        expect(screen.getByText(fallbackItemTitle)).toBeTruthy();
+      });
+    },
+  );
+
+  it("enables 全局搜索 by default, exposes an on/off switch on search focus with slower-speed notice, and searches across all sources", async () => {
+    cleanup();
+    window.history.replaceState({}, "", "/duboku");
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/duboku?action=home")) {
+        return new Response(JSON.stringify({ ok: true, sections: [] }), { status: 200 });
+      }
+      if (url.includes("/api/duboku?action=search")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            items: [
+              {
+                id: "db-1",
+                title: "獨播庫測試結果",
+                detailUrl: "https://example.com/db-1",
+                posterUrl: "https://cdn.example.com/db-1.jpg",
+                score: "8.5",
+                status: "全集",
+                actors: "",
+                director: "",
+                categoryName: "",
+                region: "",
+                year: "2026",
+                overview: "",
+              },
+            ],
+            totalPages: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/girigiri?action=search")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            items: [
+              {
+                id: "giri-1",
+                title: "Giri全局測試動畫",
+                detailUrl: "https://example.com/giri-1",
+                posterUrl: "https://cdn.example.com/giri-1.jpg",
+                score: "9.2",
+                status: "全12話",
+                actors: "",
+                director: "",
+                categoryName: "日番",
+                region: "日本",
+                year: "2026",
+                overview: "",
+              },
+            ],
+            totalPages: 1,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, items: [], episodes: [], totalPages: 1 }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<App />);
+
+    // 全局搜索 button is visible and enabled by default
+    const globalBtn = screen.getByRole("button", { name: /全局搜索/ });
+    expect(globalBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Clicking/focusing the search field reveals the on/off switch and slower-speed indication
+    const searchInput = screen.getByRole("searchbox");
+    fireEvent.focus(searchInput);
+    const switchBtn = screen.getByRole("switch", { name: "切換全局搜索" });
+    expect(switchBtn.getAttribute("aria-checked")).toBe("true");
+    expect(screen.getByText(/速度會較單片源慢/)).toBeTruthy();
+
+    // Searching displays results across current portal and other sources
+    fireEvent.change(searchInput, { target: { value: "測試" } });
+    fireEvent.click(screen.getByRole("button", { name: "搜尋" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("獨播庫測試結果")).toBeTruthy();
+      expect(screen.getByText("Giri全局測試動畫")).toBeTruthy();
+    });
+
+    // Turning the switch OFF hides global results and persists preference
+    fireEvent.focus(screen.getByRole("searchbox"));
+    fireEvent.click(screen.getByRole("switch", { name: "切換全局搜索" }));
+    expect(screen.getByRole("switch", { name: "切換全局搜索" }).getAttribute("aria-checked")).toBe("false");
+    expect(screen.queryByText("Giri全局測試動畫")).toBeNull();
+    expect(localStorage.getItem("dtv_global_search_enabled")).toBe("false");
+  });
 });

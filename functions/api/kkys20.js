@@ -171,17 +171,33 @@ function parseVItemCards(html) {
   return items;
 }
 
+function inferKkys20SectionTypeId(title = "") {
+  if (/短劇|短剧/.test(title)) return "6";
+  if (/動漫|动漫/.test(title)) return "3";
+  if (/連續劇|连续剧|電視劇|电视剧|剧集|劇集|剧|劇/.test(title)) return "2";
+  if (/綜藝|综艺|紀錄|纪录/.test(title)) return "4";
+  if (/電影|电影/.test(title)) return "1";
+  if (/更新/.test(title)) return "new";
+  return null;
+}
+
 export function parseKkys20HomeHtml(html) {
   const sections = [];
   const sectionRe =
-    /<div class="section-box fs-margin-section">([\s\S]*?)(?=<div class="section-box fs-margin-section">|<div id="units_footer"|<\/div>\s*<\/div>\s*<div class="footer")/g;
+    /<div class="section-box fs-margin-section">([\s\S]*?)(?=<div class="section-box fs-margin-section">|<div id="units_footer"|<\/div>\s*<\/div>\s*<div class="footer"|$)/g;
   for (const m of html.matchAll(sectionRe)) {
     const block = m[1];
     const hMatch = block.match(/<div class="section-header-title">([\s\S]*?)<\/div>/);
     const title = cleanText(hMatch ? hMatch[1] : "");
     if (!title) continue;
     const items = parseVItemCards(block);
-    if (items.length > 0) sections.push({ title, items });
+    if (items.length > 0) {
+      sections.push({
+        title,
+        typeId: inferKkys20SectionTypeId(title),
+        items,
+      });
+    }
   }
   return sections;
 }
@@ -354,6 +370,7 @@ function extractKkys20SearchToken(html) {
 async function fetchKkys20Html(url, referer = `${KKYS20_BASE}/`) {
   const res = await fetch(url, {
     headers: { ...DEFAULT_HEADERS, Referer: referer },
+    signal: AbortSignal.timeout(14000),
   });
   if (!res.ok) {
     throw new Error(`Kkys20 HTTP ${res.status}`);
@@ -383,9 +400,40 @@ export async function onRequestGet({ request }) {
     }
 
     if (action === "home") {
-      const html = await fetchKkys20Html(`${KKYS20_BASE}/`);
+      let sections = [];
+      let homeErr = null;
+      try {
+        const html = await fetchKkys20Html(`${KKYS20_BASE}/`);
+        sections = parseKkys20HomeHtml(html);
+      } catch (err) {
+        homeErr = err;
+      }
+      if (sections.length === 0) {
+        const fallbackSpecs = [
+          { title: "今日更新", typeId: "new", path: "/label/new.html" },
+          { title: "近期熱門電影", typeId: "1", path: "/channel/1.html" },
+          { title: "近期熱門劇集", typeId: "2", path: "/channel/2.html" },
+        ];
+        const fallbackResults = await Promise.allSettled(
+          fallbackSpecs.map(async (spec) => {
+            const pageHtml = await fetchKkys20Html(`${KKYS20_BASE}${spec.path}`);
+            const parsed = parseKkys20CategoryHtml(pageHtml, 1);
+            return {
+              title: spec.title,
+              typeId: spec.typeId,
+              items: parsed.items.slice(0, 18),
+            };
+          }),
+        );
+        sections = fallbackResults
+          .filter((r) => r.status === "fulfilled" && r.value.items.length > 0)
+          .map((r) => r.value);
+      }
+      if (sections.length === 0 && homeErr) {
+        throw homeErr;
+      }
       return new Response(
-        JSON.stringify({ ok: true, sections: parseKkys20HomeHtml(html) }),
+        JSON.stringify({ ok: true, sections }),
         {
           status: 200,
           headers: { ...JSON_CORS_HEADERS, "Cache-Control": "public, max-age=120" },

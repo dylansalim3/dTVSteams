@@ -380,22 +380,25 @@ class GirigiriService {
   }
 
   Future<List<GirigiriHomeSection>> fetchHome() async {
-    final responses = await Future.wait([
-      _fetchJson('/Vod/get_list?type_id=2&offset=0&limit=12'),
-      _fetchJson('/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits'),
-      _fetchJson('/Vod/get_list?type_id=21&offset=0&limit=12'),
-      _fetchJson('/Vod/get_list?type_id=3&offset=0&limit=12'),
-      _fetchJson('/Vod/get_list?type_id=20&offset=0&limit=12'),
-    ]);
-    final specs = <(String, String, Map<String, dynamic>)>[
-      ('日番更新', '2', responses[0]),
-      ('熱門日番', '2', responses[1]),
-      ('劇場版', '21', responses[2]),
-      ('美番精選', '3', responses[3]),
-      ('真人番劇', '20', responses[4]),
+    final paths = [
+      ('日番更新', '2', '/Vod/get_list?type_id=2&offset=0&limit=12'),
+      ('熱門日番', '2', '/Vod/get_list?type_id=2&offset=0&limit=12&orderby=hits'),
+      ('劇場版', '21', '/Vod/get_list?type_id=21&offset=0&limit=12'),
+      ('美番精選', '3', '/Vod/get_list?type_id=3&offset=0&limit=12'),
+      ('真人番劇', '20', '/Vod/get_list?type_id=20&offset=0&limit=12'),
     ];
+    Object? firstErr;
+    final responses = await Future.wait(
+      paths.map((spec) => _fetchJson(spec.$3).then<Map<String, dynamic>?>((v) => v).catchError((Object e) {
+            firstErr ??= e;
+            return null;
+          })),
+    );
     final sections = <GirigiriHomeSection>[];
-    for (final (title, typeId, payload) in specs) {
+    for (var i = 0; i < paths.length; i++) {
+      final payload = responses[i];
+      if (payload == null) continue;
+      final (title, typeId, _) = paths[i];
       final parsed = parseListPayload(
         payload,
         page: 1,
@@ -407,6 +410,20 @@ class GirigiriService {
           GirigiriHomeSection(title: title, typeId: typeId, items: parsed.items),
         );
       }
+    }
+    if (sections.isEmpty) {
+      try {
+        final fallbackPayload = await _fetchJson('/Vod/get_list?offset=0&limit=24');
+        final parsed = parseListPayload(fallbackPayload, page: 1, limit: 24, fallbackCategory: '日番');
+        if (parsed.items.isNotEmpty) {
+          sections.add(GirigiriHomeSection(title: '精選動畫', typeId: '2', items: parsed.items));
+        }
+      } catch (e) {
+        firstErr ??= e;
+      }
+    }
+    if (sections.isEmpty && firstErr != null) {
+      throw firstErr!;
     }
     return sections;
   }

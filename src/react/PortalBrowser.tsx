@@ -28,8 +28,23 @@ import { Divider } from "@/components/base/divider/divider";
 import { SearchField } from "@/components/base/search-field/search-field";
 import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { cx } from "@/utils/cx";
-import { EpisodeItem } from "./channels.js";
+import { EpisodeItem, SHOW_CHANNELS } from "./channels.js";
 import { DeleteDownloadsModal } from "./DeleteDownloadsModal.js";
+import {
+  GLOBAL_SEARCH_CHANGE_EVENT,
+  GlobalSearchResultItem,
+  GlobalSearchSourceGroup,
+  buildOrderedGlobalSources,
+  createInitialGlobalSearchGroups,
+  readGlobalSearchEnabled,
+  runGlobalSearchAcrossSources,
+  writeGlobalSearchEnabled,
+} from "./globalSearch.js";
+import {
+  GlobalSearchButton,
+  GlobalSearchResultsSection,
+  GlobalSearchSwitchRow,
+} from "./GlobalSearchControls.js";
 import {
   PORTAL_STORAGE_KEYS,
   extractPortalIdFromEpisodeId,
@@ -111,6 +126,7 @@ import {
   buildPortalDetailPath,
   buildPortalHomePath,
   buildPortalSearchPath,
+  buildTvWatchPath,
   parsePortalRoute,
 } from "./routes.js";
 
@@ -539,10 +555,62 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     readJsonArray<string>(searchStorageKey),
   );
   const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
+  const [isGlobalSearchEnabled, setIsGlobalSearchEnabled] = useState<boolean>(() =>
+    readGlobalSearchEnabled(),
+  );
+  const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
+  const searchBarContainerRef = useRef<HTMLDivElement | null>(null);
+  const globalSearchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     setSearchInput(activeSearchQuery);
   }, [activeSearchQuery]);
+
+  useEffect(() => {
+    const onChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        setIsGlobalSearchEnabled(detail.enabled);
+      }
+    };
+    window.addEventListener(GLOBAL_SEARCH_CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(GLOBAL_SEARCH_CHANGE_EVENT, onChange);
+  }, []);
+
+  const handleToggleGlobalSearch = useCallback((next: boolean) => {
+    setIsGlobalSearchEnabled(next);
+    writeGlobalSearchEnabled(next);
+    if (!next) {
+      globalSearchAbortRef.current?.abort();
+      setGlobalSearchGroups([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    const q = activeSearchQuery.trim();
+    globalSearchAbortRef.current?.abort();
+    if (!q || !isGlobalSearchEnabled) {
+      setGlobalSearchGroups([]);
+      return;
+    }
+    const controller = new AbortController();
+    globalSearchAbortRef.current = controller;
+    const otherSources = buildOrderedGlobalSources(mode, true);
+    setGlobalSearchGroups(createInitialGlobalSearchGroups(otherSources));
+    void runGlobalSearchAcrossSources({
+      query: q,
+      sources: otherSources,
+      desktopRuntime,
+      signal: controller.signal,
+      onSourceResolved: (resolvedGroup) => {
+        if (controller.signal.aborted) return;
+        setGlobalSearchGroups((prev) =>
+          prev.map((g) => (g.source === resolvedGroup.source ? resolvedGroup : g)),
+        );
+      },
+    });
+    return () => controller.abort();
+  }, [activeSearchQuery, isGlobalSearchEnabled, mode, desktopRuntime]);
 
   const [isPageJumpOpen, setIsPageJumpOpen] = useState<boolean>(false);
   const [pageJumpInput, setPageJumpInput] = useState<string>("1");
@@ -682,33 +750,88 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isKkys20 && catId === "home") {
-          const secs = desktopRuntime
-            ? await desktopFetchKkys20Home()
-            : (await fetchJson("/api/kkys20?action=home")).sections || [];
+          let secs: PortalHomeSection[] = [];
+          try {
+            secs = desktopRuntime
+              ? await desktopFetchKkys20Home()
+              : (await fetchJson("/api/kkys20?action=home")).sections || [];
+          } catch {}
+          if (secs.length === 0) {
+            const fallback = desktopRuntime
+              ? await desktopFetchKkys20Category({ typeId: "1", page: 1 })
+              : await fetchJson("/api/kkys20?action=category&typeId=1&page=1");
+            if (Array.isArray(fallback.items) && fallback.items.length > 0) {
+              secs = [{ title: "近期熱門電影", typeId: "1", items: fallback.items.slice(0, 18) }];
+            }
+          }
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isGirigiri && catId === "home") {
-          const secs = desktopRuntime
-            ? await desktopFetchGirigiriHome()
-            : (await fetchJson("/api/girigiri?action=home")).sections || [];
+          let secs: PortalHomeSection[] = [];
+          try {
+            secs = desktopRuntime
+              ? await desktopFetchGirigiriHome()
+              : (await fetchJson("/api/girigiri?action=home")).sections || [];
+          } catch {}
+          if (secs.length === 0) {
+            const fallback = desktopRuntime
+              ? await desktopFetchGirigiriCategory({ typeId: "2", page: 1 })
+              : await fetchJson("/api/girigiri?action=category&typeId=2&page=1");
+            if (Array.isArray(fallback.items) && fallback.items.length > 0) {
+              secs = [{ title: "日番更新", typeId: "2", items: fallback.items.slice(0, 18) }];
+            }
+          }
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isKazumi && catId === "home") {
-          const secs = desktopRuntime
-            ? await desktopFetchKazumiHome()
-            : (await fetchJson("/api/kazumi?action=home")).sections || [];
+          let secs: PortalHomeSection[] = [];
+          try {
+            secs = desktopRuntime
+              ? await desktopFetchKazumiHome()
+              : (await fetchJson("/api/kazumi?action=home")).sections || [];
+          } catch {}
+          if (secs.length === 0) {
+            const fallback = desktopRuntime
+              ? await desktopFetchKazumiCategory({ typeId: "tv", page: 1, by: "heat" })
+              : await fetchJson("/api/kazumi?action=category&typeId=tv&page=1&by=heat");
+            if (Array.isArray(fallback.items) && fallback.items.length > 0) {
+              secs = [{ title: "熱門動畫", typeId: "tv", items: fallback.items.slice(0, 18) }];
+            }
+          }
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isXifanacg && catId === "home") {
-          const secs = desktopRuntime
-            ? await desktopFetchXifanacgHome()
-            : (await fetchJson("/api/xifanacg?action=home")).sections || [];
+          let secs: PortalHomeSection[] = [];
+          try {
+            secs = desktopRuntime
+              ? await desktopFetchXifanacgHome()
+              : (await fetchJson("/api/xifanacg?action=home")).sections || [];
+          } catch {}
+          if (secs.length === 0) {
+            const fallback = desktopRuntime
+              ? await desktopFetchXifanacgCategory({ typeId: "1", page: 1, by: "updated_at" })
+              : await fetchJson("/api/xifanacg?action=category&typeId=1&page=1&by=updated_at");
+            if (Array.isArray(fallback.items) && fallback.items.length > 0) {
+              secs = [{ title: "連載新番", typeId: "1", items: fallback.items.slice(0, 18) }];
+            }
+          }
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isHuarenok && catId === "home") {
-          const secs = desktopRuntime
-            ? await desktopFetchHuarenokHome()
-            : (await fetchJson("/api/huarenok?action=home")).sections || [];
+          let secs: PortalHomeSection[] = [];
+          try {
+            secs = desktopRuntime
+              ? await desktopFetchHuarenokHome()
+              : (await fetchJson("/api/huarenok?action=home")).sections || [];
+          } catch {}
+          if (secs.length === 0) {
+            const fallback = desktopRuntime
+              ? await desktopFetchHuarenokCategory({ typeId: "1", page: 1, by: "time" })
+              : await fetchJson("/api/huarenok?action=category&type=1&page=1&by=time");
+            if (Array.isArray(fallback.items) && fallback.items.length > 0) {
+              secs = [{ title: "最新電影", typeId: "1", items: fallback.items.slice(0, 18) }];
+            }
+          }
           setHomeSections(secs);
           setFilterGroups([]);
         } else if (isDuboku) {
@@ -2262,8 +2385,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         </section>
       ) : (
         <>
-          {/* Search + Recent History */}
+          {/* Search + Recent History + Global Search Switch */}
           <div
+            ref={searchBarContainerRef}
             className="flex flex-col gap-2"
             onFocus={() => setIsSearchFocused(true)}
             onKeyDown={(e) => {
@@ -2272,8 +2396,8 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               }
             }}
           >
-            <div className="flex items-center gap-2">
-              <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="min-w-[180px] flex-1">
                 <SearchField
                   aria-label={`搜尋${portalName}影片、演員或導演`}
                   placeholder={`搜尋${portalName}影劇、港劇、演員...`}
@@ -2295,23 +2419,47 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               >
                 搜尋
               </Button>
+              <GlobalSearchButton
+                enabled={isGlobalSearchEnabled}
+                onClick={() => {
+                  if (!isGlobalSearchEnabled) {
+                    handleToggleGlobalSearch(true);
+                  }
+                  const clean = searchInput.trim() || activeSearchQuery.trim();
+                  if (clean) {
+                    handleExecuteSearch(clean);
+                  } else {
+                    setIsSearchFocused(true);
+                    const inputEl = searchBarContainerRef.current?.querySelector("input");
+                    inputEl?.focus();
+                  }
+                }}
+              />
             </div>
 
-            {isSearchFocused && searchHistory.length > 0 ? (
-              <div className="flex flex-col gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default p-3 shadow-card">
+            {isSearchFocused ? (
+              <div className="flex flex-col gap-2.5 rounded-2xl border border-border-button-default bg-background-secondary-default p-3 shadow-card">
+                <GlobalSearchSwitchRow
+                  enabled={isGlobalSearchEnabled}
+                  onToggle={handleToggleGlobalSearch}
+                />
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-caption-1-semibold text-text-secondary">最近搜尋</span>
+                  <span className="text-caption-1-semibold text-text-secondary">
+                    {searchHistory.length > 0 ? "最近搜尋" : "搜尋設定"}
+                  </span>
                   <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearchHistory([]);
-                        writeJsonValue(searchStorageKey, []);
-                      }}
-                      className="cursor-pointer text-caption-1-medium text-text-tertiary hover:text-text-error-primary"
-                    >
-                      清空紀錄
-                    </button>
+                    {searchHistory.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearchHistory([]);
+                          writeJsonValue(searchStorageKey, []);
+                        }}
+                        className="cursor-pointer text-caption-1-medium text-text-tertiary hover:text-text-error-primary"
+                      >
+                        清空紀錄
+                      </button>
+                    ) : null}
                     <CloseButton
                       size="xs"
                       aria-label="收起搜尋紀錄"
@@ -2319,34 +2467,36 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     />
                   </div>
                 </div>
-                <div className="flex flex-wrap gap-1.5">
-                  {searchHistory.map((kw) => (
-                    <div
-                      key={kw}
-                      className="inline-flex items-center gap-1 rounded-full border border-separator-border bg-background-primary-default ps-2.5 pe-1 py-1 text-caption-1-medium text-text-primary"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => handleExecuteSearch(kw)}
-                        className="cursor-pointer hover:text-[var(--color-accent-foreground)]"
+                {searchHistory.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {searchHistory.map((kw) => (
+                      <div
+                        key={kw}
+                        className="inline-flex items-center gap-1 rounded-full border border-separator-border bg-background-primary-default ps-2.5 pe-1 py-1 text-caption-1-medium text-text-primary"
                       >
-                        {kw}
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`移除搜尋紀錄 ${kw}`}
-                        onClick={() => {
-                          const next = searchHistory.filter((x) => x !== kw);
-                          setSearchHistory(next);
-                          writeJsonValue(searchStorageKey, next);
-                        }}
-                        className="cursor-pointer rounded-full p-0.5 text-text-tertiary hover:text-text-primary"
-                      >
-                        <RiCloseLine className="size-3" aria-hidden="true" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+                        <button
+                          type="button"
+                          onClick={() => handleExecuteSearch(kw)}
+                          className="cursor-pointer hover:text-[var(--color-accent-foreground)]"
+                        >
+                          {kw}
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`移除搜尋紀錄 ${kw}`}
+                          onClick={() => {
+                            const next = searchHistory.filter((x) => x !== kw);
+                            setSearchHistory(next);
+                            writeJsonValue(searchStorageKey, next);
+                          }}
+                          className="cursor-pointer rounded-full p-0.5 text-text-tertiary hover:text-text-primary"
+                        >
+                          <RiCloseLine className="size-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </div>
@@ -2525,10 +2675,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           ) : (
             <>
               {items.length === 0 ? (
-                <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-separator-border bg-background-secondary-default px-6 py-12 text-center">
-                  <RiFilmLine className="size-8 text-text-tertiary" aria-hidden="true" />
-                  <p className="text-body-2-medium text-text-secondary">找不到符合條件的影片</p>
-                </div>
+                activeSearchQuery &&
+                isGlobalSearchEnabled &&
+                globalSearchGroups.some((g) => g.status === "loading" || g.items.length > 0) ? null : (
+                  <div className="flex flex-col items-center justify-center gap-2 rounded-2xl border border-separator-border bg-background-secondary-default px-6 py-12 text-center">
+                    <RiFilmLine className="size-8 text-text-tertiary" aria-hidden="true" />
+                    <p className="text-body-2-medium text-text-secondary">找不到符合條件的影片</p>
+                  </div>
+                )
               ) : (
                 <div
                   className={cx(
@@ -2541,6 +2695,30 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                   {items.map((vod) => renderPosterCard(vod, false))}
                 </div>
               )}
+
+              {/* Global Search results from all other sources */}
+              {activeSearchQuery && isGlobalSearchEnabled ? (
+                <GlobalSearchResultsSection
+                  query={activeSearchQuery}
+                  groups={globalSearchGroups}
+                  activeSource={mode}
+                  isDesktop={isDesktop}
+                  onDisableGlobalSearch={() => handleToggleGlobalSearch(false)}
+                  onSelectItem={(item: GlobalSearchResultItem) => {
+                    if (item.source === "tv") {
+                      navigate(
+                        buildTvWatchPath(
+                          item.channelId || SHOW_CHANNELS[0].id,
+                          item.id,
+                          0,
+                        ),
+                      );
+                    } else {
+                      navigate(buildPortalDetailPath(item.source, item.id));
+                    }
+                  }}
+                />
+              ) : null}
 
               {/* Pagination + Page Jump */}
               {totalPages > 1 ? (

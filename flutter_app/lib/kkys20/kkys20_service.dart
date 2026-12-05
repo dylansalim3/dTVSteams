@@ -103,11 +103,37 @@ class Kkys20Service {
   static String _cleanWs(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
 
   Future<List<Kkys20HomeSection>> fetchHome() async {
-    final res = await _client.get(Uri.parse('$baseUrl/'), headers: defaultHeaders);
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('Kkys20 home HTTP ${res.statusCode}');
+    Object? lastErr;
+    try {
+      final res = await _client
+          .get(Uri.parse('$baseUrl/'), headers: defaultHeaders)
+          .timeout(const Duration(seconds: 15));
+      if (res.statusCode >= 200 && res.statusCode < 300) {
+        final secs = parseHomeHtml(res.body);
+        if (secs.isNotEmpty) return secs;
+      } else {
+        lastErr = Exception('Kkys20 home HTTP ${res.statusCode}');
+      }
+    } catch (e) {
+      lastErr = e;
     }
-    return parseHomeHtml(res.body);
+    final fallback = <Kkys20HomeSection>[];
+    for (final (title, tid) in const [('今日更新', 'new'), ('近期熱門電影', '1'), ('近期熱門劇集', '2')]) {
+      try {
+        final page = await fetchCategory(tid, page: 1);
+        if (page.items.isNotEmpty) {
+          fallback.add(Kkys20HomeSection(
+            title: title,
+            items: page.items.take(18).toList(),
+          ));
+        }
+      } catch (e) {
+        lastErr ??= e;
+      }
+    }
+    if (fallback.isNotEmpty) return fallback;
+    if (lastErr != null) throw lastErr;
+    return const [];
   }
 
   Future<Kkys20PageResult> fetchCategory(String catId, {int page = 1}) async {

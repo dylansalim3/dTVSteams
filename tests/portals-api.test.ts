@@ -984,4 +984,105 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     });
     expect(streamRes.status).toBe(206);
   });
+
+  it("resiliently falls back on first page (action=home) for huarenok, kkys20, girigiri, kazumi, and xifanacg", async () => {
+    // 1. HuarenOK: primary mirror returns challenge page -> falls back to secondary mirror
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.startsWith("https://huarenok.com/")) {
+          return new Response("<html><title>Just a moment</title></html>", { status: 200 });
+        }
+        if (u.startsWith("https://huavod.com/")) {
+          return new Response(
+            `<h2>热映排行</h2><div class="public-list-box"><a class="public-list-exp" href="/voddetail/9001.html" title="備援影片"><img data-src="/p.jpg"/></a><a class="time-title" href="/voddetail/9001.html">備援影片</a></div>`,
+            { status: 200 },
+          );
+        }
+        return new Response("", { status: 404 });
+      }),
+    );
+    const hrHome = await (await huarenokGet({ request: new Request("https://dtvsteams.pages.dev/api/huarenok?action=home") })).json();
+    expect(hrHome.ok).toBe(true);
+    expect(hrHome.sections[0].items[0].title).toBe("備援影片");
+
+    // 2. KKYS20: home empty -> falls back to /label/new.html & /channel/1.html, and infers typeId
+    const kkCard = `<a href="/detail/337538.html" class="v-item"><div class="v-item-cover"><img data-original="/vod1/c.webp"></div><div class="v-item-title">可可備援電影</div></a>`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u === "https://www.kkys20.com/") {
+          return new Response("<html><body></body></html>", { status: 200 });
+        }
+        if (u.includes("/label/new.html") || u.includes("/channel/1.html")) {
+          return new Response(`<div class="module-box-inner">${kkCard}</div>`, { status: 200 });
+        }
+        return new Response("", { status: 404 });
+      }),
+    );
+    const kkHome = await (await kkys20Get({ request: new Request("https://dtvsteams.pages.dev/api/kkys20?action=home") })).json();
+    expect(kkHome.ok).toBe(true);
+    expect(kkHome.sections.length).toBeGreaterThan(0);
+    expect(kkHome.sections[0].items[0].title).toBe("可可備援電影");
+    expect(kkHome.sections[0].typeId).toBeTruthy();
+
+    // 3. GiriGiri: partial failure still returns surviving sections
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("type_id=21")) {
+          return new Response("error", { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({ code: 1, info: { total: 1, rows: [{ vod_id: 77, vod_name: "Giri存活番劇" }] } }),
+          { status: 200 },
+        );
+      }),
+    );
+    const giriHome = await (await girigiriGet({ request: new Request("https://dtvsteams.pages.dev/api/girigiri?action=home") })).json();
+    expect(giriHome.ok).toBe(true);
+    expect(giriHome.sections.length).toBeGreaterThanOrEqual(4);
+
+    // 4. Kazumi: falls back to GET /v0/subjects when /calendar and POST /v0/search/subjects fail
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("/v0/subjects?type=2")) {
+          return new Response(
+            JSON.stringify({ data: [{ id: 123, name_cn: "Kazumi備援動畫", images: { large: "http://lain.bgm.tv/pic/123.jpg" } }] }),
+            { status: 200 },
+          );
+        }
+        return new Response("rate limit", { status: 429 });
+      }),
+    );
+    const kzHome = await (await kazumiGet({ request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=home") })).json();
+    expect(kzHome.ok).toBe(true);
+    expect(kzHome.sections[0].items[0].title).toBe("Kazumi備援動畫");
+
+    // 5. XifanACG: rotates RPC mirrors on 429 when loading home
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.startsWith("https://api.xifanacg.com/rest/v1/rpc/")) {
+          return new Response("rate limit", { status: 429 });
+        }
+        if (u.startsWith("https://supa.xifanacg.com/rest/v1/rpc/search_animes")) {
+          return new Response(
+            JSON.stringify([{ id: 555, title: "稀飯鏡像新番", cover_url: "https://cdn.example.com/555.jpg" }]),
+            { status: 200 },
+          );
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+    const xfHome = await (await xifanacgGet({ request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=home") })).json();
+    expect(xfHome.ok).toBe(true);
+    expect(xfHome.sections[0].items[0].title).toBe("稀飯鏡像新番");
+  });
 });

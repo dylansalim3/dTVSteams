@@ -102,10 +102,15 @@ async function fetchText(urlOrPath, options = {}) {
   let lastErr;
   for (const url of urls) {
     try {
+      let referer = DEFAULT_HEADERS.Referer;
+      try {
+        referer = `${new URL(url).origin}/`;
+      } catch {}
       const res = await fetch(url, {
         ...options,
         headers: {
           ...DEFAULT_HEADERS,
+          Referer: referer,
           ...(options.headers || {}),
         },
         signal: options.signal || AbortSignal.timeout(14000),
@@ -120,6 +125,39 @@ async function fetchText(urlOrPath, options = {}) {
     }
   }
   throw lastErr || new Error("All huarenok upstreams failed");
+}
+
+async function fetchHuarenokHomeSections() {
+  let lastErr;
+  for (const base of HUARENOK_BASES) {
+    try {
+      const html = await fetchText(`${base}/`);
+      const sections = parseHuarenokHomeHtml(html);
+      if (sections.length > 0) return sections;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+
+  // Fallback to primary category pages if homepage markup fails or is challenged
+  const fallbackSpecs = [
+    { title: "最新電影", typeId: "1" },
+    { title: "最新劇集", typeId: "2" },
+    { title: "最新動漫", typeId: "4" },
+  ];
+  const results = await Promise.allSettled(
+    fallbackSpecs.map(async (spec) => {
+      const html = await fetchText(`/vodshow/${spec.typeId}.html`);
+      const parsed = parseHuarenokCategoryHtml(html, 1, spec.typeId);
+      return { title: spec.title, typeId: spec.typeId, items: parsed.items.slice(0, 18) };
+    }),
+  );
+  const fallbackSections = results
+    .filter((r) => r.status === "fulfilled" && r.value.items.length > 0)
+    .map((r) => r.value);
+  if (fallbackSections.length > 0) return fallbackSections;
+  if (lastErr) throw lastErr;
+  return [];
 }
 
 function parseVodCards(fragment) {
@@ -650,8 +688,7 @@ export async function onRequestGet({ request }) {
 
   try {
     if (action === "home") {
-      const html = await fetchText("/");
-      const sections = parseHuarenokHomeHtml(html);
+      const sections = await fetchHuarenokHomeSections();
       return json({ ok: true, sections });
     }
 

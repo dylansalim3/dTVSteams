@@ -8,8 +8,6 @@ import {
   useNavigate,
 } from "react-router-dom";
 import {
-  RiAddCircleLine,
-  RiAppleLine,
   RiArrowDownLine,
   RiArrowDownSLine,
   RiArrowLeftSLine,
@@ -34,7 +32,6 @@ import {
   RiPauseFill,
   RiPlayFill,
   RiRefreshLine,
-  RiShareForwardLine,
   RiSunLine,
   RiTimerLine,
   RiTv2Line,
@@ -80,6 +77,21 @@ import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
 import { AppDownloadPage, PlatformSetupTab } from "./AppDownloadPage.js";
 import { usePwaInstall } from "./usePwaInstall.js";
 import { PortalBrowser, PortalVodNavigationTarget } from "./PortalBrowser.js";
+import {
+  GLOBAL_SEARCH_CHANGE_EVENT,
+  GlobalSearchResultItem,
+  GlobalSearchSourceGroup,
+  buildOrderedGlobalSources,
+  createInitialGlobalSearchGroups,
+  readGlobalSearchEnabled,
+  runGlobalSearchAcrossSources,
+  writeGlobalSearchEnabled,
+} from "./globalSearch.js";
+import {
+  GlobalSearchButton,
+  GlobalSearchResultsSection,
+  GlobalSearchSwitchRow,
+} from "./GlobalSearchControls.js";
 import {
   APPS_PATH,
   SETTINGS_PATH,
@@ -377,7 +389,6 @@ function AppRouterInner() {
     confirmLabel: string;
     onConfirm: () => void;
   } | null>(null);
-  const [showIosInstallGuide, setShowIosInstallGuide] = useState(false);
   const pwa = usePwaInstall();
   const [sleepTimerMode, setSleepTimerMode] = useState<SleepTimerMode>("off");
   const [sleepRemainingSeconds, setSleepRemainingSeconds] = useState<number>(0);
@@ -385,7 +396,7 @@ function AppRouterInner() {
   const fetchedPartsRef = useRef<Set<string>>(new Set());
 
   const cleanPathname = routerLocation.pathname.replace(/\/+$/, "") || "/";
-  const appsTabMatch = cleanPathname.match(/^\/apps(?:\/(ios|android|desktop))?$/);
+  const appsTabMatch = cleanPathname.match(/^\/apps(?:\/(ios|android|desktop|web))?$/);
   const isAppsRoute = !desktopRuntime && Boolean(appsTabMatch);
   const appsInitialTab = appsTabMatch?.[1] as PlatformSetupTab | undefined;
 
@@ -475,6 +486,65 @@ function AppRouterInner() {
   const [pageCache, setPageCache] = useState<Record<string, EpisodeItem[]>>({});
   const [searchHistory, setSearchHistory] = useState<string[]>(() => readSearchHistory());
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
+  const [isGlobalSearchEnabled, setIsGlobalSearchEnabled] = useState<boolean>(() =>
+    readGlobalSearchEnabled(),
+  );
+  const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
+  const tvSearchBoxRef = useRef<HTMLDivElement | null>(null);
+  const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    const onChange = (evt: Event) => {
+      const detail = (evt as CustomEvent<{ enabled?: boolean }>).detail;
+      if (typeof detail?.enabled === "boolean") {
+        setIsGlobalSearchEnabled(detail.enabled);
+      }
+    };
+    window.addEventListener(GLOBAL_SEARCH_CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(GLOBAL_SEARCH_CHANGE_EVENT, onChange);
+  }, []);
+
+  const handleToggleTvGlobalSearch = (next: boolean) => {
+    setIsGlobalSearchEnabled(next);
+    writeGlobalSearchEnabled(next);
+    if (!next) {
+      tvGlobalSearchAbortRef.current?.abort();
+      setGlobalSearchGroups([]);
+    }
+  };
+
+  useEffect(() => {
+    tvGlobalSearchAbortRef.current?.abort();
+    const q = searchQuery.trim();
+    if (activePortal !== "tv" || isTheaterOpen || !q || !isGlobalSearchEnabled) {
+      setGlobalSearchGroups([]);
+      return;
+    }
+    const controller = new AbortController();
+    tvGlobalSearchAbortRef.current = controller;
+    const otherSources = buildOrderedGlobalSources("tv", true);
+    const timer = setTimeout(() => {
+      if (controller.signal.aborted) return;
+      setGlobalSearchGroups(createInitialGlobalSearchGroups(otherSources));
+      void runGlobalSearchAcrossSources({
+        query: q,
+        sources: otherSources,
+        desktopRuntime,
+        loadedTvEpisodes: episodes,
+        signal: controller.signal,
+        onSourceResolved: (resolvedGroup) => {
+          if (controller.signal.aborted) return;
+          setGlobalSearchGroups((prev) =>
+            prev.map((g) => (g.source === resolvedGroup.source ? resolvedGroup : g)),
+          );
+        },
+      });
+    }, 220);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [activePortal, isTheaterOpen, searchQuery, isGlobalSearchEnabled, desktopRuntime, episodes]);
 
   const [isInitialLoading, setIsInitialLoading] = useState(true);
   const [isLoadingPage, setIsLoadingPage] = useState(false);
@@ -576,25 +646,11 @@ function AppRouterInner() {
   };
 
   /**
-   * Primary "下載 App" action: install the web app as a PWA where possible.
-   * - Android / desktop Chromium: fire the native one-click install prompt.
-   * - iOS Safari: no programmatic install exists, so show Share → Add to Home
-   *   Screen instructions.
-   * - Anything else / prompt unavailable: fall back to the full download center.
+   * Header "安裝 App" action: always opens the download & setup page, which
+   * detects the visitor's device and shows the matching install route
+   * (one-tap PWA, iOS Share sheet steps, APK or desktop installer).
    */
-  const handleDownloadAppAction = async () => {
-    if (pwa.canPrompt) {
-      const accepted = await pwa.promptInstall();
-      if (accepted) {
-        setDownloadToastNotice("已開始安裝 dTVSteams 網頁 App");
-        return;
-      }
-      // User dismissed the native prompt — still offer the download center.
-    }
-    if (pwa.isIosManual) {
-      setShowIosInstallGuide(true);
-      return;
-    }
+  const handleDownloadAppAction = () => {
     openDownloadCenterPage();
   };
 
@@ -1920,7 +1976,7 @@ function AppRouterInner() {
                       variant="secondary"
                       size="small"
                       leadingIcon={RiDownloadCloud2Line}
-                      aria-label={pwa.isStandalone ? "下載各平台 App 與安裝教學" : "安裝或下載 dTVSteams App"}
+                      aria-label="安裝 App 與各平台下載教學"
                       onClick={handleDownloadAppAction}
                     >
                       {pwa.isStandalone ? "下載 App" : "安裝 App"}
@@ -1929,14 +1985,8 @@ function AppRouterInner() {
                     <IconButton
                       size="small"
                       icon={RiDownloadCloud2Line}
-                      aria-label={pwa.isStandalone ? "下載各平台 App 與安裝教學" : "安裝或下載 dTVSteams App"}
-                      title={
-                        pwa.isStandalone
-                          ? "下載 App（iOS SideStore / Android TV / 桌面版）"
-                          : pwa.isIosManual
-                            ? "安裝網頁 App（Safari 分享 → 加入主畫面）"
-                            : "安裝網頁 App 或下載各平台版本"
-                      }
+                      aria-label="安裝 App 與各平台下載教學"
+                      title="安裝網頁 App 或下載各平台版本"
                       onClick={handleDownloadAppAction}
                     />
                   )}
@@ -1966,6 +2016,10 @@ function AppRouterInner() {
                 state: routerLocation.state,
               })
             }
+            isInstalledApp={pwa.isStandalone}
+            canPromptInstall={pwa.canPrompt}
+            isIosManualInstall={pwa.isIosManual}
+            onPromptInstall={pwa.promptInstall}
             onBack={closeDownloadCenterPage}
           />
         ) : activePortal === "duboku" ||
@@ -2193,8 +2247,9 @@ function AppRouterInner() {
           </>
           ) : (
             <>
-              {/* BoardUI SearchField + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
+              {/* BoardUI SearchField + Global Search + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
               <div
+                ref={tvSearchBoxRef}
                 className="flex flex-col gap-2"
                 onFocus={() => setIsSearchPanelOpen(true)}
                 onKeyDown={(e) => {
@@ -2204,19 +2259,44 @@ function AppRouterInner() {
                   }
                 }}
               >
-                <SearchField
-                  aria-label="搜尋集數、日期或地點"
-                  placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
-                  shape="rounded"
-                  size="medium"
-                  value={searchQuery}
-                  onChange={(val) => {
-                    navigateTvState({ q: val, page: 1 }, { replace: true });
-                  }}
-                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-[180px] flex-1">
+                    <SearchField
+                      aria-label="搜尋集數、日期或地點"
+                      placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
+                      shape="rounded"
+                      size="medium"
+                      value={searchQuery}
+                      onChange={(val) => {
+                        navigateTvState({ q: val, page: 1 }, { replace: true });
+                      }}
+                    />
+                  </div>
+                  <GlobalSearchButton
+                    enabled={isGlobalSearchEnabled}
+                    onClick={() => {
+                      if (!isGlobalSearchEnabled) {
+                        handleToggleTvGlobalSearch(true);
+                      }
+                      const clean = searchQuery.trim();
+                      if (clean) {
+                        recordSearchHistory(clean);
+                        setIsSearchPanelOpen(false);
+                      } else {
+                        setIsSearchPanelOpen(true);
+                        const inputEl = tvSearchBoxRef.current?.querySelector("input");
+                        inputEl?.focus();
+                      }
+                    }}
+                  />
+                </div>
 
                 {isSearchPanelOpen ? (
                   <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card">
+                    <GlobalSearchSwitchRow
+                      enabled={isGlobalSearchEnabled}
+                      onToggle={handleToggleTvGlobalSearch}
+                    />
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-1.5 text-caption-1-semibold text-text-secondary">
                         <RiHistoryLine className="size-3.5" aria-hidden="true" />
@@ -2521,6 +2601,24 @@ function AppRouterInner() {
                 {filteredEpisodes.map((ep, idx) => renderTvEpisodeCard(ep, idx))}
               </div>
             )}
+
+            {searchQuery.trim() && isGlobalSearchEnabled ? (
+              <GlobalSearchResultsSection
+                query={searchQuery.trim()}
+                groups={globalSearchGroups}
+                activeSource="tv"
+                isDesktop={isDesktop}
+                onDisableGlobalSearch={() => handleToggleTvGlobalSearch(false)}
+                onSelectItem={(item: GlobalSearchResultItem) => {
+                  if (item.source === "tv") {
+                    openTvWatchPage(item.id, 0);
+                  } else {
+                    hasManuallySwitchedPortalRef.current = true;
+                    navigate(buildPortalDetailPath(item.source, item.id));
+                  }
+                }}
+              />
+            ) : null}
 
             {/* Mobile Google-Style Numbered Pagination Bar */}
             <nav aria-label="分頁導覽" className="flex w-full items-center gap-1.5 pt-3">
@@ -3209,86 +3307,6 @@ function AppRouterInner() {
               onClick={() => setDownloadToastNotice(null)}
             />
           </div>
-        ) : null}
-
-        {/* iOS Safari PWA Install Guide (no programmatic install on iOS) */}
-        {showIosInstallGuide ? (
-          <dialog
-            open
-            aria-modal="true"
-            aria-label="安裝網頁 App 到主畫面"
-            className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
-            onClick={() => setShowIosInstallGuide(false)}
-          >
-            <div
-              className="w-full max-w-sm rounded-3xl border border-border-button-default bg-background-secondary-default p-5 text-text-primary shadow-xl"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <RiAppleLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                  <h2 className="text-title-3-semibold text-text-primary">安裝到主畫面</h2>
-                </div>
-                <IconButton
-                  size="small"
-                  icon={RiCloseLine}
-                  aria-label="關閉"
-                  onClick={() => setShowIosInstallGuide(false)}
-                />
-              </div>
-              <p className="text-body-2-regular text-text-secondary">
-                iPhone / iPad 的 Safari 無法一鍵安裝，請依下列步驟加入主畫面後即可像 App 一樣使用（免每 7 天重簽）：
-              </p>
-              <ol className="mt-3 flex flex-col gap-2.5">
-                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
-                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
-                    1
-                  </span>
-                  <span className="flex-1">
-                    使用 <b>Safari</b> 開啟本網站（請勿使用 App 內建瀏覽器）。
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
-                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
-                    2
-                  </span>
-                  <span className="flex-1">
-                    點擊底部工具列的 <b>分享</b> 按鈕{" "}
-                    <RiShareForwardLine className="inline size-4 align-text-bottom" aria-hidden="true" />
-                    。
-                  </span>
-                </li>
-                <li className="flex items-start gap-2.5 text-body-2-regular text-text-primary">
-                  <span className="mt-0.5 inline-flex size-6 shrink-0 items-center justify-center rounded-full bg-background-primary-default text-caption-1-semibold text-text-primary">
-                    3
-                  </span>
-                  <span className="flex-1">
-                    往下捲動並選擇{" "}
-                    <b>
-                      加入主畫面{" "}
-                      <RiAddCircleLine className="inline size-4 align-text-bottom" aria-hidden="true" />
-                    </b>
-                    ，再點右上角「新增」即可。
-                  </span>
-                </li>
-              </ol>
-              <div className="mt-4 flex justify-end gap-2">
-                <Button
-                  variant="secondary"
-                  size="small"
-                  onClick={() => {
-                    setShowIosInstallGuide(false);
-                    openDownloadCenterPage();
-                  }}
-                >
-                  其他安裝方式
-                </Button>
-                <Button variant="primary" size="small" onClick={() => setShowIosInstallGuide(false)}>
-                  知道了
-                </Button>
-              </div>
-            </div>
-          </dialog>
         ) : null}
 
         {/* Shared Destructive Confirmation Dialog (Mobile AlertDialog parity) */}
