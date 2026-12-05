@@ -70,47 +70,42 @@ class BrandChannelNavbarLeft extends StatelessWidget {
           ],
           SizedBox(width: isCompact ? 6 : 10),
           Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: isCompact ? 96 : (isMedium ? 116 : 165),
-              ),
-              child: TvFocusableButton(
-                onPressed: onSwitcherTap,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: AppColors.surfacePrimary,
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    border: Border.all(color: AppColors.borderSubtle),
-                    boxShadow: AppShadows.card,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      ShowChannelIcon(
-                        iconAsset: iconAsset,
-                        showName: label,
-                        fallbackEmoji: emoji,
-                        size: 16,
-                        borderRadius: 3,
+            child: TvFocusableButton(
+              onPressed: onSwitcherTap,
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color: AppColors.surfacePrimary,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(color: AppColors.borderSubtle),
+                  boxShadow: AppShadows.card,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    ShowChannelIcon(
+                      iconAsset: iconAsset,
+                      showName: label,
+                      fallbackEmoji: emoji,
+                      size: 16,
+                      borderRadius: 3,
+                    ),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.caption1Semibold,
                       ),
-                      const SizedBox(width: 5),
-                      Flexible(
-                        child: Text(
-                          label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppType.caption1Semibold,
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.arrow_drop_down,
-                        color: AppColors.textSecondary,
-                        size: 16,
-                      ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.arrow_drop_down,
+                      color: AppColors.textSecondary,
+                      size: 16,
+                    ),
+                  ],
                 ),
               ),
             ),
