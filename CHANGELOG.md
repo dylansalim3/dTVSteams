@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.24.0](https://github.com/dylansalim3/dTVSteams/compare/v1.23.0...v1.24.0) (2026-12-05)
+
+
+### Features
+
+* **portals:** add Nunuyy (nunuyy5.com) source across web, desktop, mobile, and TV ([e914a85](https://github.com/dylansalim3/dTVSteams/commit/e914a855fd0146cb660966946cf42ca772361373))
+
 ## [1.23.0](https://github.com/dylansalim3/dTVSteams/compare/v1.22.0...v1.23.0) (2026-12-05)
 
 
