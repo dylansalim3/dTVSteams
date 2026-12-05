@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.1](https://github.com/dylansalim3/dTVSteams/compare/v1.29.0...v1.29.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **web:** keep portal source badge history-only so favorites/CI tests stay green ([0d42eb7](https://github.com/dylansalim3/dTVSteams/commit/0d42eb79629e1e94580132f379ecdbb829ecf156))
+
 ## [1.29.0](https://github.com/dylansalim3/dTVSteams/compare/v1.28.0...v1.29.0) (2026-12-05)
 
 
