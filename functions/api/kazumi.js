@@ -1,5 +1,9 @@
 import { handleHlsProxy } from "./duboku.js";
 import { parseGirigiriPlaySources } from "./girigiri.js";
+import {
+  XIFANACG_API_BASES,
+  issueXifanPlaybackData,
+} from "./xifanacg.js";
 
 const JSON_CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -8,14 +12,75 @@ const JSON_CORS_HEADERS = {
   "Cache-Control": "no-store",
 };
 
-function jsonResponse(payload, status = 200) {
+const KAZUMI_MEM_CACHE = new Map();
+const IS_VITEST_RUNTIME = Boolean(
+  typeof process !== "undefined" && process?.env?.VITEST,
+);
+
+function jsonResponse(payload, status = 200, cacheMaxAgeSec = 0) {
+  const headers = {
+    "Content-Type": "application/json; charset=utf-8",
+    ...JSON_CORS_HEADERS,
+  };
+  if (status === 200 && cacheMaxAgeSec > 0) {
+    headers["Cache-Control"] = `public, max-age=${Math.min(120, cacheMaxAgeSec)}, s-maxage=${cacheMaxAgeSec}`;
+  }
   return new Response(JSON.stringify(payload), {
     status,
-    headers: {
-      "Content-Type": "application/json; charset=utf-8",
-      ...JSON_CORS_HEADERS,
-    },
+    headers,
   });
+}
+
+async function withKazumiCache(cacheKey, ttlSec, loader) {
+  if (!IS_VITEST_RUNTIME) {
+    const memHit = KAZUMI_MEM_CACHE.get(cacheKey);
+    if (memHit && memHit.expiresAt > Date.now()) {
+      return jsonResponse(memHit.payload, 200, ttlSec);
+    }
+    try {
+      if (typeof caches !== "undefined" && caches?.default) {
+        const edgeReq = new Request(`https://kazumi-cache.internal/${encodeURIComponent(cacheKey)}`);
+        const edgeHit = await caches.default.match(edgeReq);
+        if (edgeHit) {
+          const payload = await edgeHit.json();
+          if (payload?.ok) {
+            KAZUMI_MEM_CACHE.set(cacheKey, {
+              payload,
+              expiresAt: Date.now() + ttlSec * 1000,
+            });
+            return jsonResponse(payload, 200, ttlSec);
+          }
+        }
+      }
+    } catch {}
+  }
+
+  const payload = await loader();
+  if (!IS_VITEST_RUNTIME && payload?.ok) {
+    if (KAZUMI_MEM_CACHE.size > 160) {
+      const oldestKey = KAZUMI_MEM_CACHE.keys().next().value;
+      if (oldestKey !== undefined) KAZUMI_MEM_CACHE.delete(oldestKey);
+    }
+    KAZUMI_MEM_CACHE.set(cacheKey, {
+      payload,
+      expiresAt: Date.now() + ttlSec * 1000,
+    });
+    try {
+      if (typeof caches !== "undefined" && caches?.default) {
+        const edgeReq = new Request(`https://kazumi-cache.internal/${encodeURIComponent(cacheKey)}`);
+        await caches.default.put(
+          edgeReq,
+          new Response(JSON.stringify(payload), {
+            headers: {
+              "Content-Type": "application/json",
+              "Cache-Control": `public, max-age=${ttlSec}`,
+            },
+          }),
+        );
+      }
+    } catch {}
+  }
+  return jsonResponse(payload, 200, IS_VITEST_RUNTIME ? 0 : ttlSec);
 }
 
 function errorResponse(message, status = 400) {
@@ -236,73 +301,75 @@ function getTodayWeekdayIdUtc8() {
 }
 
 async function handleHome() {
-  const [calendarRes, hotRes, topRes, movieRes] = await Promise.allSettled([
-    fetchBgmJson("/calendar", {}, 9000),
-    postBgmSearch({ sort: "heat", page: 1, limit: 14 }),
-    postBgmSearch({ sort: "rank", page: 1, limit: 14 }),
-    postBgmSearch({ sort: "heat", categoryTag: "剧场版", page: 1, limit: 12 }),
-  ]);
+  return withKazumiCache("kazumi:home", 300, async () => {
+    const [calendarRes, hotRes, topRes, movieRes] = await Promise.allSettled([
+      fetchBgmJson("/calendar", {}, 6500),
+      postBgmSearch({ sort: "heat", page: 1, limit: 14 }),
+      postBgmSearch({ sort: "rank", page: 1, limit: 14 }),
+      postBgmSearch({ sort: "heat", categoryTag: "剧场版", page: 1, limit: 12 }),
+    ]);
 
-  const sections = [];
-  if (calendarRes.status === "fulfilled" && Array.isArray(calendarRes.value)) {
-    const todayId = getTodayWeekdayIdUtc8();
-    const todayGroup =
-      calendarRes.value.find((g) => Number(g?.weekday?.id) === todayId) ||
-      calendarRes.value[0];
-    if (todayGroup && Array.isArray(todayGroup.items) && todayGroup.items.length > 0) {
-      const label = todayGroup.weekday?.cn || "今日";
-      sections.push({
-        title: `今日放送（${label}）`,
-        typeId: "calendar",
-        items: todayGroup.items
-          .map(mapBgmSubjectItem)
-          .filter((item) => item.id && item.title)
-          .slice(0, 14),
-      });
-    }
-    const weekItems = [];
-    const seen = new Set();
-    for (const dayGroup of calendarRes.value) {
-      for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
-        const mapped = mapBgmSubjectItem(rawItem);
-        if (mapped.id && mapped.title && !seen.has(mapped.id)) {
-          seen.add(mapped.id);
-          weekItems.push(mapped);
+    const sections = [];
+    if (calendarRes.status === "fulfilled" && Array.isArray(calendarRes.value)) {
+      const todayId = getTodayWeekdayIdUtc8();
+      const todayGroup =
+        calendarRes.value.find((g) => Number(g?.weekday?.id) === todayId) ||
+        calendarRes.value[0];
+      if (todayGroup && Array.isArray(todayGroup.items) && todayGroup.items.length > 0) {
+        const label = todayGroup.weekday?.cn || "今日";
+        sections.push({
+          title: `今日放送（${label}）`,
+          typeId: "calendar",
+          items: todayGroup.items
+            .map(mapBgmSubjectItem)
+            .filter((item) => item.id && item.title)
+            .slice(0, 14),
+        });
+      }
+      const weekItems = [];
+      const seen = new Set();
+      for (const dayGroup of calendarRes.value) {
+        for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
+          const mapped = mapBgmSubjectItem(rawItem);
+          if (mapped.id && mapped.title && !seen.has(mapped.id)) {
+            seen.add(mapped.id);
+            weekItems.push(mapped);
+          }
         }
       }
+      if (weekItems.length > 0) {
+        sections.push({
+          title: "本週新番時間表",
+          typeId: "calendar",
+          items: weekItems.slice(0, 18),
+        });
+      }
     }
-    if (weekItems.length > 0) {
+
+    if (hotRes.status === "fulfilled" && hotRes.value.items.length > 0) {
       sections.push({
-        title: "本週新番時間表",
-        typeId: "calendar",
-        items: weekItems.slice(0, 18),
+        title: "熱門動畫",
+        typeId: "tv",
+        items: hotRes.value.items,
       });
     }
-  }
+    if (topRes.status === "fulfilled" && topRes.value.items.length > 0) {
+      sections.push({
+        title: "高分經典排行",
+        typeId: "home",
+        items: topRes.value.items,
+      });
+    }
+    if (movieRes.status === "fulfilled" && movieRes.value.items.length > 0) {
+      sections.push({
+        title: "動畫劇場版",
+        typeId: "movie",
+        items: movieRes.value.items,
+      });
+    }
 
-  if (hotRes.status === "fulfilled" && hotRes.value.items.length > 0) {
-    sections.push({
-      title: "熱門動畫",
-      typeId: "tv",
-      items: hotRes.value.items,
-    });
-  }
-  if (topRes.status === "fulfilled" && topRes.value.items.length > 0) {
-    sections.push({
-      title: "高分經典排行",
-      typeId: "home",
-      items: topRes.value.items,
-    });
-  }
-  if (movieRes.status === "fulfilled" && movieRes.value.items.length > 0) {
-    sections.push({
-      title: "動畫劇場版",
-      typeId: "movie",
-      items: movieRes.value.items,
-    });
-  }
-
-  return jsonResponse({ ok: true, sections });
+    return { ok: true, sections };
+  });
 }
 
 async function handleCategory(url) {
@@ -318,51 +385,55 @@ async function handleCategory(url) {
   const tag = String(url.searchParams.get("tag") || "").trim();
   const year = String(url.searchParams.get("year") || "").trim();
   const q = String(url.searchParams.get("q") || "").trim();
-  const filterGroups = buildFilterGroups();
+  const cacheKey = `kazumi:cat:${id}:${page}:${sort}:${tag}:${year}:${q}`;
 
-  if (id === "calendar" && !q && !tag && !year) {
-    const calendar = await fetchBgmJson("/calendar", {}, 9000);
-    const items = [];
-    const seen = new Set();
-    for (const dayGroup of Array.isArray(calendar) ? calendar : []) {
-      const weekdayLabel = dayGroup?.weekday?.cn || "";
-      for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
-        const mapped = mapBgmSubjectItem(rawItem);
-        if (mapped.id && mapped.title && !seen.has(mapped.id)) {
-          seen.add(mapped.id);
-          if (weekdayLabel && !mapped.status) mapped.status = weekdayLabel;
-          items.push(mapped);
+  return withKazumiCache(cacheKey, 240, async () => {
+    const filterGroups = buildFilterGroups();
+
+    if (id === "calendar" && !q && !tag && !year) {
+      const calendar = await fetchBgmJson("/calendar", {}, 6500);
+      const items = [];
+      const seen = new Set();
+      for (const dayGroup of Array.isArray(calendar) ? calendar : []) {
+        const weekdayLabel = dayGroup?.weekday?.cn || "";
+        for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
+          const mapped = mapBgmSubjectItem(rawItem);
+          if (mapped.id && mapped.title && !seen.has(mapped.id)) {
+            seen.add(mapped.id);
+            if (weekdayLabel && !mapped.status) mapped.status = weekdayLabel;
+            items.push(mapped);
+          }
         }
       }
+      return {
+        ok: true,
+        items,
+        currentPage: 1,
+        totalPages: 1,
+        totalCount: items.length,
+        filterGroups,
+      };
     }
-    return jsonResponse({
-      ok: true,
-      items,
-      currentPage: 1,
-      totalPages: 1,
-      totalCount: items.length,
-      filterGroups,
+
+    let categoryTag = "";
+    if (id === "tv") categoryTag = "TV";
+    else if (id === "movie") categoryTag = "剧场版";
+    else if (id === "ova") categoryTag = "OVA";
+
+    const result = await postBgmSearch({
+      keyword: q,
+      sort,
+      tag,
+      categoryTag,
+      year,
+      page,
+      limit: 24,
     });
-  }
-
-  let categoryTag = "";
-  if (id === "tv") categoryTag = "TV";
-  else if (id === "movie") categoryTag = "剧场版";
-  else if (id === "ova") categoryTag = "OVA";
-
-  const result = await postBgmSearch({
-    keyword: q,
-    sort,
-    tag,
-    categoryTag,
-    year,
-    page,
-    limit: 24,
-  });
-  return jsonResponse({
-    ok: true,
-    ...result,
-    filterGroups,
+    return {
+      ok: true,
+      ...result,
+      filterGroups,
+    };
   });
 }
 
@@ -378,13 +449,15 @@ async function handleSearch(url) {
       totalCount: 0,
     });
   }
-  const result = await postBgmSearch({
-    keyword: q,
-    sort: "match",
-    page,
-    limit: 24,
+  return withKazumiCache(`kazumi:search:${q}:${page}`, 180, async () => {
+    const result = await postBgmSearch({
+      keyword: q,
+      sort: "match",
+      page,
+      limit: 24,
+    });
+    return { ok: true, ...result };
   });
-  return jsonResponse({ ok: true, ...result });
 }
 
 function normalizeTitleForMatch(raw) {
@@ -495,141 +568,177 @@ async function fetchKazumiRuleDisplayMap() {
 }
 
 async function queryGirigiriRule(targets) {
-  for (const kw of targets.slice(0, 2)) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    try {
-      const listRes = await fetch(
-        `${GIRIGIRI_API_BASE}/Vod/get_list?vod_name=${encodeURIComponent(kw)}&limit=8&offset=0`,
-        {
-          headers: {
-            "User-Agent": BGM_USER_AGENT,
-            Referer: "https://ani.girigirilove.com/",
+  const kws = targets.slice(0, 2);
+  if (kws.length === 0) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const searchResults = await Promise.allSettled(
+      kws.map(async (kw) => {
+        const listRes = await fetch(
+          `${GIRIGIRI_API_BASE}/Vod/get_list?vod_name=${encodeURIComponent(kw)}&limit=8&offset=0`,
+          {
+            headers: {
+              "User-Agent": BGM_USER_AGENT,
+              Referer: "https://ani.girigirilove.com/",
+            },
+            signal: controller.signal,
           },
-          signal: controller.signal,
-        },
-      );
-      if (!listRes.ok) continue;
-      const listData = await listRes.json();
-      const rows = Array.isArray(listData?.info?.rows) ? listData.info.rows : [];
-      const best = pickBestMatch(rows, (r) => r?.vod_name || "", targets);
-      if (!best?.vod_id) continue;
+        );
+        if (!listRes.ok) return [];
+        const listData = await listRes.json();
+        return Array.isArray(listData?.info?.rows) ? listData.info.rows : [];
+      }),
+    );
+    const allRows = [];
+    const seenVod = new Set();
+    for (const r of searchResults) {
+      if (r.status !== "fulfilled") continue;
+      for (const row of r.value) {
+        const vid = String(row?.vod_id || "");
+        if (vid && seenVod.add(vid)) allRows.push(row);
+      }
+    }
+    const best = pickBestMatch(allRows, (r) => r?.vod_name || "", targets);
+    if (!best?.vod_id) return [];
 
-      const detailRes = await fetch(
-        `${GIRIGIRI_API_BASE}/Vod/get_detail?vod_id=${encodeURIComponent(best.vod_id)}`,
-        {
-          headers: {
-            "User-Agent": BGM_USER_AGENT,
-            Referer: "https://ani.girigirilove.com/",
-          },
-          signal: controller.signal,
+    const detailRes = await fetch(
+      `${GIRIGIRI_API_BASE}/Vod/get_detail?vod_id=${encodeURIComponent(best.vod_id)}`,
+      {
+        headers: {
+          "User-Agent": BGM_USER_AGENT,
+          Referer: "https://ani.girigirilove.com/",
         },
-      );
-      if (!detailRes.ok) continue;
-      const detailData = await detailRes.json();
-      const info = detailData?.info;
-      if (!info) continue;
-      const parsedGroups = parseGirigiriPlaySources(
-        String(best.vod_id),
-        info.vod_play_from,
-        info.vod_play_url,
-      );
-      const groups = [];
-      for (const pl of parsedGroups) {
-        const lineName = String(pl?.name || "GiriGiri").trim();
-        const episodes = [];
-        for (const ep of Array.isArray(pl?.episodes) ? pl.episodes : []) {
-          const epUrl = String(ep?.playPath || "").trim();
-          const epName = String(ep?.label || "").trim();
-          if (epUrl && (epUrl.startsWith("http://") || epUrl.startsWith("https://"))) {
-            episodes.push({
-              label: epName || `第${episodes.length + 1}話`,
-              playPath: epUrl,
-            });
-          }
-        }
-        if (episodes.length > 0) {
-          groups.push({
-            name: `[GiriGiri] ${lineName}`,
-            episodes,
+        signal: controller.signal,
+      },
+    );
+    if (!detailRes.ok) return [];
+    const detailData = await detailRes.json();
+    const info = detailData?.info;
+    if (!info) return [];
+    const parsedGroups = parseGirigiriPlaySources(
+      String(best.vod_id),
+      info.vod_play_from,
+      info.vod_play_url,
+    );
+    const groups = [];
+    for (const pl of parsedGroups) {
+      const lineName = String(pl?.name || "GiriGiri").trim();
+      const episodes = [];
+      for (const ep of Array.isArray(pl?.episodes) ? pl.episodes : []) {
+        const epUrl = String(ep?.playPath || "").trim();
+        const epName = String(ep?.label || "").trim();
+        if (epUrl && (epUrl.startsWith("http://") || epUrl.startsWith("https://"))) {
+          episodes.push({
+            label: epName || `第${episodes.length + 1}話`,
+            playPath: epUrl,
           });
         }
       }
-      if (groups.length > 0) return groups;
+      if (episodes.length > 0) {
+        groups.push({
+          name: `[GiriGiri] ${lineName}`,
+          episodes,
+        });
+      }
+    }
+    return groups;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function postXifanRuleRpc(fnName, body, signal) {
+  for (const base of XIFANACG_API_BASES) {
+    try {
+      const res = await fetch(`${base}/rest/v1/rpc/${fnName}`, {
+        method: "POST",
+        headers: buildXifanHeaders(),
+        body: JSON.stringify(body),
+        signal,
+      });
+      if (res.status === 429 || !res.ok) continue;
+      return await res.json();
     } catch {
-      // ignore failed keyword attempt
-    } finally {
-      clearTimeout(timer);
+      if (signal?.aborted) break;
     }
   }
-  return [];
+  return null;
 }
 
 async function queryXifanRule(targets) {
-  for (const kw of targets.slice(0, 2)) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 6500);
-    try {
-      const searchRes = await fetch(`${XIFAN_API_BASE}/rest/v1/rpc/search_animes`, {
-        method: "POST",
-        headers: buildXifanHeaders(),
-        body: JSON.stringify({
-          search_term: kw,
-          page_number: 1,
-          items_per_page: 8,
-          sort_by: "view_count",
-          sort_order: "desc",
-        }),
-        signal: controller.signal,
-      });
-      if (!searchRes.ok) continue;
-      const rows = await searchRes.json();
-      const best = pickBestMatch(
-        Array.isArray(rows) ? rows : [],
-        (r) => r?.title || r?.title_original || "",
-        targets,
-      );
-      if (!best?.id) continue;
-
-      const detailRes = await fetch(`${XIFAN_API_BASE}/rest/v1/rpc/get_anime_detail`, {
-        method: "POST",
-        headers: buildXifanHeaders(),
-        body: JSON.stringify({ p_id: Number(best.id) }),
-        signal: controller.signal,
-      });
-      if (!detailRes.ok) continue;
-      const detail = await detailRes.json();
-      const sources = Array.isArray(detail?.sources) ? detail.sources : [];
-      const groups = [];
-      for (const src of sources) {
-        const srcId = src?.id;
-        const srcName = String(src?.name || src?.code || "稀飯").trim();
-        const eps = [];
-        for (const ep of Array.isArray(src?.episodes) ? src.episodes : []) {
-          if (!ep?.id || !srcId) continue;
-          const label =
-            String(ep?.title || "").trim() ||
-            (ep?.episode_number ? `第${ep.episode_number}話` : `第${eps.length + 1}話`);
-          eps.push({
-            label,
-            playPath: `xifan:${ep.id}:${srcId}`,
-          });
-        }
-        if (eps.length > 0) {
-          groups.push({
-            name: `[稀飯動漫] ${srcName}`,
-            episodes: eps,
-          });
-        }
+  const kws = targets.slice(0, 2);
+  if (kws.length === 0) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3500);
+  try {
+    const searchResults = await Promise.allSettled(
+      kws.map((kw) =>
+        postXifanRuleRpc(
+          "search_animes",
+          {
+            search_term: kw,
+            page_number: 1,
+            items_per_page: 8,
+            sort_by: "view_count",
+            sort_order: "desc",
+          },
+          controller.signal,
+        ),
+      ),
+    );
+    const allRows = [];
+    const seenIds = new Set();
+    for (const r of searchResults) {
+      if (r.status !== "fulfilled" || !Array.isArray(r.value)) continue;
+      for (const row of r.value) {
+        const id = String(row?.id || "");
+        if (id && seenIds.add(id)) allRows.push(row);
       }
-      if (groups.length > 0) return groups;
-    } catch {
-      // ignore failed keyword attempt
-    } finally {
-      clearTimeout(timer);
     }
+    const best = pickBestMatch(
+      allRows,
+      (r) => r?.title || r?.title_original || "",
+      targets,
+    );
+    if (!best?.id) return [];
+
+    const detail = await postXifanRuleRpc(
+      "get_anime_detail",
+      { p_id: Number(best.id) },
+      controller.signal,
+    );
+    const sources = Array.isArray(detail?.sources) ? detail.sources : [];
+    const groups = [];
+    for (const src of sources) {
+      const srcId = src?.id;
+      const srcName = String(src?.name || src?.code || "稀飯").trim();
+      const eps = [];
+      for (const ep of Array.isArray(src?.episodes) ? src.episodes : []) {
+        if (!ep?.id || !srcId) continue;
+        const label =
+          String(ep?.title || "").trim() ||
+          (ep?.episode_number ? `第${ep.episode_number}話` : `第${eps.length + 1}話`);
+        eps.push({
+          label,
+          playPath: `xifan:${ep.id}:${srcId}`,
+        });
+      }
+      if (eps.length > 0) {
+        groups.push({
+          name: `[稀飯動漫] ${srcName}`,
+          episodes: eps,
+        });
+      }
+    }
+    return groups;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
   }
-  return [];
 }
 
 function parseMoonciHtml(html) {
@@ -673,44 +782,55 @@ function parseMoonciHtml(html) {
 }
 
 async function queryMoonciRule(targets) {
-  for (const kw of targets.slice(0, 2)) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5500);
-    try {
-      const suggestRes = await fetch(
-        `${MOONCI_BASE}/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(kw)}`,
-        {
-          headers: {
-            "User-Agent": BGM_USER_AGENT,
-            Referer: `${MOONCI_BASE}/`,
+  const kws = targets.slice(0, 2);
+  if (kws.length === 0) return [];
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3200);
+  try {
+    const searchResults = await Promise.allSettled(
+      kws.map(async (kw) => {
+        const suggestRes = await fetch(
+          `${MOONCI_BASE}/index.php/ajax/suggest?mid=1&wd=${encodeURIComponent(kw)}`,
+          {
+            headers: {
+              "User-Agent": BGM_USER_AGENT,
+              Referer: `${MOONCI_BASE}/`,
+            },
+            signal: controller.signal,
           },
-          signal: controller.signal,
-        },
-      );
-      if (!suggestRes.ok) continue;
-      const suggestData = await suggestRes.json();
-      const rows = Array.isArray(suggestData?.list) ? suggestData.list : [];
-      const best = pickBestMatch(rows, (r) => r?.name || "", targets);
-      if (!best?.id) continue;
-
-      const htmlRes = await fetch(`${MOONCI_BASE}/anime/${encodeURIComponent(best.id)}.html`, {
-        headers: {
-          "User-Agent": BGM_USER_AGENT,
-          Referer: `${MOONCI_BASE}/`,
-        },
-        signal: controller.signal,
-      });
-      if (!htmlRes.ok) continue;
-      const html = await htmlRes.text();
-      const groups = parseMoonciHtml(html);
-      if (groups.length > 0) return groups;
-    } catch {
-      // ignore failed attempt
-    } finally {
-      clearTimeout(timer);
+        );
+        if (!suggestRes.ok) return [];
+        const suggestData = await suggestRes.json();
+        return Array.isArray(suggestData?.list) ? suggestData.list : [];
+      }),
+    );
+    const allRows = [];
+    const seen = new Set();
+    for (const r of searchResults) {
+      if (r.status !== "fulfilled") continue;
+      for (const row of r.value) {
+        const rid = String(row?.id || "");
+        if (rid && seen.add(rid)) allRows.push(row);
+      }
     }
+    const best = pickBestMatch(allRows, (r) => r?.name || "", targets);
+    if (!best?.id) return [];
+
+    const htmlRes = await fetch(`${MOONCI_BASE}/anime/${encodeURIComponent(best.id)}.html`, {
+      headers: {
+        "User-Agent": BGM_USER_AGENT,
+        Referer: `${MOONCI_BASE}/`,
+      },
+      signal: controller.signal,
+    });
+    if (!htmlRes.ok) return [];
+    const html = await htmlRes.text();
+    return parseMoonciHtml(html);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
   }
-  return [];
 }
 
 function extractBgmInfoboxValue(infobox, keys) {
@@ -733,111 +853,79 @@ async function handleDetail(url) {
   const id = String(url.searchParams.get("id") || "").trim();
   if (!id) return errorResponse("Missing id parameter", 400);
 
-  const [subject, relatedRaw] = await Promise.all([
-    fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}`),
-    fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}/subjects`).catch(() => []),
-  ]);
+  return withKazumiCache(`kazumi:detail:${id}`, 300, async () => {
+    const [subject, relatedRaw] = await Promise.all([
+      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}`),
+      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}/subjects`).catch(() => []),
+    ]);
 
-  const targets = buildSearchTitleVariants(subject);
-  const [, giriGroups, xifanGroups, moonciGroups] = await Promise.all([
-    fetchKazumiRuleDisplayMap(),
-    queryGirigiriRule(targets).catch(() => []),
-    queryXifanRule(targets).catch(() => []),
-    queryMoonciRule(targets).catch(() => []),
-  ]);
+    const targets = buildSearchTitleVariants(subject);
+    const [giriGroups, xifanGroups, moonciGroups] = await Promise.all([
+      queryGirigiriRule(targets).catch(() => []),
+      queryXifanRule(targets).catch(() => []),
+      queryMoonciRule(targets).catch(() => []),
+    ]);
 
-  const sourceGroups = [...giriGroups, ...xifanGroups, ...moonciGroups];
-  const images = subject?.images || {};
-  const yearMatch = String(subject?.date || "").match(/^(\d{4})/);
-  const scoreVal = Number(subject?.rating?.score || 0);
-  const tags = Array.isArray(subject?.tags)
-    ? subject.tags
-        .slice(0, 4)
-        .map((t) => String(t?.name || "").trim())
-        .filter(Boolean)
-        .join(" / ")
-    : "";
+    const sourceGroups = [...giriGroups, ...xifanGroups, ...moonciGroups];
+    const images = subject?.images || {};
+    const yearMatch = String(subject?.date || "").match(/^(\d{4})/);
+    const scoreVal = Number(subject?.rating?.score || 0);
+    const tags = Array.isArray(subject?.tags)
+      ? subject.tags
+          .slice(0, 4)
+          .map((t) => String(t?.name || "").trim())
+          .filter(Boolean)
+          .join(" / ")
+      : "";
 
-  const relatedItems = [];
-  const seenRel = new Set([String(id)]);
-  for (const rel of Array.isArray(relatedRaw) ? relatedRaw : []) {
-    if (Number(rel?.type) !== 2) continue;
-    const mapped = mapBgmSubjectItem(rel);
-    if (mapped.id && mapped.title && !seenRel.has(mapped.id)) {
-      seenRel.add(mapped.id);
-      if (rel?.relation) mapped.status = String(rel.relation);
-      relatedItems.push(mapped);
+    const relatedItems = [];
+    const seenRel = new Set([String(id)]);
+    for (const rel of Array.isArray(relatedRaw) ? relatedRaw : []) {
+      if (Number(rel?.type) !== 2) continue;
+      const mapped = mapBgmSubjectItem(rel);
+      if (mapped.id && mapped.title && !seenRel.has(mapped.id)) {
+        seenRel.add(mapped.id);
+        if (rel?.relation) mapped.status = String(rel.relation);
+        relatedItems.push(mapped);
+      }
     }
-  }
 
-  return jsonResponse({
-    ok: true,
-    detail: {
-      id: String(subject?.id || id),
-      title: String(subject?.name_cn || subject?.name || "").trim(),
-      posterUrl: upgradePosterUrl(
-        images.large || images.common || images.medium || images.small || "",
-      ),
-      score: scoreVal > 0 ? scoreVal.toFixed(1) : "",
-      categoryName: tags || String(subject?.platform || "動畫"),
-      region: "日本",
-      year: yearMatch ? yearMatch[1] : "",
-      updatedAt: String(subject?.date || ""),
-      actors: extractBgmInfoboxValue(subject?.infobox, ["别名", "配音", "主演"]),
-      director: extractBgmInfoboxValue(subject?.infobox, ["导演", "监督", "动画制作"]),
-      overview: stripHtml(subject?.summary || ""),
-      sourceGroups,
-      relatedTitle: "相關動畫",
-      relatedItems: relatedItems.slice(0, 12),
-    },
+    return {
+      ok: true,
+      detail: {
+        id: String(subject?.id || id),
+        title: String(subject?.name_cn || subject?.name || "").trim(),
+        posterUrl: upgradePosterUrl(
+          images.large || images.common || images.medium || images.small || "",
+        ),
+        score: scoreVal > 0 ? scoreVal.toFixed(1) : "",
+        categoryName: tags || String(subject?.platform || "動畫"),
+        region: "日本",
+        year: yearMatch ? yearMatch[1] : "",
+        updatedAt: String(subject?.date || ""),
+        actors: extractBgmInfoboxValue(subject?.infobox, ["别名", "配音", "主演"]),
+        director: extractBgmInfoboxValue(subject?.infobox, ["导演", "监督", "动画制作"]),
+        overview: stripHtml(subject?.summary || ""),
+        sourceGroups,
+        relatedTitle: "相關動畫",
+        relatedItems: relatedItems.slice(0, 12),
+      },
+    };
   });
 }
 
 async function resolveXifanPlayback(episodeId, sourceId) {
-  const res = await fetch(`${XIFAN_API_BASE}/functions/v1/issue-web-playback`, {
-    method: "POST",
-    headers: buildXifanHeaders(),
-    body: JSON.stringify({
-      action: "fallback",
-      episode_id: Number(episodeId),
-      source_id: Number(sourceId),
-    }),
-  });
-  if (res.status === 429) {
-    throw new Error("稀飯動漫暫時限流，請切換 [GiriGiri] 線路播放");
+  try {
+    return await issueXifanPlaybackData(episodeId, sourceId, "/api/kazumi");
+  } catch (err) {
+    if (err?.status === 429) {
+      throw Object.assign(
+        new Error("稀飯動漫暫時限流，請切換 [GiriGiri] 線路播放"),
+        { status: 429 },
+      );
+    }
+    throw err;
   }
-  if (!res.ok) {
-    throw new Error(`Xifan playback HTTP ${res.status}`);
-  }
-  const data = await res.json();
-  const streamUrl = String(data?.url || "").trim();
-  if (!streamUrl) {
-    throw new Error("未取得稀飯動漫播放地址");
-  }
-  const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
-  const proxyAction = isHls ? "hls" : "stream";
-  const lines = Array.isArray(data?.candidates)
-    ? data.candidates
-        .filter((c) => c?.url)
-        .map((c) => {
-          const candUrl = String(c.url).trim();
-          const candIsHls = /\.m3u8(\?|$)/i.test(candUrl);
-          return {
-            site: String(c.source_code || "xifan"),
-            label: String(c.source_name || "稀飯路線"),
-            streamUrl: candUrl,
-            proxyUrl: `/api/kazumi?action=${candIsHls ? "hls" : "stream"}&url=${encodeURIComponent(candUrl)}&ref=${encodeURIComponent("https://next.xifanacg.com/")}`,
-          };
-        })
-    : [];
-  return {
-    ok: true,
-    streamUrl,
-    proxyUrl: `/api/kazumi?action=${proxyAction}&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent("https://next.xifanacg.com/")}`,
-    referer: "https://next.xifanacg.com/",
-    isHls,
-    lines,
-  };
 }
 
 function decodePlayerUrl(rawUrl, encrypt) {
@@ -974,6 +1062,6 @@ export async function onRequestGet({ request }) {
     if (action === "play") return await handlePlay(url);
     return errorResponse("Invalid action parameter", 400);
   } catch (error) {
-    return errorResponse(error?.message || "Kazumi proxy error", 502);
+    return errorResponse(error?.message || "Kazumi proxy error", error?.status || 502);
   }
 }

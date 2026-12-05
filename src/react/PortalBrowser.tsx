@@ -261,6 +261,128 @@ const HUARENOK_SORT_OPTIONS = [
   { label: "評分", value: "score" },
 ];
 
+const XIFANACG_WEB_API_BASES = [
+  "https://api.xifanacg.com",
+  "https://supa.xifanacg.com",
+  "https://api2.xifandm.net",
+  "https://rzmsnqblptbceicadbyd.galentwww.cn",
+];
+const XIFANACG_WEB_ANON_KEY = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA";
+const xifanWebPlayCache = new Map<
+  string,
+  {
+    data: Record<string, unknown>;
+    expiresAt: number;
+  }
+>();
+const xifanWebBaseCooldownUntil = new Map<string, number>();
+
+function buildXifanWebPayload(
+  data: Record<string, unknown>,
+  proxyEndpoint: string,
+): Record<string, unknown> | null {
+  const streamUrl = String(data.url || "").trim();
+  if (!streamUrl) return null;
+  const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
+  const referer = streamUrl.includes("moedot.net") ? "" : "https://next.xifanacg.com/";
+  const proxyAction = isHls ? "hls" : "stream";
+  const rawCands = Array.isArray(data.candidates) ? data.candidates : [];
+  const lines = rawCands
+    .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === "object" && (c as Record<string, unknown>).url))
+    .map((c) => {
+      const candUrl = String(c.url || "").trim();
+      const candHls = /\.m3u8(\?|$)/i.test(candUrl);
+      const candRef = candUrl.includes("moedot.net") ? "" : "https://next.xifanacg.com/";
+      return {
+        site: String(c.source_code || "xifan"),
+        label: String(c.source_name || "稀飯路線"),
+        streamUrl: candUrl,
+        proxyUrl: `${proxyEndpoint}?action=${candHls ? "hls" : "stream"}&url=${encodeURIComponent(candUrl)}&ref=${encodeURIComponent(candRef)}`,
+      };
+    });
+  return {
+    ok: true,
+    streamUrl,
+    proxyUrl: `${proxyEndpoint}?action=${proxyAction}&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`,
+    referer,
+    isHls,
+    lines,
+  };
+}
+
+async function resolveXifanWebDirect(
+  rawPath: string,
+  proxyEndpoint: string,
+): Promise<Record<string, unknown> | null> {
+  const clean = rawPath.startsWith("xifan:") ? rawPath.slice(6) : rawPath;
+  const [epStr, srcStr] = clean.split(":");
+  const epId = Number(epStr);
+  const srcId = Number(srcStr);
+  if (!Number.isInteger(epId) || !Number.isInteger(srcId) || epId <= 0 || srcId <= 0) {
+    return null;
+  }
+  const cacheKey = `${epId}:${srcId}`;
+  const cached = xifanWebPlayCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return buildXifanWebPayload(cached.data, proxyEndpoint);
+  }
+
+  const now = Date.now();
+  const ready: string[] = [];
+  const cooling: string[] = [];
+  for (const base of XIFANACG_WEB_API_BASES) {
+    if ((xifanWebBaseCooldownUntil.get(base) || 0) <= now) {
+      ready.push(base);
+    } else {
+      cooling.push(base);
+    }
+  }
+  for (const base of ready.concat(cooling)) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+    try {
+      const res = await fetch(`${base}/functions/v1/issue-web-playback`, {
+        method: "POST",
+        headers: {
+          apikey: XIFANACG_WEB_ANON_KEY,
+          Authorization: `Bearer ${XIFANACG_WEB_ANON_KEY}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          action: "fallback",
+          episode_id: epId,
+          source_id: srcId,
+        }),
+        signal: controller?.signal,
+      });
+      if (res.status === 429) {
+        let retrySec = 60;
+        try {
+          const errJson = (await res.json()) as { retry_after?: number };
+          if (errJson?.retry_after) retrySec = Number(errJson.retry_after) || 60;
+        } catch {}
+        xifanWebBaseCooldownUntil.set(base, Date.now() + Math.min(180_000, retrySec * 1000));
+        continue;
+      }
+      if (!res.ok) continue;
+      const json = (await res.json()) as Record<string, unknown>;
+      const streamUrl = String(json?.url || "").trim();
+      if (!streamUrl) continue;
+      const expRaw = Number(json?.expires_at || 0);
+      const expMs = Number.isFinite(expRaw) && expRaw > 0 ? expRaw * 1000 : 0;
+      const ttlMs = expMs > Date.now() + 30_000 ? Math.min(3_600_000, expMs - Date.now() - 30_000) : 10 * 60 * 1000;
+      xifanWebPlayCache.set(cacheKey, { data: json, expiresAt: Date.now() + ttlMs });
+      return buildXifanWebPayload(json, proxyEndpoint);
+    } catch {
+      continue;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
 export interface PortalVodNavigationTarget {
   vodId: string;
   partIndex?: number;
@@ -1072,9 +1194,15 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               : playRes.streamUrl;
           setResolvedStreamUrl(url);
         } else {
-          const data = await fetchJson(
-            `/api/${mode}?action=play&path=${encodeURIComponent(effectiveEpPath)}`,
-          );
+          const isXifanPlayback = isXifanacg || (isKazumi && effectiveEpPath.startsWith("xifan:"));
+          const directData = isXifanPlayback
+            ? await resolveXifanWebDirect(effectiveEpPath, `/api/${mode}`)
+            : null;
+          const data =
+            directData ||
+            (await fetchJson(
+              `/api/${mode}?action=play&path=${encodeURIComponent(effectiveEpPath)}`,
+            ));
           if (playRequestSeqRef.current !== reqId) return;
           // kkys20's default 4K line is APP-only (no stream). Auto-advance to the
           // next source group so playback starts fast instead of stalling. The
@@ -1092,8 +1220,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             }
             throw new Error(data.error || "此影片所有線路目前無法播放");
           }
-          // Xiaobao, Nunuyy, HuarenOK and KKYS20 CDNs support direct browser CORS (ACAO=*) while keeping
-          // same-origin /api/<mode>?action=hls proxy as fallback; Kubb & Duboku proxy first.
+          // Xiaobao, Nunuyy, HuarenOK, KKYS20 and Duboku multi-line CDNs support
+          // direct browser CORS (ACAO=*), so prefer direct playback and keep the
+          // same-origin /api/<mode>?action=hls proxy as fallback; Kubb proxies first.
           const rawLines: Array<{
             site: string;
             label: string;
@@ -1101,11 +1230,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             proxyUrl?: string;
             playPath?: string;
           }> = Array.isArray(data.lines) ? data.lines : [];
-          setNunuyyLines(isNunuyy || isHuarenok ? rawLines : []);
+          const canUseMultiLines = isNunuyy || isHuarenok || isDuboku;
+          setNunuyyLines(canUseMultiLines ? rawLines : []);
 
           let chosenIdx = 0;
           const forcedIdx =
-            (isNunuyy || isHuarenok) && preferredLineSite
+            canUseMultiLines && preferredLineSite
               ? rawLines.findIndex((l) => l.site === preferredLineSite)
               : -1;
           if (forcedIdx >= 0) {
@@ -1136,16 +1266,22 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           }
           setActiveNunuyyLineIdx(chosenIdx);
 
-          const chosenLine = isNunuyy && rawLines[chosenIdx] ? rawLines[chosenIdx] : null;
+          const chosenLine = canUseMultiLines && rawLines[chosenIdx] ? rawLines[chosenIdx] : null;
           const backupLine =
-            isNunuyy && rawLines.length > 1
+            canUseMultiLines && rawLines.length > 1
               ? rawLines.find((_, idx) => idx !== chosenIdx) || null
               : null;
 
           const effectiveStreamUrl = chosenLine?.streamUrl || data.streamUrl || "";
           const effectiveProxyUrl = chosenLine?.proxyUrl || data.proxyUrl || data.fallbackStreamUrl || "";
           const preferDirect =
-            (isXiaobao || isNunuyy || isHuarenok || isKkys20 || isGirigiri || ((isKazumi || isXifanacg) && data.isHls !== false)) &&
+            (isXiaobao ||
+              isNunuyy ||
+              isHuarenok ||
+              isKkys20 ||
+              isGirigiri ||
+              data.preferDirect === true ||
+              ((isKazumi || isXifanacg) && data.isHls !== false)) &&
             typeof effectiveStreamUrl === "string" &&
             effectiveStreamUrl.startsWith("http");
           const primary = preferDirect
@@ -1784,7 +1920,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             nextLine.site,
                             nextLine.playPath,
                           );
-                        } else if (isNunuyy && nunuyyLines.length > 1) {
+                        } else if ((isNunuyy || isDuboku) && nunuyyLines.length > 1) {
                           const nextIdx = (activeNunuyyLineIdx + 1) % nunuyyLines.length;
                           const nextLine = nunuyyLines[nextIdx];
                           setActiveNunuyyLineIdx(nextIdx);
@@ -1859,7 +1995,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             groupIdx: selectedGroupIdx,
                             epIdx: nextEpIdx,
                             line:
-                              (isNunuyy || isHuarenok) && nunuyyLines[activeNunuyyLineIdx]?.site
+                            (isNunuyy || isHuarenok || isDuboku) && nunuyyLines[activeNunuyyLineIdx]?.site
                                 ? nunuyyLines[activeNunuyyLineIdx].site
                                 : undefined,
                             replace: true,
@@ -1868,7 +2004,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             selectedDetail,
                             selectedGroupIdx,
                             nextEpIdx,
-                            (isNunuyy || isHuarenok) && nunuyyLines[activeNunuyyLineIdx]?.site
+                            (isNunuyy || isHuarenok || isDuboku) && nunuyyLines[activeNunuyyLineIdx]?.site
                               ? nunuyyLines[activeNunuyyLineIdx].site
                               : undefined,
                           );
@@ -1936,7 +2072,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         {grp.name} ({grp.episodes.length})
                       </button>
                     ))}
-                    {(isNunuyy || isHuarenok) && nunuyyLines.length > 1 &&
+                    {(isNunuyy || isHuarenok || isDuboku) && nunuyyLines.length > 1 &&
                       nunuyyLines.map((line, lIdx) => (
                         <button
                           key={`${line.site}-${lIdx}`}

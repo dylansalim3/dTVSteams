@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "dtvsteams"
-version = "1.25.0"
+version = "1.26.0"
 dependencies = [
  "axum",
  "bytes",

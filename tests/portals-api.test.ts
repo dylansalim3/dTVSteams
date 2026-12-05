@@ -908,6 +908,64 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     const playJson = await playRes.json();
     expect(playJson.ok).toBe(true);
     expect(playJson.isHls).toBe(false);
+    expect(playJson.referer).toBe("");
     expect(playJson.proxyUrl).toContain("/api/xifanacg?action=stream");
+  });
+
+  it("rotates XifanACG playback mirrors on HTTP 429 and strips Referer for moedot.net streams", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.startsWith("https://api.xifanacg.com/functions/v1/issue-web-playback")) {
+          return new Response(
+            JSON.stringify({ ok: false, error: "rate_limited", retry_after: 120 }),
+            { status: 429 },
+          );
+        }
+        if (u.startsWith("https://supa.xifanacg.com/functions/v1/issue-web-playback")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              url: "https://apn.moedot.net/d/wo/2610/TEST01.mp4?sign=ok",
+              expires_at: Math.floor(Date.now() / 1000) + 1800,
+              candidates: [],
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.startsWith("https://apn.moedot.net/")) {
+          const headers = new Headers(init?.headers);
+          if (headers.get("Referer")) {
+            return new Response("referer rejected", { status: 400 });
+          }
+          return new Response(new Uint8Array([0, 1, 2, 3]), {
+            status: 206,
+            headers: {
+              "Content-Type": "video/mp4",
+              "Content-Range": "bytes 0-3/4",
+            },
+          });
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    const playRes = await xifanacgGet({
+      request: new Request("https://dtvsteams.pages.dev/api/xifanacg?action=play&path=99887%3A4"),
+    });
+    const playJson = await playRes.json();
+    expect(playRes.status).toBe(200);
+    expect(playJson.ok).toBe(true);
+    expect(playJson.referer).toBe("");
+    expect(playJson.streamUrl).toContain("apn.moedot.net");
+
+    const streamRes = await xifanacgGet({
+      request: new Request(
+        `https://dtvsteams.pages.dev${playJson.proxyUrl}`,
+        { headers: { Range: "bytes=0-3" } },
+      ),
+    });
+    expect(streamRes.status).toBe(206);
   });
 });

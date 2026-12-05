@@ -709,6 +709,59 @@ function jsUnescape(input) {
   }
 }
 
+// Rank dbkk.cc multi-line streams so we pick a fast CDN instead of the first.
+// Known-slow / broken mirrors get a high (worst) rank.
+function dubokuCdnRank(url) {
+  const u = String(url || "").toLowerCase();
+  if (
+    u.includes("qqqrst") ||
+    u.includes("iqiyi.qqqrst") ||
+    u.includes("1080pzy") ||
+    u.includes("ijycnd") ||
+    u.includes("suonizy") ||
+    u.includes("play.jisuzyv")
+  ) {
+    return 250;
+  }
+  if (u.includes("lzcdn") || u.includes("cdnlz")) return 10;
+  if (u.includes("fengbao")) return 20;
+  if (u.includes("gsuus")) return 30;
+  if (u.includes("ffzy") || u.includes("feifei")) return 40;
+  if (u.includes("bfvvs")) return 50;
+  if (u.includes("modujx")) return 80;
+  return 100;
+}
+
+// Extract ALL dbkk.cc /dbkp/{id}/{ep} stream buttons, sorted best-CDN-first.
+export function parseDubokuPlayStreamLines(html) {
+  const streams = [];
+  const seen = new Set();
+  const anchorRegex = /<a\b([^>]*\burl\s*=[^>]*)>([\s\S]*?)<\/a>/gi;
+  let m;
+  while ((m = anchorRegex.exec(html)) !== null) {
+    const rawUrl = getAttr(`<a ${m[1]}>`, "url");
+    if (!rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) continue;
+    if (seen.has(rawUrl)) continue;
+    seen.add(rawUrl);
+    const label = stripTags(m[2]) || rawUrl;
+    const isHls = rawUrl.toLowerCase().includes(".m3u8");
+    streams.push({
+      site: label,
+      label,
+      url: rawUrl,
+      isHls,
+      rank: dubokuCdnRank(rawUrl) + (isHls ? 0 : 40),
+      canto: label.includes("粤") || label.includes("粵"),
+    });
+  }
+  // Prefer Cantonese (粤/粵) tracks first, then fastest CDN.
+  streams.sort((a, b) => {
+    if (a.canto !== b.canto) return a.canto ? -1 : 1;
+    return a.rank - b.rank;
+  });
+  return streams;
+}
+
 export function parseDubokuPlayStreamUrl(html) {
   const playerMatch =
     html.match(/var\s+player_data\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/i) ||
@@ -730,27 +783,9 @@ export function parseDubokuPlayStreamUrl(html) {
     } catch {}
   }
 
-  // Fallback: dbkk.cc /dbkp/{id}/{ep} stream buttons (`a[url]`)
-  const streams = [];
-  const seen = new Set();
-  const anchorRegex = /<a\b([^>]*\burl\s*=[^>]*)>([\s\S]*?)<\/a>/gi;
-  let m;
-  while ((m = anchorRegex.exec(html)) !== null) {
-    const rawUrl = getAttr(`<a ${m[1]}>`, "url");
-    if (!rawUrl || (!rawUrl.startsWith("http://") && !rawUrl.startsWith("https://"))) continue;
-    if (seen.has(rawUrl)) continue;
-    seen.add(rawUrl);
-    streams.push({ label: stripTags(m[2]), url: rawUrl });
-  }
-  if (streams.length > 0) {
-    const canto = streams.find(
-      (s) => (s.label.includes("粤") || s.label.includes("粵")) && s.url.toLowerCase().includes(".m3u8"),
-    );
-    if (canto) return canto.url;
-    const anyHls = streams.find((s) => s.url.toLowerCase().includes(".m3u8"));
-    return anyHls ? anyHls.url : streams[0].url;
-  }
-  return null;
+  // Fallback: dbkk.cc /dbkp/{id}/{ep} stream buttons (`a[url]`), ranked.
+  const streams = parseDubokuPlayStreamLines(html);
+  return streams.length > 0 ? streams[0].url : null;
 }
 
 function extractDbkpPath(html) {
@@ -783,7 +818,8 @@ function mergeVodLists(primaryItems, secondaryItems) {
 export async function handleHlsProxy(request, proxyEndpointPath, defaultReferer) {
   const reqUrl = new URL(request.url);
   const targetRaw = reqUrl.searchParams.get("url") || "";
-  const referer = reqUrl.searchParams.get("ref") || defaultReferer;
+  const hasExplicitRef = reqUrl.searchParams.has("ref");
+  const referer = hasExplicitRef ? reqUrl.searchParams.get("ref") || "" : defaultReferer;
   if (!targetRaw) {
     return jsonResponse({ error: "Missing url parameter" }, 400);
   }
@@ -802,7 +838,7 @@ export async function handleHlsProxy(request, proxyEndpointPath, defaultReferer)
       "User-Agent": DEFAULT_HEADERS["User-Agent"],
       Accept: "*/*",
     });
-    if (mode !== "bare") {
+    if (mode !== "bare" && referer) {
       hdrs.set("Referer", referer);
       if (mode === "with-origin" && referer.includes("kubb.tv")) {
         try {
@@ -817,17 +853,24 @@ export async function handleHlsProxy(request, proxyEndpointPath, defaultReferer)
     return hdrs;
   };
 
+  const preferBareFirst = !referer || targetUrl.hostname.endsWith("moedot.net");
   let upstreamRes = await fetch(targetUrl.toString(), {
-    headers: buildUpstreamHeaders("with-origin"),
+    headers: buildUpstreamHeaders(preferBareFirst ? "bare" : "with-origin"),
     redirect: "follow",
   });
-  if (upstreamRes.status === 403 || upstreamRes.status === 520) {
+  if (
+    !preferBareFirst &&
+    (upstreamRes.status === 400 || upstreamRes.status === 403 || upstreamRes.status === 520)
+  ) {
     upstreamRes = await fetch(targetUrl.toString(), {
       headers: buildUpstreamHeaders("no-origin"),
       redirect: "follow",
     });
   }
-  if (upstreamRes.status === 403 || upstreamRes.status === 520) {
+  if (
+    !preferBareFirst &&
+    (upstreamRes.status === 400 || upstreamRes.status === 403 || upstreamRes.status === 520)
+  ) {
     upstreamRes = await fetch(targetUrl.toString(), {
       headers: buildUpstreamHeaders("bare"),
       redirect: "follow",
@@ -1042,13 +1085,18 @@ export async function onRequestGet({ request }) {
       const res = await fetch(url, { headers: headersForUrl(url) });
       if (!res.ok) return jsonResponse({ error: `Duboku play HTTP ${res.status}` }, 502);
       const body = await res.text();
+      let rankedLines = parseDubokuPlayStreamLines(body);
       let streamUrl = parseDubokuPlayStreamUrl(body);
       if (!streamUrl) {
         const dbkpPath = extractDbkpPath(body);
         if (dbkpPath) {
           const dbkpUrl = `${DBKK_BASE}${dbkpPath}`;
           const dbkpRes = await fetch(dbkpUrl, { headers: headersForUrl(dbkpUrl) });
-          if (dbkpRes.ok) streamUrl = parseDubokuPlayStreamUrl(await dbkpRes.text());
+          if (dbkpRes.ok) {
+            const dbkpBody = await dbkpRes.text();
+            rankedLines = parseDubokuPlayStreamLines(dbkpBody);
+            streamUrl = parseDubokuPlayStreamUrl(dbkpBody);
+          }
         }
       }
       if (!streamUrl) {
@@ -1056,10 +1104,29 @@ export async function onRequestGet({ request }) {
       }
       const referer = url.includes("dbkk.cc") ? `${DBKK_BASE}/` : `${DUBOKU_BASE}/`;
       const proxyUrl = `/api/duboku?action=hls&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`;
+      // Many duboku CDNs send ACAO=* so the browser can play the m3u8 directly,
+      // skipping the per-segment edge proxy (which is the main source of lag).
+      const hlsHosts = new Set();
+      for (const l of rankedLines) {
+        try {
+          hlsHosts.add(new URL(l.url).hostname);
+        } catch {}
+      }
+      const preferDirectHosts = Array.from(hlsHosts).some((h) =>
+        /lzcdn|cdnlz|fengbao|gsuus|ffzy|feifei|bfvvs|modujx/i.test(h),
+      );
       return jsonResponse({
         streamUrl,
         proxyUrl,
         isHls: streamUrl.toLowerCase().includes(".m3u8"),
+        preferDirect: preferDirectHosts,
+        referer,
+        lines: rankedLines.slice(0, 6).map((l, idx) => ({
+          site: l.site || `line${idx}`,
+          label: l.label,
+          streamUrl: l.url,
+          proxyUrl: `/api/duboku?action=hls&url=${encodeURIComponent(l.url)}&ref=${encodeURIComponent(referer)}`,
+        })),
       });
     }
 

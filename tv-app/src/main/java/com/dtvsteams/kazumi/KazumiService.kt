@@ -3,19 +3,66 @@ package com.dtvsteams.kazumi
 import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.girigiri.GirigiriService
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 class KazumiService {
     companion object {
         const val BGM_API_BASE = "https://api.bgm.tv"
         const val BGM_USER_AGENT = "Predidit/Kazumi (https://github.com/Predidit/Kazumi)"
         const val XIFAN_API_BASE = "https://api.xifanacg.com"
+        val XIFAN_API_BASES = listOf(
+            "https://api.xifanacg.com",
+            "https://supa.xifanacg.com",
+            "https://api2.xifandm.net",
+            "https://rzmsnqblptbceicadbyd.galentwww.cn"
+        )
         const val XIFAN_WEB_BASE = "https://next.xifanacg.com"
         const val XIFAN_ANON_KEY = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA"
+
+        private val xifanPlayCache = ConcurrentHashMap<String, Pair<String, Long>>()
+        private val xifanBaseCooldownUntil = ConcurrentHashMap<String, Long>()
+        private val homeCache = ConcurrentHashMap<String, Pair<List<KazumiHomeSection>, Long>>()
+        private val detailCache = ConcurrentHashMap<String, Pair<KazumiVodDetail, Long>>()
+
+        private fun orderedXifanBases(): List<String> {
+            val now = System.currentTimeMillis()
+            val ready = mutableListOf<String>()
+            val cooling = mutableListOf<String>()
+            for (base in XIFAN_API_BASES) {
+                val until = xifanBaseCooldownUntil[base] ?: 0L
+                if (until <= now) ready.add(base) else cooling.add(base)
+            }
+            return ready + cooling
+        }
+
+        suspend fun postXifanRpc(fnName: String, bodyJson: String, timeoutSec: Long = 12L): Pair<Int, String> {
+            var lastPair = Pair(502, "")
+            for (base in orderedXifanBases()) {
+                val res = runCatching {
+                    HttpClientProvider.postJson(
+                        "$base/rest/v1/rpc/$fnName",
+                        bodyJson,
+                        xifanHeaders(),
+                        timeoutSec
+                    )
+                }.getOrNull() ?: continue
+                if (res.first == 429) {
+                    xifanBaseCooldownUntil[base] = System.currentTimeMillis() + 60_000L
+                    lastPair = res
+                    continue
+                }
+                if (res.first in 200..299) return res
+                lastPair = res
+            }
+            return lastPair
+        }
 
         private val DEFAULT_TAGS = listOf(
             "奇幻", "科幻", "恋爱", "喜剧", "动作", "日常", "校园", "悬疑", "热血", "冒险",
@@ -163,19 +210,40 @@ class KazumiService {
                 val parts = clean.split(":")
                 val epId = parts.getOrNull(1)?.toLongOrNull() ?: return null
                 val srcId = parts.getOrNull(2)?.toLongOrNull() ?: return null
+                val cacheKey = "$epId:$srcId"
+                val cached = xifanPlayCache[cacheKey]
+                if (cached != null && cached.second > System.currentTimeMillis()) {
+                    return cached.first
+                }
                 val body = JSONObject().apply {
                     put("action", "fallback")
                     put("episode_id", epId)
                     put("source_id", srcId)
                 }.toString()
-                val (code, text) = HttpClientProvider.postJson(
-                    "$XIFAN_API_BASE/functions/v1/issue-web-playback",
-                    body,
-                    xifanHeaders()
-                )
-                if (code !in 200..299) return null
-                val url = JSONObject(text).optString("url", "").trim()
-                return url.ifEmpty { null }
+                for (base in orderedXifanBases()) {
+                    val (code, text) = runCatching {
+                        HttpClientProvider.postJson(
+                            "$base/functions/v1/issue-web-playback",
+                            body,
+                            xifanHeaders(),
+                            timeoutSec = 10L
+                        )
+                    }.getOrNull() ?: continue
+                    if (code == 429) {
+                        val retrySec = runCatching {
+                            JSONObject(text).optLong("retry_after", 60L)
+                        }.getOrDefault(60L).coerceIn(15L, 180L)
+                        xifanBaseCooldownUntil[base] = System.currentTimeMillis() + retrySec * 1000L
+                        continue
+                    }
+                    if (code !in 200..299) continue
+                    val url = runCatching { JSONObject(text).optString("url", "").trim() }.getOrDefault("")
+                    if (url.isNotEmpty()) {
+                        xifanPlayCache[cacheKey] = url to (System.currentTimeMillis() + 600_000L)
+                        return url
+                    }
+                }
+                return null
             }
             if (clean.startsWith("http://") || clean.startsWith("https://")) return clean
             return null
@@ -238,6 +306,10 @@ class KazumiService {
     }
 
     suspend fun fetchHome(): List<KazumiHomeSection> = coroutineScope {
+        val cachedHome = homeCache["home"]
+        if (cachedHome != null && cachedHome.second > System.currentTimeMillis()) {
+            return@coroutineScope cachedHome.first
+        }
         val calDef = async { runCatching { JSONArray(bgmGetJson("/calendar")) }.getOrNull() }
         val hotDef = async { runCatching { postBgmSearch(sort = "heat", page = 1, limit = 14) }.getOrNull() }
         val topDef = async { runCatching { postBgmSearch(sort = "rank", page = 1, limit = 14) }.getOrNull() }
@@ -291,6 +363,9 @@ class KazumiService {
         movieDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
             sections.add(KazumiHomeSection("動畫劇場版", "movie", it))
         }
+        if (sections.isNotEmpty()) {
+            homeCache["home"] = sections.toList() to (System.currentTimeMillis() + 300_000L)
+        }
         sections
     }
 
@@ -333,99 +408,110 @@ class KazumiService {
         return postBgmSearch(keyword = q, sort = "match", page = page, limit = 24)
     }
 
-    private suspend fun queryGirigiriRule(targets: List<String>): List<KazumiSourceGroup> {
-        val giri = GirigiriService()
-        for (kw in targets.take(2)) {
-            val pageRes = runCatching { giri.search(kw, 1) }.getOrNull() ?: continue
-            var bestId = ""
-            var bestScore = 0
-            for (item in pageRes.items) {
-                val s = scoreCandidateTitle(item.title, targets)
-                if (s > bestScore) {
-                    bestScore = s
-                    bestId = item.id
-                }
-            }
-            if (bestScore < 220 || bestId.isEmpty()) continue
-            val detail = runCatching { giri.fetchDetail(bestId) }.getOrNull() ?: continue
-            val groups = detail.sourceGroups.mapNotNull { sg ->
-                val eps = sg.episodes
-                    .filter { it.playPath.startsWith("http://") || it.playPath.startsWith("https://") }
-                    .map { KazumiEpisodeLink(it.label, it.playPath) }
-                if (eps.isEmpty()) null else KazumiSourceGroup("[GiriGiri] ${sg.name}", eps)
-            }
-            if (groups.isNotEmpty()) return groups
-        }
-        return emptyList()
-    }
-
-    private suspend fun queryXifanRule(targets: List<String>): List<KazumiSourceGroup> {
-        for (kw in targets.take(2)) {
-            val reqBody = JSONObject().apply {
-                put("search_term", kw)
-                put("page_number", 1)
-                put("items_per_page", 8)
-                put("sort_by", "view_count")
-                put("sort_order", "desc")
-            }.toString()
-            val (code, body) = runCatching {
-                HttpClientProvider.postJson("$XIFAN_API_BASE/rest/v1/rpc/search_animes", reqBody, xifanHeaders(), 8L)
-            }.getOrNull() ?: continue
-            if (code !in 200..299) continue
-            val arr = runCatching { JSONArray(body) }.getOrNull() ?: continue
-            var bestId = 0L
-            var bestScore = 0
-            for (i in 0 until arr.length()) {
-                val row = arr.optJSONObject(i) ?: continue
-                val title = row.optString("title", "").ifEmpty { row.optString("title_original", "") }
-                val id = row.optLong("id", 0L)
-                val s = scoreCandidateTitle(title, targets)
-                if (s > bestScore && id > 0L) {
-                    bestScore = s
-                    bestId = id
-                }
-            }
-            if (bestScore < 220 || bestId <= 0L) continue
-            val (dCode, dText) = runCatching {
-                HttpClientProvider.postJson(
-                    "$XIFAN_API_BASE/rest/v1/rpc/get_anime_detail",
-                    JSONObject().put("p_id", bestId).toString(),
-                    xifanHeaders(),
-                    8L
-                )
-            }.getOrNull() ?: continue
-            if (dCode !in 200..299) continue
-            val detailObj = runCatching { JSONObject(dText) }.getOrNull() ?: continue
-            val sources = detailObj.optJSONArray("sources") ?: JSONArray()
-            val groups = mutableListOf<KazumiSourceGroup>()
-            for (sIdx in 0 until sources.length()) {
-                val src = sources.optJSONObject(sIdx) ?: continue
-                val srcId = src.optLong("id", 0L)
-                if (srcId <= 0L) continue
-                val srcName = src.optString("name", "").ifEmpty { src.optString("code", "稀飯") }.trim()
-                val rawEps = src.optJSONArray("episodes") ?: JSONArray()
-                val eps = mutableListOf<KazumiEpisodeLink>()
-                for (eIdx in 0 until rawEps.length()) {
-                    val ep = rawEps.optJSONObject(eIdx) ?: continue
-                    val epId = ep.optLong("id", 0L)
-                    if (epId <= 0L) continue
-                    val title = ep.optString("title", "").trim()
-                    val epNum = ep.opt("episode_number")?.toString()?.trim().orEmpty()
-                    val label = when {
-                        title.isNotEmpty() -> title
-                        epNum.isNotEmpty() -> "第${epNum}話"
-                        else -> "第${eIdx + 1}話"
+    private suspend fun queryGirigiriRule(targets: List<String>): List<KazumiSourceGroup> =
+        withTimeoutOrNull(4500L) {
+            coroutineScope {
+                val kws = targets.take(2)
+                if (kws.isEmpty()) return@coroutineScope emptyList()
+                val giri = GirigiriService()
+                val pages = kws.map { kw ->
+                    async { runCatching { giri.search(kw, 1) }.getOrNull() }
+                }.awaitAll()
+                var bestId = ""
+                var bestScore = 0
+                for (pageRes in pages) {
+                    val items = pageRes?.items ?: continue
+                    for (item in items) {
+                        val s = scoreCandidateTitle(item.title, targets)
+                        if (s > bestScore) {
+                            bestScore = s
+                            bestId = item.id
+                        }
                     }
-                    eps.add(KazumiEpisodeLink(label, "xifan:$epId:$srcId"))
                 }
-                if (eps.isNotEmpty()) {
-                    groups.add(KazumiSourceGroup("[稀飯動漫] $srcName", eps))
+                if (bestScore < 220 || bestId.isEmpty()) return@coroutineScope emptyList()
+                val detail = runCatching { giri.fetchDetail(bestId) }.getOrNull()
+                    ?: return@coroutineScope emptyList()
+                detail.sourceGroups.mapNotNull { sg ->
+                    val eps = sg.episodes
+                        .filter { it.playPath.startsWith("http://") || it.playPath.startsWith("https://") }
+                        .map { KazumiEpisodeLink(it.label, it.playPath) }
+                    if (eps.isEmpty()) null else KazumiSourceGroup("[GiriGiri] ${sg.name}", eps)
                 }
             }
-            if (groups.isNotEmpty()) return groups
-        }
-        return emptyList()
-    }
+        } ?: emptyList()
+
+    private suspend fun queryXifanRule(targets: List<String>): List<KazumiSourceGroup> =
+        withTimeoutOrNull(4500L) {
+            coroutineScope {
+                val kws = targets.take(2)
+                if (kws.isEmpty()) return@coroutineScope emptyList()
+                val responses = kws.map { kw ->
+                    async {
+                        val reqBody = JSONObject().apply {
+                            put("search_term", kw)
+                            put("page_number", 1)
+                            put("items_per_page", 8)
+                            put("sort_by", "view_count")
+                            put("sort_order", "desc")
+                        }.toString()
+                        postXifanRpc("search_animes", reqBody, 5L)
+                    }
+                }.awaitAll()
+                var bestId = 0L
+                var bestScore = 0
+                for ((code, body) in responses) {
+                    if (code !in 200..299) continue
+                    val arr = runCatching { JSONArray(body) }.getOrNull() ?: continue
+                    for (i in 0 until arr.length()) {
+                        val row = arr.optJSONObject(i) ?: continue
+                        val title = row.optString("title", "").ifEmpty { row.optString("title_original", "") }
+                        val id = row.optLong("id", 0L)
+                        val s = scoreCandidateTitle(title, targets)
+                        if (s > bestScore && id > 0L) {
+                            bestScore = s
+                            bestId = id
+                        }
+                    }
+                }
+                if (bestScore < 220 || bestId <= 0L) return@coroutineScope emptyList()
+                val (dCode, dText) = postXifanRpc(
+                    "get_anime_detail",
+                    JSONObject().put("p_id", bestId).toString(),
+                    5L
+                )
+                if (dCode !in 200..299) return@coroutineScope emptyList()
+                val detailObj = runCatching { JSONObject(dText) }.getOrNull()
+                    ?: return@coroutineScope emptyList()
+                val sources = detailObj.optJSONArray("sources") ?: JSONArray()
+                val groups = mutableListOf<KazumiSourceGroup>()
+                for (sIdx in 0 until sources.length()) {
+                    val src = sources.optJSONObject(sIdx) ?: continue
+                    val srcId = src.optLong("id", 0L)
+                    if (srcId <= 0L) continue
+                    val srcName = src.optString("name", "").ifEmpty { src.optString("code", "稀飯") }.trim()
+                    val rawEps = src.optJSONArray("episodes") ?: JSONArray()
+                    val eps = mutableListOf<KazumiEpisodeLink>()
+                    for (eIdx in 0 until rawEps.length()) {
+                        val ep = rawEps.optJSONObject(eIdx) ?: continue
+                        val epId = ep.optLong("id", 0L)
+                        if (epId <= 0L) continue
+                        val title = ep.optString("title", "").trim()
+                        val epNum = ep.opt("episode_number")?.toString()?.trim().orEmpty()
+                        val label = when {
+                            title.isNotEmpty() -> title
+                            epNum.isNotEmpty() -> "第${epNum}話"
+                            else -> "第${eIdx + 1}話"
+                        }
+                        eps.add(KazumiEpisodeLink(label, "xifan:$epId:$srcId"))
+                    }
+                    if (eps.isNotEmpty()) {
+                        groups.add(KazumiSourceGroup("[稀飯動漫] $srcName", eps))
+                    }
+                }
+                groups
+            }
+        } ?: emptyList()
 
     private fun extractInfobox(subj: JSONObject, keys: List<String>): String {
         val arr = subj.optJSONArray("infobox") ?: return ""
@@ -449,6 +535,10 @@ class KazumiService {
 
     suspend fun fetchDetail(idOrUrl: String): KazumiVodDetail = coroutineScope {
         val cleanId = extractSubjectId(idOrUrl)
+        val cachedDetail = detailCache[cleanId]
+        if (cachedDetail != null && cachedDetail.second > System.currentTimeMillis()) {
+            return@coroutineScope cachedDetail.first
+        }
         val subjDef = async { JSONObject(bgmGetJson("/v0/subjects/$cleanId")) }
         val relDef = async { runCatching { JSONArray(bgmGetJson("/v0/subjects/$cleanId/subjects")) }.getOrNull() }
         val subj = subjDef.await()
@@ -476,7 +566,7 @@ class KazumiService {
             if (seenRel.add(item.id)) relItems.add(item)
         }
 
-        KazumiVodDetail(
+        val detailOut = KazumiVodDetail(
             id = mapped?.id ?: cleanId,
             title = mapped?.title ?: cleanId,
             posterUrl = mapped?.posterUrl.orEmpty(),
@@ -490,5 +580,7 @@ class KazumiService {
             sourceGroups = sourceGroups,
             relatedItems = relItems.take(12)
         )
+        detailCache[cleanId] = detailOut to (System.currentTimeMillis() + 300_000L)
+        detailOut
     }
 }

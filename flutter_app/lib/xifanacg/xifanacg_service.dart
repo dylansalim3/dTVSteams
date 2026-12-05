@@ -6,6 +6,12 @@ import 'xifanacg_models.dart';
 class XifanacgService {
   static const String webBaseUrl = 'https://next.xifanacg.com';
   static const String apiBaseUrl = 'https://api.xifanacg.com';
+  static const List<String> apiBases = [
+    'https://api.xifanacg.com',
+    'https://supa.xifanacg.com',
+    'https://api2.xifandm.net',
+    'https://rzmsnqblptbceicadbyd.galentwww.cn',
+  ];
   static const String anonKey = 'sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA';
 
   static const List<String> _defaultTags = [
@@ -14,6 +20,22 @@ class XifanacgService {
   ];
 
   static final Map<String, ({String url, DateTime expiresAt})> _playCache = {};
+  static final Map<String, DateTime> _baseCooldowns = {};
+
+  static List<String> _orderedBases() {
+    final now = DateTime.now();
+    final ready = <String>[];
+    final cooling = <String>[];
+    for (final base in apiBases) {
+      final until = _baseCooldowns[base];
+      if (until == null || !until.isAfter(now)) {
+        ready.add(base);
+      } else {
+        cooling.add(base);
+      }
+    }
+    return [...ready, ...cooling];
+  }
 
   final http.Client _client;
 
@@ -115,17 +137,35 @@ class XifanacgService {
       };
 
   Future<dynamic> _rpcPost(String fnName, Map<String, dynamic> body) async {
-    final res = await _client
-        .post(
-          Uri.parse('$apiBaseUrl/rest/v1/rpc/$fnName'),
-          headers: _headers,
-          body: jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 12));
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw Exception('XifanACG HTTP ${res.statusCode}');
+    int lastStatus = 502;
+    Object? lastError;
+    for (final base in _orderedBases()) {
+      try {
+        final res = await _client
+            .post(
+              Uri.parse('$base/rest/v1/rpc/$fnName'),
+              headers: _headers,
+              body: jsonEncode(body),
+            )
+            .timeout(const Duration(seconds: 12));
+        if (res.statusCode == 429) {
+          _baseCooldowns[base] = DateTime.now().add(const Duration(seconds: 60));
+          lastStatus = 429;
+          continue;
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          lastStatus = res.statusCode;
+          continue;
+        }
+        return jsonDecode(res.body);
+      } catch (e) {
+        lastError = e;
+      }
     }
-    return jsonDecode(res.body);
+    if (lastError != null) {
+      throw Exception('XifanACG HTTP $lastStatus ($lastError)');
+    }
+    throw Exception('XifanACG HTTP $lastStatus');
   }
 
   Future<List<XifanacgHomeSection>> fetchHome() async {
@@ -289,22 +329,41 @@ class XifanacgService {
       return cached.url;
     }
 
-    final res = await _client
-        .post(
-          Uri.parse('$apiBaseUrl/functions/v1/issue-web-playback'),
-          headers: _headers,
-          body: jsonEncode({
-            'action': 'fallback',
-            'episode_id': epId,
-            'source_id': srcId,
-          }),
-        )
-        .timeout(const Duration(seconds: 10));
-    if (res.statusCode < 200 || res.statusCode >= 300) return null;
-    final data = jsonDecode(res.body) as Map<String, dynamic>;
-    final url = (data['url'] ?? '').toString().trim();
-    if (url.isEmpty) return null;
-    _playCache[key] = (url: url, expiresAt: DateTime.now().add(const Duration(minutes: 10)));
-    return url;
+    for (final base in _orderedBases()) {
+      try {
+        final res = await _client
+            .post(
+              Uri.parse('$base/functions/v1/issue-web-playback'),
+              headers: _headers,
+              body: jsonEncode({
+                'action': 'fallback',
+                'episode_id': epId,
+                'source_id': srcId,
+              }),
+            )
+            .timeout(const Duration(seconds: 10));
+        if (res.statusCode == 429) {
+          int retrySec = 60;
+          try {
+            final errJson = jsonDecode(res.body);
+            if (errJson is Map && errJson['retry_after'] != null) {
+              retrySec = int.tryParse(errJson['retry_after'].toString()) ?? 60;
+            }
+          } catch (_) {}
+          _baseCooldowns[base] =
+              DateTime.now().add(Duration(seconds: retrySec.clamp(15, 180)));
+          continue;
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) continue;
+        final data = jsonDecode(res.body) as Map<String, dynamic>;
+        final url = (data['url'] ?? '').toString().trim();
+        if (url.isEmpty) continue;
+        _playCache[key] = (url: url, expiresAt: DateTime.now().add(const Duration(minutes: 10)));
+        return url;
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
   }
 }

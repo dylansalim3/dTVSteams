@@ -2614,11 +2614,8 @@ function AppRouterInner() {
                 選擇影視入口或台灣綜藝節目頻道，隨時一鍵切換
               </p>
               <div className="flex max-h-[65vh] flex-col gap-2 overflow-y-auto pe-1">
-                <div className="px-0.5 text-caption-1-semibold text-text-tertiary">
-                  影視大庫 (電影 / 影劇 / 港劇 / 動漫)
-                </div>
-                {(
-                  [
+                {(() => {
+                  const CINEMA_PORTALS = [
                     {
                       id: "duboku" as const,
                       emoji: "🎬",
@@ -2661,6 +2658,8 @@ function AppRouterInner() {
                       englishName: "KKYS20",
                       tagline: "電影 / 劇集 / 綜藝 / 動漫 · 19 條線路秒播",
                     },
+                  ] as const;
+                  const ANIME_PORTALS = [
                     {
                       id: "girigiri" as const,
                       emoji: "🌸",
@@ -2682,47 +2681,70 @@ function AppRouterInner() {
                       englishName: "XifanACG",
                       tagline: "連載新番 / 完結舊番 / 劇場版高畫質直連",
                     },
-                  ] as const
-                ).map((portal) => {
-                  const isSelected = activePortal === portal.id;
-                  return (
-                    <button
-                      key={portal.id}
-                      type="button"
-                      onClick={() => {
-                        hasManuallySwitchedPortalRef.current = true;
-                        setIsChannelModalOpen(false);
-                        navigate(buildPortalHomePath(portal.id));
-                      }}
-                      className={cx(
-                        "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors",
-                        isSelected
-                          ? "border-accent-500 bg-accent-500/15"
-                          : "border-separator-border bg-background-primary-default hover:border-border-button-hover",
-                      )}
-                    >
-                      <span className="flex size-9 shrink-0 items-center justify-center rounded-2lg border border-separator-border bg-background-tertiary-default text-lg">
-                        {portal.emoji}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-body-medium font-semibold text-text-primary">
-                            {portal.name}
-                          </span>
-                          <span className="text-caption-1-regular text-text-secondary">
-                            {portal.englishName}
-                          </span>
+                  ] as const;
+
+                  const renderPortal = (portal: {
+                    id: typeof CINEMA_PORTALS[number]["id"] | typeof ANIME_PORTALS[number]["id"];
+                    emoji: string;
+                    name: string;
+                    englishName: string;
+                    tagline: string;
+                  }) => {
+                    const isSelected = activePortal === portal.id;
+                    return (
+                      <button
+                        key={portal.id}
+                        type="button"
+                        onClick={() => {
+                          hasManuallySwitchedPortalRef.current = true;
+                          setIsChannelModalOpen(false);
+                          navigate(buildPortalHomePath(portal.id));
+                        }}
+                        className={cx(
+                          "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors",
+                          isSelected
+                            ? "border-accent-500 bg-accent-500/15"
+                            : "border-separator-border bg-background-primary-default hover:border-border-button-hover",
+                        )}
+                      >
+                        <span className="flex size-9 shrink-0 items-center justify-center rounded-2lg border border-separator-border bg-background-tertiary-default text-lg">
+                          {portal.emoji}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-body-medium font-semibold text-text-primary">
+                              {portal.name}
+                            </span>
+                            <span className="text-caption-1-regular text-text-secondary">
+                              {portal.englishName}
+                            </span>
+                          </div>
+                          <p className="truncate text-caption-1-regular text-text-secondary">
+                            {portal.tagline}
+                          </p>
                         </div>
-                        <p className="truncate text-caption-1-regular text-text-secondary">
-                          {portal.tagline}
-                        </p>
+                        {isSelected ? (
+                          <RiCheckLine className="size-5 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                        ) : null}
+                      </button>
+                    );
+                  };
+
+                  return (
+                    <>
+                      <div className="px-0.5 text-caption-1-semibold text-text-tertiary">
+                        影視大庫 (電影 / 影劇 / 港劇)
                       </div>
-                      {isSelected ? (
-                        <RiCheckLine className="size-5 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
-                      ) : null}
-                    </button>
+                      {CINEMA_PORTALS.map(renderPortal)}
+
+                      <Divider className="my-1" />
+                      <div className="px-0.5 text-caption-1-semibold text-text-tertiary">
+                        動漫 (Anime)
+                      </div>
+                      {ANIME_PORTALS.map(renderPortal)}
+                    </>
                   );
-                })}
+                })()}
 
                 <Divider className="my-1" />
                 <div className="px-0.5 text-caption-1-semibold text-text-tertiary">

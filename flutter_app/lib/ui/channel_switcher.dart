@@ -227,10 +227,19 @@ Future<void> showUnifiedChannelPicker({
                             style: AppType.bodyRegular.copyWith(fontSize: 13),
                           ),
                           const SizedBox(height: AppSpacing.sm),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                            child: Text(
+                              '台灣綜藝頻道 (TV Shows)',
+                              style: AppType.caption1Semibold.copyWith(
+                                color: AppColors.textTertiary,
+                              ),
+                            ),
+                          ),
                           ...ShowChannels.all.map((ch) {
                             final isSelected = ch.id == activeId;
                             return Padding(
-                              padding: const EdgeInsets.only(bottom: AppSpacing.xs + 2),
+                              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                               child: TvFocusableButton(
                                 key: ValueKey('channel_picker_item_${ch.id}'),
                                 autofocus: isSelected,
@@ -243,7 +252,7 @@ Future<void> showUnifiedChannelPicker({
                                 child: Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: AppSpacing.lg,
-                                      vertical: AppSpacing.sm,
+                                      vertical: AppSpacing.xs + 2,
                                     ),
                                     decoration: BoxDecoration(
                                       color: isSelected ? AppColors.accentSoft : AppColors.surfaceRaised,
@@ -331,9 +340,9 @@ Future<void> showUnifiedChannelPicker({
                                 ),
                               );
                           }),
-                          const SizedBox(height: AppSpacing.sm),
+                          const SizedBox(height: AppSpacing.xs),
                           ...() {
-                            final portals = <(Key, String, String, String, String, VoidCallback)>[
+                            final cinemaPortals = <(Key, String, String, String, String, VoidCallback)>[
                               (const Key('duboku_entry_button'), 'duboku', '🎬', '獨播庫', 'Duboku · 港劇 / 陸劇', onSelectDuboku),
                               (const Key('kubb_entry_button'), 'kubb', '🎥', '酷播', 'Kubb TV · 港劇 / 影劇', onSelectKubb),
                               if (onSelectXiaobao != null)
@@ -341,9 +350,11 @@ Future<void> showUnifiedChannelPicker({
                               if (onSelectNunuyy != null)
                                 (const Key('nunuyy_entry_button'), 'nunuyy', '🎞️', '努努影院', 'Nunuyy · 電影劇集動漫', onSelectNunuyy),
                               if (onSelectHuarenok != null)
-                                (const Key('huarenok_entry_button'), 'huarenok', '🏮', '華人影院', 'HuarenOK · 4K 電影劇集動漫', onSelectHuarenok),
+                                (const Key('huarenok_entry_button'), 'huarenok', '🏮', '華人影院', 'HuarenOK · 4K 電影劇集影劇', onSelectHuarenok),
                               if (onSelectKkys20 != null)
-                                (const Key('kkys20_entry_button'), 'kkys20', '🍫', '可可影視', 'Kkys20 · 電影劇集動漫短劇', onSelectKkys20),
+                                (const Key('kkys20_entry_button'), 'kkys20', '🍫', '可可影視', 'Kkys20 · 電影劇集短劇', onSelectKkys20),
+                            ];
+                            final animePortals = <(Key, String, String, String, String, VoidCallback)>[
                               if (onSelectGirigiri != null)
                                 (const Key('girigiri_entry_button'), 'girigiri', '🌸', 'GiriGiri愛', 'GiriGiri · 日番美番劇場版', onSelectGirigiri),
                               if (onSelectKazumi != null)
@@ -351,37 +362,62 @@ Future<void> showUnifiedChannelPicker({
                               if (onSelectXifanacg != null)
                                 (const Key('xifanacg_entry_button'), 'xifanacg', '🍜', '稀飯動漫', 'XifanACG · 新番舊番劇場版', onSelectXifanacg),
                             ];
+
                             final cols = MediaQuery.of(ctx).size.width >= 390 ? 3 : 2;
-                            final rows = <Widget>[];
-                            for (var i = 0; i < portals.length; i += cols) {
-                              final chunk = portals.skip(i).take(cols).toList();
-                              rows.add(
-                                Padding(
-                                  padding: EdgeInsets.only(bottom: i + cols < portals.length ? AppSpacing.sm : 0),
-                                  child: Row(
-                                    children: [
-                                      for (var c = 0; c < chunk.length; c++) ...[
-                                        if (c > 0) const SizedBox(width: AppSpacing.sm),
-                                        Expanded(
-                                          child: _PortalChannelCard(
-                                            key: chunk[c].$1,
-                                            emoji: chunk[c].$3,
-                                            title: chunk[c].$4,
-                                            subtitle: chunk[c].$5,
-                                            isSelected: activeId == chunk[c].$2,
-                                            onTap: () {
-                                              Navigator.pop(ctx);
-                                              chunk[c].$6();
-                                            },
+                            List<Widget> buildRows(List<(Key, String, String, String, String, VoidCallback)> portals) {
+                              final rows = <Widget>[];
+                              for (var i = 0; i < portals.length; i += cols) {
+                                final chunk = portals.skip(i).take(cols).toList();
+                                rows.add(
+                                  Padding(
+                                    padding: EdgeInsets.only(bottom: i + cols < portals.length ? AppSpacing.sm : 0),
+                                    child: Row(
+                                      children: [
+                                        for (var c = 0; c < chunk.length; c++) ...[
+                                          if (c > 0) const SizedBox(width: AppSpacing.sm),
+                                          Expanded(
+                                            child: _PortalChannelCard(
+                                              key: chunk[c].$1,
+                                              emoji: chunk[c].$3,
+                                              title: chunk[c].$4,
+                                              subtitle: chunk[c].$5,
+                                              isSelected: activeId == chunk[c].$2,
+                                              onTap: () {
+                                                Navigator.pop(ctx);
+                                                chunk[c].$6();
+                                              },
+                                            ),
                                           ),
-                                        ),
+                                        ],
                                       ],
-                                    ],
+                                    ),
+                                  ),
+                                );
+                              }
+                              return rows;
+                            }
+
+                            return <Widget>[
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                                child: Text(
+                                  '影視大庫 (電影 / 影劇 / 港劇)',
+                                  style: AppType.caption1Semibold.copyWith(color: AppColors.textTertiary),
+                                ),
+                              ),
+                              ...buildRows(cinemaPortals),
+                              if (animePortals.isNotEmpty) ...[
+                                const SizedBox(height: AppSpacing.sm),
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                                  child: Text(
+                                    '動漫 (Anime)',
+                                    style: AppType.caption1Semibold.copyWith(color: AppColors.textTertiary),
                                   ),
                                 ),
-                              );
-                            }
-                            return rows;
+                                ...buildRows(animePortals),
+                              ],
+                            ];
                           }(),
                         ],
                       ),

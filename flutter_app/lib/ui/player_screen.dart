@@ -1136,6 +1136,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           targetStreamUrl.contains('xifanacg') ||
           targetStreamUrl.contains('moedot.net') ||
           targetStreamUrl.contains('xfvod.pro');
+      final isMoedotCdn = targetStreamUrl.contains('moedot.net');
       final isDbkk = (part?.url.contains('dbkk.cc') ?? false) ||
           targetStreamUrl.contains('dbkk.cc');
       final isDuboku = isDbkk ||
@@ -1155,7 +1156,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                               Kkys20Service.extractVodId(part?.url ?? widget.episode.url),
                             )
                           : (isXifan
-                              ? 'https://next.xifanacg.com/'
+                              ? (isMoedotCdn ? '' : 'https://next.xifanacg.com/')
                               : (isGirigiri
                                   ? 'https://ani.girigirilove.com/'
                                   : (isDbkk
@@ -1164,11 +1165,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final controller = VideoPlayerController.networkUrl(
         uri,
         httpHeaders: {
-          'Referer': referer,
+          if (referer.isNotEmpty) 'Referer': referer,
           if (isKubb) 'Origin': 'https://www.kubb.tv',
           if (isKkys20) 'Origin': 'https://www.kkys20.com',
           if (isGirigiri && !isXifan) 'Origin': 'https://ani.girigirilove.com',
-          if (isXifan) 'Origin': 'https://next.xifanacg.com',
+          if (isXifan && !isMoedotCdn) 'Origin': 'https://next.xifanacg.com',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
         videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),

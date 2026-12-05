@@ -2,9 +2,16 @@ import { handleHlsProxy } from "./duboku.js";
 
 export const XIFANACG_WEB_BASE = "https://next.xifanacg.com";
 export const XIFANACG_API_BASE = "https://api.xifanacg.com";
+export const XIFANACG_API_BASES = [
+  "https://api.xifanacg.com",
+  "https://supa.xifanacg.com",
+  "https://api2.xifandm.net",
+  "https://rzmsnqblptbceicadbyd.galentwww.cn",
+];
 export const XIFANACG_ANON_KEY = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA";
 
 const playbackCache = new Map();
+const playbackCooldownUntil = new Map();
 
 const XIFAN_TAGS = [
   "奇幻",
@@ -373,6 +380,151 @@ async function handleDetail(url) {
   });
 }
 
+function getOrderedXifanBases() {
+  const now = Date.now();
+  const ready = [];
+  const cooling = [];
+  for (const base of XIFANACG_API_BASES) {
+    if ((playbackCooldownUntil.get(base) || 0) <= now) {
+      ready.push(base);
+    } else {
+      cooling.push(base);
+    }
+  }
+  return ready.concat(cooling);
+}
+
+export async function issueXifanPlaybackData(episodeId, sourceId, proxyEndpoint = "/api/xifanacg") {
+  const ep = Number(episodeId);
+  const src = Number(sourceId);
+  if (!Number.isInteger(ep) || !Number.isInteger(src) || ep <= 0 || src <= 0) {
+    throw Object.assign(new Error("Invalid xifanacg play path"), { status: 400 });
+  }
+
+  const cacheKey = `${ep}:${src}`;
+  const cached = playbackCache.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return buildXifanPlayPayload(cached.data, proxyEndpoint);
+  }
+
+  const cfCacheUrl = `https://xifan-playback-cache.internal/${ep}/${src}`;
+  try {
+    if (typeof caches !== "undefined" && caches?.default) {
+      const edgeHit = await caches.default.match(cfCacheUrl);
+      if (edgeHit) {
+        const edgeJson = await edgeHit.json();
+        if (edgeJson?.url) {
+          return buildXifanPlayPayload(edgeJson, proxyEndpoint);
+        }
+      }
+    }
+  } catch {}
+
+  let sawRateLimit = false;
+  let maxRetrySec = 60;
+  let lastErrorStatus = 502;
+
+  for (const base of getOrderedXifanBases()) {
+    try {
+      const res = await fetch(`${base}/functions/v1/issue-web-playback`, {
+        method: "POST",
+        headers: xifanHeaders(),
+        body: JSON.stringify({
+          action: "fallback",
+          episode_id: ep,
+          source_id: src,
+        }),
+      });
+      if (res.status === 429) {
+        sawRateLimit = true;
+        let retrySec = 60;
+        try {
+          const errJson = await res.json();
+          if (errJson?.retry_after) retrySec = Number(errJson.retry_after) || 60;
+        } catch {}
+        maxRetrySec = Math.max(maxRetrySec, retrySec);
+        playbackCooldownUntil.set(base, Date.now() + Math.min(180_000, retrySec * 1000));
+        continue;
+      }
+      if (!res.ok) {
+        lastErrorStatus = res.status;
+        continue;
+      }
+      const data = await res.json();
+      const streamUrl = String(data?.url || "").trim();
+      if (!streamUrl) continue;
+
+      const expMs =
+        typeof data?.expires_at === "number"
+          ? data.expires_at * 1000
+          : data?.expires_at
+            ? Date.parse(String(data.expires_at))
+            : 0;
+      const ttlMs = expMs > Date.now() + 30_000 ? Math.min(3_600_000, expMs - Date.now() - 30_000) : 10 * 60 * 1000;
+      playbackCache.set(cacheKey, { data, expiresAt: Date.now() + ttlMs });
+      try {
+        if (typeof caches !== "undefined" && caches?.default) {
+          const ttlSec = Math.max(60, Math.floor(ttlMs / 1000));
+          await caches.default.put(
+            cfCacheUrl,
+            new Response(JSON.stringify(data), {
+              headers: {
+                "Content-Type": "application/json",
+                "Cache-Control": `public, max-age=${ttlSec}`,
+              },
+            }),
+          );
+        }
+      } catch {}
+
+      return buildXifanPlayPayload(data, proxyEndpoint);
+    } catch {
+      continue;
+    }
+  }
+
+  if (sawRateLimit) {
+    const waitMin = Math.max(1, Math.ceil(maxRetrySec / 60));
+    throw Object.assign(
+      new Error(`稀飯動漫暫時限流（請約 ${waitMin} 分鐘後再試，或改用 Kazumi / GiriGiri愛）`),
+      { status: 429 },
+    );
+  }
+  throw Object.assign(new Error(`XifanACG playback HTTP ${lastErrorStatus}`), { status: 502 });
+}
+
+function buildXifanPlayPayload(data, proxyEndpoint = "/api/xifanacg") {
+  const streamUrl = String(data?.url || "").trim();
+  const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
+  const needsEmptyRef = streamUrl.includes("moedot.net");
+  const referer = needsEmptyRef ? "" : `${XIFANACG_WEB_BASE}/`;
+  const proxyAction = isHls ? "hls" : "stream";
+  const lines = Array.isArray(data?.candidates)
+    ? data.candidates
+        .filter((c) => c?.url)
+        .map((c) => {
+          const candUrl = String(c.url).trim();
+          const candIsHls = /\.m3u8(\?|$)/i.test(candUrl);
+          const candRef = candUrl.includes("moedot.net") ? "" : `${XIFANACG_WEB_BASE}/`;
+          return {
+            site: String(c.source_code || "xifan"),
+            label: String(c.source_name || "稀飯路線"),
+            streamUrl: candUrl,
+            proxyUrl: `${proxyEndpoint}?action=${candIsHls ? "hls" : "stream"}&url=${encodeURIComponent(candUrl)}&ref=${encodeURIComponent(candRef)}`,
+          };
+        })
+    : [];
+
+  return {
+    ok: true,
+    streamUrl,
+    proxyUrl: `${proxyEndpoint}?action=${proxyAction}&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`,
+    referer,
+    isHls,
+    lines,
+  };
+}
+
 async function handlePlay(url) {
   const rawPath = String(url.searchParams.get("path") || "").trim();
   if (!rawPath) return errorResponse("Missing path parameter", 400);
@@ -383,74 +535,12 @@ async function handlePlay(url) {
   if (!Number.isInteger(episodeId) || !Number.isInteger(sourceId) || episodeId <= 0 || sourceId <= 0) {
     return errorResponse("Invalid xifanacg play path", 400);
   }
-
-  const cacheKey = `${episodeId}:${sourceId}`;
-  const cached = playbackCache.get(cacheKey);
-  if (cached && cached.expiresAt > Date.now()) {
-    return jsonResponse(cached.payload);
+  try {
+    const payload = await issueXifanPlaybackData(episodeId, sourceId, "/api/xifanacg");
+    return jsonResponse(payload);
+  } catch (err) {
+    return errorResponse(err?.message || "無法取得稀飯動漫播放地址", err?.status || 502);
   }
-
-  const res = await fetch(`${XIFANACG_API_BASE}/functions/v1/issue-web-playback`, {
-    method: "POST",
-    headers: xifanHeaders(),
-    body: JSON.stringify({
-      action: "fallback",
-      episode_id: episodeId,
-      source_id: sourceId,
-    }),
-  });
-  if (res.status === 429) {
-    let retrySec = 60;
-    try {
-      const errJson = await res.json();
-      if (errJson?.retry_after) retrySec = Number(errJson.retry_after) || 60;
-    } catch {}
-    const waitMin = Math.max(1, Math.ceil(retrySec / 60));
-    return errorResponse(
-      `稀飯動漫暫時限流（請約 ${waitMin} 分鐘後再試，或改用 Kazumi / GiriGiri愛）`,
-      429,
-    );
-  }
-  if (!res.ok) {
-    return errorResponse(`XifanACG playback HTTP ${res.status}`, 502);
-  }
-  const data = await res.json();
-  const streamUrl = String(data?.url || "").trim();
-  if (!streamUrl) {
-    return errorResponse("無法取得稀飯動漫播放地址", 404);
-  }
-  const isHls = /\.m3u8(\?|$)/i.test(streamUrl);
-  const referer = `${XIFANACG_WEB_BASE}/`;
-  const proxyAction = isHls ? "hls" : "stream";
-  const lines = Array.isArray(data?.candidates)
-    ? data.candidates
-        .filter((c) => c?.url)
-        .map((c) => {
-          const candUrl = String(c.url).trim();
-          const candIsHls = /\.m3u8(\?|$)/i.test(candUrl);
-          return {
-            site: String(c.source_code || "xifan"),
-            label: String(c.source_name || "稀飯路線"),
-            streamUrl: candUrl,
-            proxyUrl: `/api/xifanacg?action=${candIsHls ? "hls" : "stream"}&url=${encodeURIComponent(candUrl)}&ref=${encodeURIComponent(referer)}`,
-          };
-        })
-    : [];
-
-  const payload = {
-    ok: true,
-    streamUrl,
-    proxyUrl: `/api/xifanacg?action=${proxyAction}&url=${encodeURIComponent(streamUrl)}&ref=${encodeURIComponent(referer)}`,
-    referer,
-    isHls,
-    lines,
-  };
-  const expMs = data?.expires_at ? Date.parse(data.expires_at) : 0;
-  playbackCache.set(cacheKey, {
-    payload,
-    expiresAt: expMs > Date.now() + 30_000 ? expMs - 30_000 : Date.now() + 10 * 60 * 1000,
-  });
-  return jsonResponse(payload);
 }
 
 export async function onRequestOptions() {

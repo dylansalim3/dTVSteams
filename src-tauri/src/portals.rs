@@ -6441,99 +6441,251 @@ fn kazumi_score_title(cand: &str, targets: &[String]) -> i32 {
     best
 }
 
+const XIFAN_API_BASES: [&str; 4] = [
+    "https://api.xifanacg.com",
+    "https://supa.xifanacg.com",
+    "https://api2.xifandm.net",
+    "https://rzmsnqblptbceicadbyd.galentwww.cn",
+];
+
+fn xifan_play_cache() -> &'static Mutex<HashMap<String, (PortalPlayResult, std::time::Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (PortalPlayResult, std::time::Instant)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn xifan_base_cooldowns() -> &'static Mutex<HashMap<&'static str, std::time::Instant>> {
+    static COOLDOWNS: OnceLock<Mutex<HashMap<&'static str, std::time::Instant>>> =
+        OnceLock::new();
+    COOLDOWNS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn ordered_xifan_bases() -> Vec<&'static str> {
+    let now = std::time::Instant::now();
+    let guard = xifan_base_cooldowns().lock().ok();
+    let mut ready = Vec::new();
+    let mut cooling = Vec::new();
+    for &base in &XIFAN_API_BASES {
+        let is_cooling = guard
+            .as_ref()
+            .and_then(|m| m.get(base))
+            .map(|&until| until > now)
+            .unwrap_or(false);
+        if is_cooling {
+            cooling.push(base);
+        } else {
+            ready.push(base);
+        }
+    }
+    ready.extend(cooling);
+    ready
+}
+
 async fn xifan_rpc_post(fn_name: &str, body: Value) -> Result<Value, String> {
     let client = http_client()?;
-    let res = client
-        .post(format!("{}/rest/v1/rpc/{}", XIFAN_API_BASE, fn_name))
-        .headers(xifan_headers())
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| format!("Xifan RPC error: {}", e))?;
-    if !res.status().is_success() {
-        return Err(format!("Xifan RPC HTTP {}", res.status()));
+    let mut last_err = String::from("Xifan RPC failed");
+    for base in ordered_xifan_bases() {
+        let res = match client
+            .post(format!("{}/rest/v1/rpc/{}", base, fn_name))
+            .headers(xifan_headers())
+            .json(&body)
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("Xifan RPC error: {}", e);
+                continue;
+            }
+        };
+        if res.status().as_u16() == 429 {
+            if let Ok(mut m) = xifan_base_cooldowns().lock() {
+                m.insert(
+                    base,
+                    std::time::Instant::now() + std::time::Duration::from_secs(60),
+                );
+            }
+            last_err = "Xifan RPC HTTP 429".to_string();
+            continue;
+        }
+        if !res.status().is_success() {
+            last_err = format!("Xifan RPC HTTP {}", res.status());
+            continue;
+        }
+        return res
+            .json::<Value>()
+            .await
+            .map_err(|e| format!("Xifan JSON error: {}", e));
     }
-    res.json::<Value>()
-        .await
-        .map_err(|e| format!("Xifan JSON error: {}", e))
+    Err(last_err)
 }
 
 async fn xifan_issue_playback(episode_id: i64, source_id: i64) -> Result<PortalPlayResult, String> {
+    let cache_key = format!("{}:{}", episode_id, source_id);
+    if let Ok(guard) = xifan_play_cache().lock() {
+        if let Some((res, exp)) = guard.get(&cache_key) {
+            if *exp > std::time::Instant::now() {
+                return Ok(res.clone());
+            }
+        }
+    }
+
     let client = http_client()?;
-    let res = client
-        .post(format!("{}/functions/v1/issue-web-playback", XIFAN_API_BASE))
-        .headers(xifan_headers())
-        .json(&serde_json::json!({
-            "action": "fallback",
-            "episode_id": episode_id,
-            "source_id": source_id,
-        }))
-        .send()
-        .await
-        .map_err(|e| format!("Xifan playback error: {}", e))?;
-    if !res.status().is_success() {
-        return Err(format!("Xifan playback HTTP {}", res.status()));
-    }
-    let val: Value = res.json().await.map_err(|e| format!("Xifan JSON error: {}", e))?;
-    let stream_url = girigiri_val_str(val.get("url"));
-    if stream_url.is_empty() {
-        return Err("未取得稀飯動漫播放地址".to_string());
-    }
-    let is_hls = {
-        let lower = stream_url.to_lowercase();
-        let cut = lower.find(['?', '#']).unwrap_or(lower.len());
-        lower[..cut].ends_with(".m3u8")
-    };
-    let lines = val
-        .get("candidates")
-        .and_then(|v| v.as_array())
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|c| {
-                    let cu = girigiri_val_str(c.get("url"));
-                    if cu.is_empty() {
-                        return None;
-                    }
-                    Some(PortalPlayLineOption {
-                        site: {
-                            let s = girigiri_val_str(c.get("source_code"));
-                            if s.is_empty() { "xifan".to_string() } else { s }
-                        },
-                        label: {
-                            let l = girigiri_val_str(c.get("source_name"));
-                            if l.is_empty() { "稀飯路線".to_string() } else { l }
-                        },
-                        play_path: cu,
+    let mut saw_rate_limit = false;
+    let mut max_retry_sec: u64 = 60;
+    let mut last_err = String::from("Xifan playback failed");
+
+    for base in ordered_xifan_bases() {
+        let res = match client
+            .post(format!("{}/functions/v1/issue-web-playback", base))
+            .headers(xifan_headers())
+            .json(&serde_json::json!({
+                "action": "fallback",
+                "episode_id": episode_id,
+                "source_id": source_id,
+            }))
+            .send()
+            .await
+        {
+            Ok(r) => r,
+            Err(e) => {
+                last_err = format!("Xifan playback error: {}", e);
+                continue;
+            }
+        };
+
+        if res.status().as_u16() == 429 {
+            saw_rate_limit = true;
+            let retry_sec = res
+                .json::<Value>()
+                .await
+                .ok()
+                .and_then(|v| v.get("retry_after").and_then(|r| r.as_u64()))
+                .unwrap_or(60)
+                .clamp(15, 180);
+            max_retry_sec = max_retry_sec.max(retry_sec);
+            if let Ok(mut m) = xifan_base_cooldowns().lock() {
+                m.insert(
+                    base,
+                    std::time::Instant::now() + std::time::Duration::from_secs(retry_sec),
+                );
+            }
+            continue;
+        }
+
+        if !res.status().is_success() {
+            last_err = format!("Xifan playback HTTP {}", res.status());
+            continue;
+        }
+        let val: Value = match res.json().await {
+            Ok(v) => v,
+            Err(e) => {
+                last_err = format!("Xifan JSON error: {}", e);
+                continue;
+            }
+        };
+        let stream_url = girigiri_val_str(val.get("url"));
+        if stream_url.is_empty() {
+            last_err = "未取得稀飯動漫播放地址".to_string();
+            continue;
+        }
+        let is_hls = {
+            let lower = stream_url.to_lowercase();
+            let cut = lower.find(['?', '#']).unwrap_or(lower.len());
+            lower[..cut].ends_with(".m3u8")
+        };
+        let referer = if stream_url.contains("moedot.net") {
+            String::new()
+        } else {
+            format!("{}/", XIFAN_WEB_BASE)
+        };
+        let lines = val
+            .get("candidates")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|c| {
+                        let cu = girigiri_val_str(c.get("url"));
+                        if cu.is_empty() {
+                            return None;
+                        }
+                        Some(PortalPlayLineOption {
+                            site: {
+                                let s = girigiri_val_str(c.get("source_code"));
+                                if s.is_empty() { "xifan".to_string() } else { s }
+                            },
+                            label: {
+                                let l = girigiri_val_str(c.get("source_name"));
+                                if l.is_empty() { "稀飯路線".to_string() } else { l }
+                            },
+                            play_path: cu,
+                        })
                     })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-    Ok(PortalPlayResult {
-        stream_url,
-        referer: format!("{}/", XIFAN_WEB_BASE),
-        is_hls,
-        lines,
-    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let out = PortalPlayResult {
+            stream_url,
+            referer,
+            is_hls,
+            lines,
+        };
+        if let Ok(mut guard) = xifan_play_cache().lock() {
+            guard.insert(
+                cache_key,
+                (
+                    out.clone(),
+                    std::time::Instant::now() + std::time::Duration::from_secs(600),
+                ),
+            );
+        }
+        return Ok(out);
+    }
+
+    if saw_rate_limit {
+        let wait_min = (max_retry_sec + 59) / 60;
+        return Err(format!(
+            "稀飯動漫暫時限流（請約 {} 分鐘後再試，或改用 Kazumi / GiriGiri愛）",
+            wait_min.max(1)
+        ));
+    }
+    Err(last_err)
 }
 
 async fn kazumi_query_girigiri(targets: &[String]) -> Vec<PortalSourceGroup> {
-    for kw in targets.iter().take(2) {
-        let list_path = format!(
+    let kws: Vec<&String> = targets.iter().take(2).collect();
+    if kws.is_empty() {
+        return Vec::new();
+    }
+    let search_fut_0 = async {
+        girigiri_fetch_json(&format!(
             "/Vod/get_list?vod_name={}&limit=8&offset=0",
-            urlencoding::encode(kw)
-        );
-        let Ok(list_val) = girigiri_fetch_json(&list_path).await else {
-            continue;
-        };
+            urlencoding::encode(kws[0])
+        ))
+        .await
+    };
+    let search_fut_1 = async {
+        if let Some(kw1) = kws.get(1) {
+            girigiri_fetch_json(&format!(
+                "/Vod/get_list?vod_name={}&limit=8&offset=0",
+                urlencoding::encode(kw1)
+            ))
+            .await
+        } else {
+            Err("no second keyword".to_string())
+        }
+    };
+    let (res0, res1) = tokio::join!(search_fut_0, search_fut_1);
+    let mut best_id = String::new();
+    let mut best_score = 0;
+    for res in [res0, res1] {
+        let Ok(list_val) = res else { continue };
         let rows = list_val
             .get("info")
             .and_then(|i| i.get("rows"))
             .and_then(|r| r.as_array())
             .cloned()
             .unwrap_or_default();
-        let mut best_id = String::new();
-        let mut best_score = 0;
         for row in &rows {
             let name = girigiri_val_str(row.get("vod_name"));
             let vid = girigiri_val_str(row.get("vod_id"));
@@ -6543,56 +6695,81 @@ async fn kazumi_query_girigiri(targets: &[String]) -> Vec<PortalSourceGroup> {
                 best_id = vid;
             }
         }
-        if best_score < 220 || best_id.is_empty() {
-            continue;
-        }
-        let Ok(detail_val) = girigiri_fetch_json(&format!("/Vod/get_detail?vod_id={}", urlencoding::encode(&best_id))).await else {
-            continue;
-        };
-        let parsed = parse_girigiri_detail_payload(&detail_val, &best_id);
-        let groups: Vec<PortalSourceGroup> = parsed
-            .source_groups
-            .into_iter()
-            .filter_map(|mut g| {
-                g.episodes.retain(|ep| ep.play_path.starts_with("http://") || ep.play_path.starts_with("https://"));
-                if g.episodes.is_empty() {
-                    None
-                } else {
-                    g.name = format!("[GiriGiri] {}", g.name);
-                    Some(g)
-                }
-            })
-            .collect();
-        if !groups.is_empty() {
-            return groups;
-        }
     }
-    Vec::new()
+    if best_score < 220 || best_id.is_empty() {
+        return Vec::new();
+    }
+    let Ok(detail_val) = girigiri_fetch_json(&format!(
+        "/Vod/get_detail?vod_id={}",
+        urlencoding::encode(&best_id)
+    ))
+    .await
+    else {
+        return Vec::new();
+    };
+    let parsed = parse_girigiri_detail_payload(&detail_val, &best_id);
+    parsed
+        .source_groups
+        .into_iter()
+        .filter_map(|mut g| {
+            g.episodes
+                .retain(|ep| ep.play_path.starts_with("http://") || ep.play_path.starts_with("https://"));
+            if g.episodes.is_empty() {
+                None
+            } else {
+                g.name = format!("[GiriGiri] {}", g.name);
+                Some(g)
+            }
+        })
+        .collect()
 }
 
 async fn kazumi_query_xifan(targets: &[String]) -> Vec<PortalSourceGroup> {
-    for kw in targets.iter().take(2) {
-        let Ok(rows_val) = xifan_rpc_post(
-            "search_animes",
-            serde_json::json!({
-                "search_term": kw,
-                "page_number": 1,
-                "items_per_page": 8,
-                "sort_by": "view_count",
-                "sort_order": "desc",
-            }),
-        )
-        .await
-        else {
-            continue;
-        };
+    let kws: Vec<&String> = targets.iter().take(2).collect();
+    if kws.is_empty() {
+        return Vec::new();
+    }
+    let f0 = xifan_rpc_post(
+        "search_animes",
+        serde_json::json!({
+            "search_term": kws[0],
+            "page_number": 1,
+            "items_per_page": 8,
+            "sort_by": "view_count",
+            "sort_order": "desc",
+        }),
+    );
+    let f1 = async {
+        if let Some(kw1) = kws.get(1) {
+            xifan_rpc_post(
+                "search_animes",
+                serde_json::json!({
+                    "search_term": kw1,
+                    "page_number": 1,
+                    "items_per_page": 8,
+                    "sort_by": "view_count",
+                    "sort_order": "desc",
+                }),
+            )
+            .await
+        } else {
+            Err("no second keyword".to_string())
+        }
+    };
+    let (res0, res1) = tokio::join!(f0, f1);
+    let mut best_id: i64 = 0;
+    let mut best_score = 0;
+    for res in [res0, res1] {
+        let Ok(rows_val) = res else { continue };
         let rows = rows_val.as_array().cloned().unwrap_or_default();
-        let mut best_id: i64 = 0;
-        let mut best_score = 0;
         for row in &rows {
             let title = {
                 let t = girigiri_val_str(row.get("title"));
-                if t.is_empty() { girigiri_val_str(row.get("title_original")) } else { t }
+                if t.is_empty() {
+                    girigiri_val_str(row.get("title_original"))
+                } else {
+                    t
+                }
             };
             let id = row.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
             let s = kazumi_score_title(&title, targets);
@@ -6601,68 +6778,76 @@ async fn kazumi_query_xifan(targets: &[String]) -> Vec<PortalSourceGroup> {
                 best_id = id;
             }
         }
-        if best_score < 220 || best_id <= 0 {
+    }
+    if best_score < 220 || best_id <= 0 {
+        return Vec::new();
+    }
+    let Ok(detail) = xifan_rpc_post("get_anime_detail", serde_json::json!({ "p_id": best_id })).await else {
+        return Vec::new();
+    };
+    let sources = detail
+        .get("sources")
+        .and_then(|s| s.as_array())
+        .cloned()
+        .unwrap_or_default();
+    let mut groups = Vec::new();
+    for (s_idx, src) in sources.iter().enumerate() {
+        let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+        if src_id <= 0 {
             continue;
         }
-        let Ok(detail) = xifan_rpc_post("get_anime_detail", serde_json::json!({ "p_id": best_id })).await else {
-            continue;
+        let src_name = {
+            let n = girigiri_val_str(src.get("name"));
+            if n.is_empty() {
+                girigiri_val_str(src.get("code"))
+            } else {
+                n
+            }
         };
-        let sources = detail
-            .get("sources")
-            .and_then(|s| s.as_array())
+        let eps = src
+            .get("episodes")
+            .and_then(|e| e.as_array())
             .cloned()
             .unwrap_or_default();
-        let mut groups = Vec::new();
-        for (s_idx, src) in sources.iter().enumerate() {
-            let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-            if src_id <= 0 {
+        let mut ep_links = Vec::new();
+        for (e_idx, ep) in eps.iter().enumerate() {
+            let ep_id = ep.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
+            if ep_id <= 0 {
                 continue;
             }
-            let src_name = {
-                let n = girigiri_val_str(src.get("name"));
-                if n.is_empty() { girigiri_val_str(src.get("code")) } else { n }
+            let ep_num = girigiri_val_str(ep.get("episode_number"));
+            let raw_title = girigiri_val_str(ep.get("title"));
+            let label = if !raw_title.is_empty() {
+                raw_title
+            } else if !ep_num.is_empty() {
+                format!("第{}話", ep_num)
+            } else {
+                format!("第{}話", e_idx + 1)
             };
-            let eps = src
-                .get("episodes")
-                .and_then(|e| e.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let mut ep_links = Vec::new();
-            for (e_idx, ep) in eps.iter().enumerate() {
-                let ep_id = ep.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
-                if ep_id <= 0 {
-                    continue;
-                }
-                let ep_num = girigiri_val_str(ep.get("episode_number"));
-                let raw_title = girigiri_val_str(ep.get("title"));
-                let label = if !raw_title.is_empty() {
-                    raw_title
-                } else if !ep_num.is_empty() {
-                    format!("第{}話", ep_num)
-                } else {
-                    format!("第{}話", e_idx + 1)
-                };
-                ep_links.push(PortalEpisodeLink {
-                    label,
-                    play_path: format!("xifan:{}:{}", ep_id, src_id),
-                    sid: src_id.to_string(),
-                    nid: ep_id.to_string(),
-                    update_date: String::new(),
-                });
-            }
-            if !ep_links.is_empty() {
-                groups.push(PortalSourceGroup {
-                    name: format!("[稀飯動漫] {}", if src_name.is_empty() { format!("線路 {}", s_idx + 1) } else { src_name }),
-                    video_key: String::new(),
-                    episodes: ep_links,
-                });
-            }
+            ep_links.push(PortalEpisodeLink {
+                label,
+                play_path: format!("xifan:{}:{}", ep_id, src_id),
+                sid: src_id.to_string(),
+                nid: ep_id.to_string(),
+                update_date: String::new(),
+            });
         }
-        if !groups.is_empty() {
-            return groups;
+        if !ep_links.is_empty() {
+            groups.push(PortalSourceGroup {
+                name: format!(
+                    "[稀飯動漫] {}",
+                    if src_name.is_empty() {
+                        format!("線路 {}", s_idx + 1)
+                    } else {
+                        src_name
+                    }
+                ),
+                video_key: String::new(),
+                episodes: ep_links,
+            });
         }
     }
-    Vec::new()
+    groups
 }
 
 fn bgm_infobox_value(subject: &Value, keys: &[&str]) -> String {
@@ -6694,8 +6879,27 @@ fn bgm_infobox_value(subject: &Value, keys: &[&str]) -> String {
     String::new()
 }
 
+fn kazumi_home_cache() -> &'static Mutex<Option<(Vec<PortalHomeSection>, std::time::Instant)>> {
+    static CACHE: OnceLock<Mutex<Option<(Vec<PortalHomeSection>, std::time::Instant)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn kazumi_detail_cache() -> &'static Mutex<HashMap<String, (PortalVodDetail, std::time::Instant)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (PortalVodDetail, std::time::Instant)>>> =
+        OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 #[tauri::command]
 pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
+    if let Ok(guard) = kazumi_home_cache().lock() {
+        if let Some((sections, exp)) = guard.as_ref() {
+            if *exp > std::time::Instant::now() {
+                return Ok(sections.clone());
+            }
+        }
+    }
     let (cal_res, hot_res, top_res, movie_res) = tokio::join!(
         bgm_get_json("/calendar"),
         bgm_search_subjects("", "heat", "", "", "", 1, 14),
@@ -6778,6 +6982,14 @@ pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
             });
         }
     }
+    if !sections.is_empty() {
+        if let Ok(mut guard) = kazumi_home_cache().lock() {
+            *guard = Some((
+                sections.clone(),
+                std::time::Instant::now() + std::time::Duration::from_secs(300),
+            ));
+        }
+    }
     Ok(sections)
 }
 
@@ -6858,6 +7070,13 @@ pub async fn fetch_kazumi_detail(id: String) -> Result<PortalVodDetail, String> 
     if clean_id.is_empty() {
         return Err("缺少 Kazumi 條目 ID".to_string());
     }
+    if let Ok(guard) = kazumi_detail_cache().lock() {
+        if let Some((cached, exp)) = guard.get(&clean_id) {
+            if *exp > std::time::Instant::now() {
+                return Ok(cached.clone());
+            }
+        }
+    }
     let subj_path = format!("/v0/subjects/{}", urlencoding::encode(&clean_id));
     let rel_path = format!("/v0/subjects/{}/subjects", urlencoding::encode(&clean_id));
     let (subj_res, rel_res) = tokio::join!(
@@ -6906,8 +7125,13 @@ pub async fn fetch_kazumi_detail(id: String) -> Result<PortalVodDetail, String> 
     }
     related_items.truncate(12);
 
-    Ok(PortalVodDetail {
-        id: if mapped.id.is_empty() { clean_id } else { mapped.id },
+    let out_id = if mapped.id.is_empty() {
+        clean_id.clone()
+    } else {
+        mapped.id
+    };
+    let detail_out = PortalVodDetail {
+        id: out_id,
         title: mapped.title,
         poster_url: mapped.poster_url,
         score: mapped.score,
@@ -6923,7 +7147,17 @@ pub async fn fetch_kazumi_detail(id: String) -> Result<PortalVodDetail, String> 
         source_groups,
         related_title: "相關動畫".to_string(),
         related_items,
-    })
+    };
+    if let Ok(mut guard) = kazumi_detail_cache().lock() {
+        guard.insert(
+            clean_id,
+            (
+                detail_out.clone(),
+                std::time::Instant::now() + std::time::Duration::from_secs(300),
+            ),
+        );
+    }
+    Ok(detail_out)
 }
 
 #[tauri::command]

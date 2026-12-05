@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
 import '../girigiri/girigiri_service.dart';
+import '../xifanacg/xifanacg_service.dart';
 import 'kazumi_models.dart';
 
 /// Client for Kazumi (Bangumi catalog + KazumiRules stream sources: GiriGiri + XifanACG).
@@ -17,6 +18,8 @@ class KazumiService {
   ];
 
   final http.Client _client;
+  ({List<KazumiHomeSection> data, DateTime expiresAt})? _homeCache;
+  final Map<String, ({KazumiVodDetail data, DateTime expiresAt})> _detailCache = {};
 
   KazumiService({http.Client? client}) : _client = client ?? http.Client();
 
@@ -174,17 +177,6 @@ class KazumiService {
         'Accept': 'application/json',
       };
 
-  Map<String, String> get _xifanHeaders => const {
-        'apikey': xifanAnonKey,
-        'Authorization': 'Bearer $xifanAnonKey',
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'Referer': '$xifanWebBase/',
-        'Origin': xifanWebBase,
-        'User-Agent':
-            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-      };
-
   Future<dynamic> _bgmGet(String path) async {
     final res = await _client
         .get(Uri.parse('$bgmApiBase$path'), headers: _bgmHeaders)
@@ -249,6 +241,10 @@ class KazumiService {
   }
 
   Future<List<KazumiHomeSection>> fetchHome() async {
+    final cached = _homeCache;
+    if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+      return cached.data;
+    }
     final results = await Future.wait([
       _bgmGet('/calendar').catchError((_) => const []),
       _postBgmSearch(sort: 'heat', page: 1, limit: 14),
@@ -305,6 +301,9 @@ class KazumiService {
     final movie = results[3] as KazumiPageResult;
     if (movie.items.isNotEmpty) {
       sections.add(KazumiHomeSection(title: '動畫劇場版', typeId: 'movie', items: movie.items));
+    }
+    if (sections.isNotEmpty) {
+      _homeCache = (data: sections, expiresAt: DateTime.now().add(const Duration(minutes: 5)));
     }
     return sections;
   }
@@ -370,104 +369,91 @@ class KazumiService {
   }
 
   Future<List<KazumiSourceGroup>> _queryGirigiriRule(List<String> targets) async {
+    final kws = targets.take(2).toList();
+    if (kws.isEmpty) return const [];
     final giri = GirigiriService(client: _client);
-    for (final kw in targets.take(2)) {
-      try {
-        final searchRes = await giri.search(kw, page: 1);
-        var bestId = '';
-        var bestScore = 0;
-        for (final item in searchRes.items) {
+    try {
+      final pages = await Future.wait(
+        kws.map((kw) async {
+          try {
+            return await giri.search(kw, page: 1);
+          } catch (_) {
+            return null;
+          }
+        }),
+      ).timeout(const Duration(seconds: 5));
+      var bestId = '';
+      var bestScore = 0;
+      for (final pageRes in pages) {
+        if (pageRes == null) continue;
+        for (final item in pageRes.items) {
           final s = scoreCandidateTitle(item.title, targets);
           if (s > bestScore) {
             bestScore = s;
             bestId = item.id;
           }
         }
-        if (bestScore < 220 || bestId.isEmpty) continue;
-        final detail = await giri.fetchDetail(bestId);
-        final groups = <KazumiSourceGroup>[];
-        for (final sg in detail.sourceGroups) {
-          final eps = sg.episodes
-              .where((e) => e.playPath.startsWith('http://') || e.playPath.startsWith('https://'))
-              .map((e) => KazumiEpisodeLink(label: e.label, playPath: e.playPath))
-              .toList();
-          if (eps.isNotEmpty) {
-            groups.add(KazumiSourceGroup(name: '[GiriGiri] ${sg.name}', episodes: eps));
-          }
+      }
+      if (bestScore < 220 || bestId.isEmpty) return const [];
+      final detail = await giri.fetchDetail(bestId).timeout(const Duration(seconds: 5));
+      final groups = <KazumiSourceGroup>[];
+      for (final sg in detail.sourceGroups) {
+        final eps = sg.episodes
+            .where((e) => e.playPath.startsWith('http://') || e.playPath.startsWith('https://'))
+            .map((e) => KazumiEpisodeLink(label: e.label, playPath: e.playPath))
+            .toList();
+        if (eps.isNotEmpty) {
+          groups.add(KazumiSourceGroup(name: '[GiriGiri] ${sg.name}', episodes: eps));
         }
-        if (groups.isNotEmpty) return groups;
-      } catch (_) {}
+      }
+      return groups;
+    } catch (_) {
+      return const [];
     }
-    return const [];
   }
 
   Future<List<KazumiSourceGroup>> _queryXifanRule(List<String> targets) async {
-    for (final kw in targets.take(2)) {
-      try {
-        final searchRes = await _client
-            .post(
-              Uri.parse('$xifanApiBase/rest/v1/rpc/search_animes'),
-              headers: _xifanHeaders,
-              body: jsonEncode({
-                'search_term': kw,
-                'page_number': 1,
-                'items_per_page': 8,
-                'sort_by': 'view_count',
-                'sort_order': 'desc',
-              }),
-            )
-            .timeout(const Duration(seconds: 7));
-        if (searchRes.statusCode < 200 || searchRes.statusCode >= 300) continue;
-        final rows = jsonDecode(searchRes.body);
-        if (rows is! List) continue;
-        int bestId = 0;
-        int bestScore = 0;
-        for (final row in rows.whereType<Map>()) {
-          final title = ((row['title'] ?? row['title_original']) ?? '').toString();
-          final id = int.tryParse((row['id'] ?? '').toString()) ?? 0;
-          final s = scoreCandidateTitle(title, targets);
-          if (s > bestScore && id > 0) {
+    final kws = targets.take(2).toList();
+    if (kws.isEmpty) return const [];
+    final xifan = XifanacgService(client: _client);
+    try {
+      final pages = await Future.wait(
+        kws.map((kw) async {
+          try {
+            return await xifan.search(kw, page: 1);
+          } catch (_) {
+            return null;
+          }
+        }),
+      ).timeout(const Duration(seconds: 5));
+      var bestId = '';
+      var bestScore = 0;
+      for (final pageRes in pages) {
+        if (pageRes == null) continue;
+        for (final item in pageRes.items) {
+          final s = scoreCandidateTitle(item.title, targets);
+          if (s > bestScore && item.id.isNotEmpty) {
             bestScore = s;
-            bestId = id;
+            bestId = item.id;
           }
         }
-        if (bestScore < 220 || bestId <= 0) continue;
-        final detailRes = await _client
-            .post(
-              Uri.parse('$xifanApiBase/rest/v1/rpc/get_anime_detail'),
-              headers: _xifanHeaders,
-              body: jsonEncode({'p_id': bestId}),
-            )
-            .timeout(const Duration(seconds: 7));
-        if (detailRes.statusCode < 200 || detailRes.statusCode >= 300) continue;
-        final detail = jsonDecode(detailRes.body) as Map<String, dynamic>;
-        final sources = (detail['sources'] as List? ?? []);
-        final groups = <KazumiSourceGroup>[];
-        for (final src in sources.whereType<Map>()) {
-          final srcId = int.tryParse((src['id'] ?? '').toString()) ?? 0;
-          if (srcId <= 0) continue;
-          final srcName = ((src['name'] ?? src['code']) ?? '稀飯').toString().trim();
-          final eps = <KazumiEpisodeLink>[];
-          final rawEps = (src['episodes'] as List? ?? []).whereType<Map>().toList();
-          for (var i = 0; i < rawEps.length; i++) {
-            final ep = rawEps[i];
-            final epId = int.tryParse((ep['id'] ?? '').toString()) ?? 0;
-            if (epId <= 0) continue;
-            final title = (ep['title'] ?? '').toString().trim();
-            final epNum = (ep['episode_number'] ?? '').toString().trim();
-            final label = title.isNotEmpty
-                ? title
-                : (epNum.isNotEmpty ? '第$epNum話' : '第${i + 1}話');
-            eps.add(KazumiEpisodeLink(label: label, playPath: 'xifan:$epId:$srcId'));
-          }
-          if (eps.isNotEmpty) {
-            groups.add(KazumiSourceGroup(name: '[稀飯動漫] $srcName', episodes: eps));
-          }
+      }
+      if (bestScore < 220 || bestId.isEmpty) return const [];
+      final detail = await xifan.fetchDetail(bestId).timeout(const Duration(seconds: 5));
+      final groups = <KazumiSourceGroup>[];
+      for (final sg in detail.sourceGroups) {
+        final eps = sg.episodes
+            .where((e) => e.playPath.isNotEmpty)
+            .map((e) => KazumiEpisodeLink(label: e.label, playPath: 'xifan:${e.playPath}'))
+            .toList();
+        if (eps.isNotEmpty) {
+          groups.add(KazumiSourceGroup(name: '[稀飯動漫] ${sg.name}', episodes: eps));
         }
-        if (groups.isNotEmpty) return groups;
-      } catch (_) {}
+      }
+      return groups;
+    } catch (_) {
+      return const [];
     }
-    return const [];
   }
 
   static String _extractInfobox(Map<String, dynamic> subj, List<String> keys) {
@@ -493,6 +479,10 @@ class KazumiService {
   Future<KazumiVodDetail> fetchDetail(String idOrUrl) async {
     final id = extractSubjectId(idOrUrl);
     if (id.isEmpty) throw Exception('缺少 Kazumi 條目 ID');
+    final cached = _detailCache[id];
+    if (cached != null && cached.expiresAt.isAfter(DateTime.now())) {
+      return cached.data;
+    }
 
     final resPair = await Future.wait([
       _bgmGet('/v0/subjects/$id'),
@@ -528,7 +518,7 @@ class KazumiService {
       }
     }
 
-    return KazumiVodDetail(
+    final detailOut = KazumiVodDetail(
       id: mapped?.id ?? id,
       title: mapped?.title ?? id,
       posterUrl: mapped?.posterUrl ?? '',
@@ -543,32 +533,15 @@ class KazumiService {
       sourceGroups: sourceGroups,
       relatedItems: relatedItems.take(12).toList(),
     );
+    _detailCache[id] = (data: detailOut, expiresAt: DateTime.now().add(const Duration(minutes: 5)));
+    return detailOut;
   }
 
   Future<String?> resolvePlayStreamUrl(String rawPath) async {
     final clean = rawPath.trim();
     if (clean.isEmpty) return null;
     if (clean.startsWith('xifan:')) {
-      final parts = clean.split(':');
-      if (parts.length < 3) return null;
-      final epId = int.tryParse(parts[1]) ?? 0;
-      final srcId = int.tryParse(parts[2]) ?? 0;
-      if (epId <= 0 || srcId <= 0) return null;
-      final res = await _client
-          .post(
-            Uri.parse('$xifanApiBase/functions/v1/issue-web-playback'),
-            headers: _xifanHeaders,
-            body: jsonEncode({
-              'action': 'fallback',
-              'episode_id': epId,
-              'source_id': srcId,
-            }),
-          )
-          .timeout(const Duration(seconds: 10));
-      if (res.statusCode < 200 || res.statusCode >= 300) return null;
-      final data = jsonDecode(res.body) as Map<String, dynamic>;
-      final url = (data['url'] ?? '').toString().trim();
-      return url.isEmpty ? null : url;
+      return XifanacgService(client: _client).resolvePlayStreamUrl(clean);
     }
     if (clean.startsWith('http://') || clean.startsWith('https://')) {
       return clean;

@@ -254,9 +254,11 @@ async fn handle_remote_stream(
         reqwest::Method::GET
     };
 
-    let mut req = client
-        .request(req_method.clone(), &target_url)
-        .header(header::REFERER, referer);
+    let skip_referer = referer.trim().is_empty() || target_url.contains("moedot.net");
+    let mut req = client.request(req_method.clone(), &target_url);
+    if !skip_referer {
+        req = req.header(header::REFERER, referer);
+    }
     if let Some(r) = &range_hdr {
         req = req.header(header::RANGE, r);
     }
@@ -271,6 +273,16 @@ async fn handle_remote_stream(
                 .unwrap();
         }
     };
+
+    if !skip_referer && matches!(upstream.status().as_u16(), 400 | 403) {
+        let mut bare_req = client.request(req_method.clone(), &target_url);
+        if let Some(r) = &range_hdr {
+            bare_req = bare_req.header(header::RANGE, r);
+        }
+        if let Ok(r2) = bare_req.send().await {
+            upstream = r2;
+        }
+    }
 
     if matches!(upstream.status().as_u16(), 403 | 404 | 410) && !page_url.trim().is_empty() {
         if let Ok(fresh) = resolve_stream_url_cached(page_url, true).await {
@@ -427,20 +439,22 @@ async fn handle_hls_proxy(
     } else {
         reqwest::Method::GET
     };
-    let mut req = client
-        .request(req_method, target_url)
-        .header(header::REFERER, referer);
-    if let Ok(parsed_ref) = reqwest::Url::parse(referer) {
-        if let Some(host) = parsed_ref.host_str() {
-            let origin = format!("{}://{}", parsed_ref.scheme(), host);
-            req = req.header(header::ORIGIN, origin);
+    let skip_referer = referer.trim().is_empty() || target_url.contains("moedot.net");
+    let mut req = client.request(req_method.clone(), target_url);
+    if !skip_referer {
+        req = req.header(header::REFERER, referer);
+        if let Ok(parsed_ref) = reqwest::Url::parse(referer) {
+            if let Some(host) = parsed_ref.host_str() {
+                let origin = format!("{}://{}", parsed_ref.scheme(), host);
+                req = req.header(header::ORIGIN, origin);
+            }
         }
     }
     if let Some(r) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
         req = req.header(header::RANGE, r);
     }
 
-    let upstream = match req.send().await {
+    let mut upstream = match req.send().await {
         Ok(r) => r,
         Err(e) => {
             return Response::builder()
@@ -450,6 +464,15 @@ async fn handle_hls_proxy(
                 .unwrap();
         }
     };
+    if !skip_referer && matches!(upstream.status().as_u16(), 400 | 403) {
+        let mut bare = client.request(req_method, target_url);
+        if let Some(r) = req_headers.get(header::RANGE).and_then(|v| v.to_str().ok()) {
+            bare = bare.header(header::RANGE, r);
+        }
+        if let Ok(r2) = bare.send().await {
+            upstream = r2;
+        }
+    }
 
     let status = StatusCode::from_u16(upstream.status().as_u16()).unwrap_or(StatusCode::OK);
     let final_url = upstream.url().clone();

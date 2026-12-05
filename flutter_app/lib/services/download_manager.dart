@@ -1689,6 +1689,7 @@ class DownloadManager extends ChangeNotifier {
               streamUrl.contains('xifanacg') ||
               streamUrl.contains('moedot.net') ||
               streamUrl.contains('xfvod.pro');
+          final isMoedotCdn = streamUrl.contains('moedot.net');
           final isDbkkStream = part.url.contains('dbkk.cc') ||
               streamUrl.contains('dbkk.cc');
           final isDubokuStream = isDbkkStream ||
@@ -1696,30 +1697,31 @@ class DownloadManager extends ChangeNotifier {
               part.url.contains('dbku.tv') ||
               streamUrl.contains('dbokutv.com') ||
               streamUrl.contains('dbku.tv');
+          final streamReferer = isKubbStream
+              ? 'https://www.kubb.tv/'
+              : (isXiaobaoStream
+                  ? 'https://www.xiaobaotv.tv/'
+                  : (isNunuyyStream
+                      ? 'https://www.nunuyy5.com/'
+                      : (isHuarenokStream
+                          ? 'https://huavod.com/'
+                          : (isKkys20Stream
+                              ? Kkys20Service.detailUrl(
+                                  Kkys20Service.extractVodId(part.url),
+                                )
+                              : (isXifanStream
+                                  ? (isMoedotCdn ? '' : 'https://next.xifanacg.com/')
+                                  : (isGirigiriStream
+                                      ? 'https://ani.girigirilove.com/'
+                                      : (isDbkkStream
+                                          ? 'https://www.dbkk.cc/'
+                                          : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/'))))))));
           final streamHeaders = {
-            'Referer': isKubbStream
-                ? 'https://www.kubb.tv/'
-                : (isXiaobaoStream
-                    ? 'https://www.xiaobaotv.tv/'
-                    : (isNunuyyStream
-                        ? 'https://www.nunuyy5.com/'
-                        : (isHuarenokStream
-                            ? 'https://huavod.com/'
-                            : (isKkys20Stream
-                                ? Kkys20Service.detailUrl(
-                                    Kkys20Service.extractVodId(part.url),
-                                  )
-                                : (isXifanStream
-                                    ? 'https://next.xifanacg.com/'
-                                    : (isGirigiriStream
-                                        ? 'https://ani.girigirilove.com/'
-                                        : (isDbkkStream
-                                            ? 'https://www.dbkk.cc/'
-                                            : (isDubokuStream ? 'https://www.dbku.tv/' : 'https://srgoideas.com/')))))))),
+            if (streamReferer.isNotEmpty) 'Referer': streamReferer,
             if (isKubbStream) 'Origin': 'https://www.kubb.tv',
             if (isKkys20Stream) 'Origin': 'https://www.kkys20.com',
             if (isGirigiriStream && !isXifanStream) 'Origin': 'https://ani.girigirilove.com',
-            if (isXifanStream) 'Origin': 'https://next.xifanacg.com',
+            if (isXifanStream && !isMoedotCdn) 'Origin': 'https://next.xifanacg.com',
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };
 

@@ -118,12 +118,7 @@ class XifanacgService {
     }
 
     private suspend fun rpcPost(fnName: String, body: JSONObject): String {
-        val (code, text) = HttpClientProvider.postJson(
-            "$API_BASE/rest/v1/rpc/$fnName",
-            body.toString(),
-            headers(),
-            timeoutSec = 12L
-        )
+        val (code, text) = KazumiService.postXifanRpc(fnName, body.toString(), timeoutSec = 12L)
         if (code !in 200..299) throw IllegalStateException("XifanACG HTTP $code")
         return text
     }
