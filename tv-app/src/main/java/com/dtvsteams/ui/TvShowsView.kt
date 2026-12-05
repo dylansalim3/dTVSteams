@@ -94,7 +94,9 @@ class TvShowsView(
     private lateinit var paginationBar: LinearLayout
 
     private val adapter = EpisodeAdapter()
+    private var lastDownloadSnapshot: Pair<Int, Set<String>>? = null
     private val stateListener: () -> Unit = { activity.runOnUiThread { refreshBadgesAndGrid() } }
+    private val downloadListener: () -> Unit = { activity.runOnUiThread { onDownloadsChanged() } }
 
     init {
         buildLayout()
@@ -102,7 +104,7 @@ class TvShowsView(
         PlaybackHistoryManager.addListener(stateListener)
         SearchHistoryManager.addListener(stateListener)
         UpdateManager.addListener(stateListener)
-        DownloadManager.addListener(stateListener)
+        DownloadManager.addListener(downloadListener)
         loadInitialChannel(currentChannel)
         requestInitialFocus()
     }
@@ -143,7 +145,7 @@ class TvShowsView(
         PlaybackHistoryManager.removeListener(stateListener)
         SearchHistoryManager.removeListener(stateListener)
         UpdateManager.removeListener(stateListener)
-        DownloadManager.removeListener(stateListener)
+        DownloadManager.removeListener(downloadListener)
     }
 
     private fun cancelGlobalSearch() {
@@ -444,23 +446,35 @@ class TvShowsView(
     }
 
     private fun updateTopBadges() {
-        channelSwitchBtn.text = "${currentChannel.name} ▾"
+        val nextChannelLabel = "${currentChannel.name} ▾"
+        if (channelSwitchBtn.text.toString() != nextChannelLabel) {
+            channelSwitchBtn.text = nextChannelLabel
+        }
         val iconDrawable = ContextCompat.getDrawable(activity, ShowChannels.getDrawableRes(currentChannel.id))?.mutate()
         if (iconDrawable != null) {
             val iconSize = dp(activity, 18)
             iconDrawable.setBounds(0, 0, iconSize, iconSize)
             channelSwitchBtn.setCompoundDrawablesRelative(iconDrawable, null, null, null)
         }
-        searchTriggerBtn.text = if (searchQuery.isEmpty()) "🔍 搜尋" else "🔍 $searchQuery ×"
+        val nextSearchLabel = if (searchQuery.isEmpty()) "🔍 搜尋" else "🔍 $searchQuery ×"
+        if (searchTriggerBtn.text.toString() != nextSearchLabel) {
+            searchTriggerBtn.text = nextSearchLabel
+        }
         val favCount = FavoritesManager.count()
         val dlCount = DownloadManager.completedCount() + DownloadManager.activeCount()
-        libraryBtn.text = when {
+        val nextLibraryLabel = when {
             dlCount > 0 && favCount > 0 -> "📚 媒體庫 ($favCount/$dlCount)"
             dlCount > 0 -> "⬇ 收藏與下載 ($dlCount)"
             favCount > 0 -> "♥ 收藏與下載 ($favCount)"
             else -> "📚 收藏與下載"
         }
-        settingsBtn.text = if (UpdateManager.updateAvailable) "⚙ 新版本!" else "⚙ 設定"
+        if (libraryBtn.text.toString() != nextLibraryLabel) {
+            libraryBtn.text = nextLibraryLabel
+        }
+        val nextSettingsLabel = if (UpdateManager.updateAvailable) "⚙ 新版本!" else "⚙ 設定"
+        if (settingsBtn.text.toString() != nextSettingsLabel) {
+            settingsBtn.text = nextSettingsLabel
+        }
     }
 
     private fun loadInitialChannel(channel: ShowChannel) {
@@ -545,12 +559,43 @@ class TvShowsView(
         return filtered
     }
 
+    private fun currentDownloadSnapshot(): Pair<Int, Set<String>> {
+        val dlCount = DownloadManager.completedCount() + DownloadManager.activeCount()
+        val completedIds = allEpisodes
+            .filter { ep -> ep.parts.any { DownloadManager.isDownloaded(ep.id, it.label) } }
+            .mapTo(hashSetOf()) { it.id }
+        return dlCount to completedIds
+    }
+
+    private fun onDownloadsChanged() {
+        val snap = currentDownloadSnapshot()
+        val prev = lastDownloadSnapshot
+        if (snap == prev) return
+        lastDownloadSnapshot = snap
+        if (prev == null || snap.first != prev.first) {
+            updateTopBadges()
+        }
+        if (prev == null) {
+            adapter.notifyDataSetChanged()
+        } else if (snap.second != prev.second) {
+            val changedIds = (snap.second - prev.second) + (prev.second - snap.second)
+            for (epId in changedIds) {
+                val idx = adapter.indexOfEpisode(epId)
+                if (idx >= 0) {
+                    adapter.notifyItemChanged(idx, EPISODE_PAYLOAD_BADGE)
+                }
+            }
+        }
+    }
+
     private fun refreshBadgesAndGrid() {
+        lastDownloadSnapshot = currentDownloadSnapshot()
         updateTopBadges()
         adapter.notifyDataSetChanged()
     }
 
     private fun renderGridAndPagination(scrollToTop: Boolean = false, focusFirstItem: Boolean = false) {
+        lastDownloadSnapshot = currentDownloadSnapshot()
         val list = displayEpisodes()
         val searchSuffix = if (searchQuery.isNotEmpty()) " · 搜尋「$searchQuery」" else ""
         statusText.text = "最新劇集與節目 (${list.size} 集) · 第 $currentPage 頁$searchSuffix"
@@ -663,6 +708,17 @@ class TvShowsView(
         private val horizontal: Boolean = false
     ) : RecyclerView.Adapter<EpisodeAdapter.VH>() {
         private var items: List<CatalogEpisode> = emptyList()
+        private val stableIds = HashMap<String, Long>()
+        private var nextStableId = 1L
+
+        init {
+            setHasStableIds(true)
+        }
+
+        override fun getItemId(position: Int): Long {
+            val key = items[position].id
+            return stableIds.getOrPut(key) { nextStableId++ }
+        }
 
         fun submit(list: List<CatalogEpisode>) {
             items = list
@@ -742,6 +798,31 @@ class TvShowsView(
 
         override fun getItemCount(): Int = items.size
 
+        override fun onBindViewHolder(holder: VH, position: Int, payloads: MutableList<Any>) {
+            if (payloads.contains(EPISODE_PAYLOAD_BADGE)) {
+                val ep = items[position]
+                bindStatusText(holder, ep, PlaybackHistoryManager.getEpisodeProgress(ep.id, ep.parts.size.coerceAtLeast(1)))
+                return
+            }
+            super.onBindViewHolder(holder, position, payloads)
+        }
+
+        private fun bindStatusText(holder: VH, ep: CatalogEpisode, prog: Float) {
+            val isFav = FavoritesManager.isFavorite(ep.id)
+            val hasOffline = ep.parts.any { DownloadManager.isDownloaded(ep.id, it.label) }
+            val statusParts = buildList {
+                add("共 ${ep.parts.size} 分段")
+                if (hasOffline) add("⬇ 已離線")
+                if (prog >= 0.9f) add("✓ 已看完") else if (prog > 0f) add("已看 ${(prog * 100).toInt()}%")
+                if (isFav) add("♥ 已收藏")
+                add("按 OK 選集/播放")
+            }
+            val nextText = statusParts.joinToString(" · ")
+            if (holder.statusTxt.text.toString() != nextText) {
+                holder.statusTxt.text = nextText
+            }
+        }
+
         override fun onBindViewHolder(holder: VH, position: Int) {
             val ep = items[position]
             val t = SettingsManager.activeTheme
@@ -794,16 +875,7 @@ class TvShowsView(
             } else {
                 holder.progressTrack.visibility = View.GONE
             }
-            val isFav = FavoritesManager.isFavorite(ep.id)
-            val hasOffline = ep.parts.any { DownloadManager.isDownloaded(ep.id, it.label) }
-            val statusParts = buildList {
-                add("共 ${ep.parts.size} 分段")
-                if (hasOffline) add("⬇ 已離線")
-                if (prog >= 0.9f) add("✓ 已看完") else if (prog > 0f) add("已看 ${(prog * 100).toInt()}%")
-                if (isFav) add("♥ 已收藏")
-                add("按 OK 選集/播放")
-            }
-            holder.statusTxt.text = statusParts.joinToString(" · ")
+            bindStatusText(holder, ep, prog)
 
             holder.card.setOnClickListener {
                 Dialogs.showEpisodeQuickActionDialog(activity, ep) { partIdx ->
@@ -840,3 +912,5 @@ class TvShowsView(
         ) : RecyclerView.ViewHolder(card)
     }
 }
+
+private const val EPISODE_PAYLOAD_BADGE = "badge"

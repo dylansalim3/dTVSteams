@@ -820,11 +820,14 @@ class PlayerActivity : AppCompatActivity() {
         val part = currentPart()
         val label = part?.label.orEmpty()
         val item = if (label.isNotEmpty()) DownloadManager.getItem(currentEpisode.id, label) else null
-        downloadBtn.text = when (item?.status) {
+        val nextText = when (item?.status) {
             TvDownloadStatus.COMPLETED -> "✓ 已離線"
             TvDownloadStatus.DOWNLOADING -> "⬇ ${item.progressPercent}%"
             TvDownloadStatus.PAUSED -> "⬇ 已暫停"
             else -> "⬇ 下載"
+        }
+        if (downloadBtn.text.toString() != nextText) {
+            downloadBtn.text = nextText
         }
     }
 

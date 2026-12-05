@@ -1633,6 +1633,7 @@ class VodDetailView(
     private var lastDetailError = false
 
     private lateinit var loadingView: LinearLayout
+    private lateinit var detailBackBtn: TextView
     private lateinit var scrollContent: LinearLayout
     private lateinit var playPrimaryBtn: TextView
     private lateinit var favBtn: TextView
@@ -1640,13 +1641,16 @@ class VodDetailView(
     private lateinit var episodeSortRow: LinearLayout
     private lateinit var episodeGrid: LinearLayout
 
-    private val stateListener: () -> Unit = { activity.runOnUiThread { refreshEpisodesAndFav() } }
+    private var lastDownloadedPartLabels: Set<String>? = null
+    private val episodePartButtons = mutableMapOf<Int, TextView>()
+    private val favHistoryListener: () -> Unit = { activity.runOnUiThread { refreshEpisodesAndFav() } }
+    private val downloadListener: () -> Unit = { activity.runOnUiThread { onDownloadsChanged() } }
 
     init {
         buildSkeleton()
-        FavoritesManager.addListener(stateListener)
-        PlaybackHistoryManager.addListener(stateListener)
-        DownloadManager.addListener(stateListener)
+        FavoritesManager.addListener(favHistoryListener)
+        PlaybackHistoryManager.addListener(favHistoryListener)
+        DownloadManager.addListener(downloadListener)
         loadDetail()
     }
 
@@ -1659,9 +1663,9 @@ class VodDetailView(
     }
 
     fun destroy() {
-        FavoritesManager.removeListener(stateListener)
-        PlaybackHistoryManager.removeListener(stateListener)
-        DownloadManager.removeListener(stateListener)
+        FavoritesManager.removeListener(favHistoryListener)
+        PlaybackHistoryManager.removeListener(favHistoryListener)
+        DownloadManager.removeListener(downloadListener)
     }
 
     fun rebuildTheme() {
@@ -1680,7 +1684,8 @@ class VodDetailView(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, 0, 0, dp(activity, 10))
         }
-        topBar.addView(UiHelpers.makeSecondaryButton(activity, "← 返回") { onBack() })
+        detailBackBtn = UiHelpers.makeSecondaryButton(activity, "← 返回") { onBack() }
+        topBar.addView(detailBackBtn)
         topBar.addView(TextView(activity).apply {
             text = "${portalType.emoji} ${card.title}"
             textSize = 18f
@@ -1708,6 +1713,7 @@ class VodDetailView(
 
     private fun loadDetail() {
         lastDetailError = false
+        lastDownloadedPartLabels = null
         loadingView.visibility = View.VISIBLE
         scrollContent.removeAllViews()
         scope.launch {
@@ -2009,87 +2015,151 @@ class VodDetailView(
         playPrimaryBtn.post { playPrimaryBtn.requestFocus() }
     }
 
+    private fun onDownloadsChanged() {
+        val d = detail ?: return
+        val epModel = buildCatalogEpisode(d, selectedGroupIdx)
+        val downloaded = epModel.parts
+            .filter { DownloadManager.isDownloaded(epModel.id, it.label) }
+            .mapTo(hashSetOf()) { it.label }
+        if (downloaded == lastDownloadedPartLabels) return
+        lastDownloadedPartLabels = downloaded
+        if (episodePartButtons.size == epModel.parts.size && epModel.parts.isNotEmpty()) {
+            epModel.parts.forEachIndexed { realIdx, part ->
+                val btn = episodePartButtons[realIdx] ?: return@forEachIndexed
+                val rec = PlaybackHistoryManager.getRecord(epModel.id, part.label)
+                val suffix = buildString {
+                    if (downloaded.contains(part.label)) append(" ⬇")
+                    if (rec?.isCompleted == true) append(" ✓")
+                    else if (rec != null) append(" ▶")
+                }
+                val nextLabel = "${part.label}$suffix"
+                if (btn.text.toString() != nextLabel) {
+                    btn.text = nextLabel
+                }
+            }
+            return
+        }
+        refreshEpisodesAndFav()
+    }
+
     private fun refreshEpisodesAndFav(focusSourceGroupIdx: Int? = null, focusSortButton: Boolean = false) {
         val d = detail ?: return
         val epModel = buildCatalogEpisode(d, selectedGroupIdx)
         if (::favBtn.isInitialized) {
-            favBtn.text = if (FavoritesManager.isFavorite(epModel.id)) "♥ 已收藏" else "♡ 收藏"
-        }
-
-        if (::sourceTabRow.isInitialized) {
-            sourceTabRow.removeAllViews()
-            var focusTarget: View? = null
-            d.sourceGroups.forEachIndexed { idx, grp ->
-                val chip = UiHelpers.makeChip(activity, "${grp.name} (${grp.episodes.size})", idx == selectedGroupIdx) {
-                    selectedGroupIdx = idx
-                    refreshEpisodesAndFav(focusSourceGroupIdx = idx)
-                }.apply {
-                    layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                        marginEnd = dp(activity, 6)
-                    }
-                }
-                sourceTabRow.addView(chip)
-                if (focusSourceGroupIdx == idx) focusTarget = chip
-            }
-            focusTarget?.requestFocus()
-        }
-
-        if (::episodeSortRow.isInitialized) {
-            val t = SettingsManager.activeTheme
-            episodeSortRow.removeAllViews()
-            episodeSortRow.addView(TextView(activity).apply {
-                text = "劇集列表 (${epModel.parts.size})"
-                textSize = 14f
-                setTypeface(null, Typeface.BOLD)
-                setTextColor(t.textPrimary)
-                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            })
-            if (epModel.parts.size > 1) {
-                val sortBtn = UiHelpers.makeSecondaryButton(
-                    activity,
-                    if (isReversedOrder) "↓ 倒序 (最新集數在前)" else "↑ 正序 (第 1 集在前)"
-                ) {
-                    isReversedOrder = !isReversedOrder
-                    refreshEpisodesAndFav(focusSortButton = true)
-                }
-                episodeSortRow.addView(sortBtn)
-                if (focusSortButton) sortBtn.requestFocus()
+            val nextFavText = if (FavoritesManager.isFavorite(epModel.id)) "♥ 已收藏" else "♡ 收藏"
+            if (favBtn.text.toString() != nextFavText) {
+                favBtn.text = nextFavText
             }
         }
 
-        if (::episodeGrid.isInitialized) {
-            episodeGrid.removeAllViews()
-            val parts = epModel.parts
-            val perRow = 5
-            var row: LinearLayout? = null
-            val displayIndices = if (isReversedOrder) parts.indices.reversed().toList() else parts.indices.toList()
-            displayIndices.forEachIndexed { posInGrid, realIdx ->
-                if (posInGrid % perRow == 0) {
-                    row = LinearLayout(activity).apply {
-                        orientation = LinearLayout.HORIZONTAL
-                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-                            bottomMargin = dp(activity, 6)
+        val savedFocusTag = if (focusSourceGroupIdx == null && !focusSortButton && ::scrollContent.isInitialized) {
+            (scrollContent.findFocus()?.tag as? String)?.takeIf { it.startsWith("vod_detail_") }
+        } else {
+            null
+        }
+        val prevBackFocusable = if (::detailBackBtn.isInitialized) detailBackBtn.isFocusable else false
+        if (::detailBackBtn.isInitialized && (savedFocusTag != null || focusSourceGroupIdx != null || focusSortButton)) {
+            detailBackBtn.isFocusable = false
+        }
+        try {
+            if (::sourceTabRow.isInitialized) {
+                sourceTabRow.removeAllViews()
+                var focusTarget: View? = null
+                d.sourceGroups.forEachIndexed { idx, grp ->
+                    val chip = UiHelpers.makeChip(activity, "${grp.name} (${grp.episodes.size})", idx == selectedGroupIdx) {
+                        selectedGroupIdx = idx
+                        refreshEpisodesAndFav(focusSourceGroupIdx = idx)
+                    }.apply {
+                        tag = "vod_detail_src:$idx"
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                            marginEnd = dp(activity, 6)
                         }
                     }
-                    episodeGrid.addView(row)
+                    sourceTabRow.addView(chip)
+                    if (focusSourceGroupIdx == idx) focusTarget = chip
                 }
-                val part = parts[realIdx]
-                val rec = PlaybackHistoryManager.getRecord(epModel.id, part.label)
-                val isDl = DownloadManager.isDownloaded(epModel.id, part.label)
-                val suffix = buildString {
-                    if (isDl) append(" ⬇")
-                    if (rec?.isCompleted == true) append(" ✓")
-                    else if (rec != null) append(" ▶")
+                focusTarget?.requestFocus()
+            }
+
+            if (::episodeSortRow.isInitialized) {
+                val t = SettingsManager.activeTheme
+                episodeSortRow.removeAllViews()
+                episodeSortRow.addView(TextView(activity).apply {
+                    text = "劇集列表 (${epModel.parts.size})"
+                    textSize = 14f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(t.textPrimary)
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                })
+                if (epModel.parts.size > 1) {
+                    val sortBtn = UiHelpers.makeSecondaryButton(
+                        activity,
+                        if (isReversedOrder) "↓ 倒序 (最新集數在前)" else "↑ 正序 (第 1 集在前)"
+                    ) {
+                        isReversedOrder = !isReversedOrder
+                        refreshEpisodesAndFav(focusSortButton = true)
+                    }.apply {
+                        tag = "vod_detail_sort"
+                    }
+                    episodeSortRow.addView(sortBtn)
+                    if (focusSortButton) sortBtn.requestFocus()
                 }
-                val recModels = buildRecommendationEpisodes(d)
-                val btn = UiHelpers.makeFocusableButton(activity, "${part.label}$suffix", selected = rec != null, compact = true) {
-                    onPlayEpisode(epModel, realIdx, recModels)
-                }.apply {
-                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
-                        if (posInGrid % perRow > 0) marginStart = dp(activity, 6)
+            }
+
+            val downloadedSet = hashSetOf<String>()
+            episodePartButtons.clear()
+            if (::episodeGrid.isInitialized) {
+                episodeGrid.removeAllViews()
+                val parts = epModel.parts
+                val perRow = 5
+                var row: LinearLayout? = null
+                val displayIndices = if (isReversedOrder) parts.indices.reversed().toList() else parts.indices.toList()
+                displayIndices.forEachIndexed { posInGrid, realIdx ->
+                    if (posInGrid % perRow == 0) {
+                        row = LinearLayout(activity).apply {
+                            orientation = LinearLayout.HORIZONTAL
+                            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                                bottomMargin = dp(activity, 6)
+                            }
+                        }
+                        episodeGrid.addView(row)
+                    }
+                    val part = parts[realIdx]
+                    val rec = PlaybackHistoryManager.getRecord(epModel.id, part.label)
+                    val isDl = DownloadManager.isDownloaded(epModel.id, part.label)
+                    if (isDl) downloadedSet.add(part.label)
+                    val suffix = buildString {
+                        if (isDl) append(" ⬇")
+                        if (rec?.isCompleted == true) append(" ✓")
+                        else if (rec != null) append(" ▶")
+                    }
+                    val recModels = buildRecommendationEpisodes(d)
+                    val btn = UiHelpers.makeFocusableButton(activity, "${part.label}$suffix", selected = rec != null, compact = true) {
+                        onPlayEpisode(epModel, realIdx, recModels)
+                    }.apply {
+                        tag = "vod_detail_part:$realIdx"
+                        layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                            if (posInGrid % perRow > 0) marginStart = dp(activity, 6)
+                        }
+                    }
+                    episodePartButtons[realIdx] = btn
+                    row?.addView(btn)
+                }
+            } else {
+                epModel.parts.forEach { part ->
+                    if (DownloadManager.isDownloaded(epModel.id, part.label)) {
+                        downloadedSet.add(part.label)
                     }
                 }
-                row?.addView(btn)
+            }
+            lastDownloadedPartLabels = downloadedSet
+
+            if (savedFocusTag != null && ::scrollContent.isInitialized) {
+                scrollContent.findViewWithTag<View>(savedFocusTag)?.requestFocus()
+            }
+        } finally {
+            if (::detailBackBtn.isInitialized) {
+                detailBackBtn.isFocusable = prevBackFocusable
             }
         }
     }

@@ -989,10 +989,11 @@ object Dialogs {
                 visibility = View.GONE
             }
             val updateActionRow = LinearLayout(activity).apply { orientation = LinearLayout.HORIZONTAL }
+            var lastActionRowState: List<Boolean>? = null
 
             fun refreshUpdateUi() {
                 val u = UpdateManager.latestUpdate
-                statusTxt.text = when {
+                val nextStatus = when {
                     UpdateManager.isChecking -> "正在檢查 GitHub 最新版本..."
                     UpdateManager.isDownloading -> "正在下載 TV APK：${(UpdateManager.downloadProgress * 100).toInt()}%"
                     UpdateManager.errorMessage != null -> "⚠ ${UpdateManager.errorMessage}"
@@ -1000,15 +1001,28 @@ object Dialogs {
                     u != null -> "目前已是最新版本 v${UpdateManager.currentAppVersion}"
                     else -> "點擊檢查 GitHub Releases 是否有新版 TV APK"
                 }
+                if (statusTxt.text.toString() != nextStatus) {
+                    statusTxt.text = nextStatus
+                }
                 progressBar.visibility = if (UpdateManager.isDownloading) View.VISIBLE else View.GONE
                 progressBar.progress = (UpdateManager.downloadProgress * 100).toInt()
 
+                val actionRowState = listOf(
+                    UpdateManager.isChecking,
+                    UpdateManager.isDownloading,
+                    UpdateManager.updateAvailable,
+                    UpdateManager.isDownloaded
+                )
+                if (actionRowState == lastActionRowState) return
+                lastActionRowState = actionRowState
+
+                val savedTag = updateActionRow.findFocus()?.tag as? String
                 updateActionRow.removeAllViews()
                 updateActionRow.addView(UiHelpers.makeSecondaryButton(activity, if (UpdateManager.isChecking) "檢查中..." else "檢查更新") {
                     if (!UpdateManager.isChecking) {
                         scope.launch(Dispatchers.Main) { UpdateManager.checkForUpdate(manual = true) }
                     }
-                })
+                }.apply { tag = "upd_check" })
                 if (UpdateManager.updateAvailable && !UpdateManager.isDownloading) {
                     val label = if (UpdateManager.isDownloaded) "立即安裝更新" else "下載並安裝更新"
                     updateActionRow.addView(UiHelpers.makeFocusableButton(activity, label, selected = true) {
@@ -1034,6 +1048,7 @@ object Dialogs {
                             }
                         }
                     }.apply {
+                        tag = "upd_install"
                         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                             marginStart = dp(activity, 8)
                         }
@@ -1042,10 +1057,14 @@ object Dialogs {
                 updateActionRow.addView(UiHelpers.makeSecondaryButton(activity, "瀏覽器開啟") {
                     UpdateManager.openBrowserFallback(activity)
                 }.apply {
+                    tag = "upd_browser"
                     layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                         marginStart = dp(activity, 8)
                     }
                 })
+                if (savedTag != null) {
+                    (updateActionRow.findViewWithTag<View>(savedTag) ?: updateActionRow.getChildAt(0))?.requestFocus()
+                }
             }
 
             val updateListener: () -> Unit = { activity.runOnUiThread { refreshUpdateUi() } }
