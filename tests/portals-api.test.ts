@@ -10,6 +10,7 @@ import {
 import {
   extractDubokuVodId,
   onRequestGet as dubokuGet,
+  parseDubokuPlayStreamLines,
   parseDubokuPlayStreamUrl,
 // @ts-expect-error Untyped Cloudflare Pages JS module
 } from "../functions/api/duboku.js";
@@ -129,6 +130,21 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
 
     const dbkpHtml = `<a class="xpbtn" url="https://cdn.dbkk.cc/mando.m3u8">國語路線</a><a class="xpbtn" url="https://cdn.dbkk.cc/canto.m3u8">粵語主線</a>`;
     expect(parseDubokuPlayStreamUrl(dbkpHtml)).toBe("https://cdn.dbkk.cc/canto.m3u8");
+  });
+
+  it("ranks Duboku multi-line CDNs fastest-first and skips known-slow mirrors", () => {
+    const html = [
+      `<a class="xpbtn" url="https://iqiyi.qqqrst.com/20211031/euruJnft/index.m3u8">线路iqiyi</a>`,
+      `<a class="xpbtn" url="https://v.lzcdn24.com/20250626/35243_0615216d/index.m3u8">线路LZ</a>`,
+      `<a class="xpbtn" url="https://hn.bfvvs.com/play/BeX21lWb/index.m3u8">线路HN</a>`,
+    ].join("");
+    const lines = parseDubokuPlayStreamLines(html);
+    // Ranked list must lead with the fast lzcdn, never the slow qqqrst mirror.
+    expect(lines[0].url).toContain("lzcdn24");
+    expect(lines[0].url).not.toContain("qqqrst");
+    expect(lines[lines.length - 1].url).toContain("qqqrst");
+    // parseDubokuPlayStreamUrl picks the top ranked line.
+    expect(parseDubokuPlayStreamUrl(html)).toContain("lzcdn24");
   });
 
   it("rewrites HLS playlists through edge proxy in /api/duboku?action=hls and /api/kubb?action=hls", async () => {
