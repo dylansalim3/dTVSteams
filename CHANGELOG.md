@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.29.0](https://github.com/dylansalim3/dTVSteams/compare/v1.28.0...v1.29.0) (2026-12-05)
+
+
+### Features
+
+* **history:** merge watch history to one row per show, newest first, with source badge ([b1f9907](https://github.com/dylansalim3/dTVSteams/commit/b1f990715bf881c8ee5fd1b55e4e06b45d548f48))
+
 ## [1.28.0](https://github.com/dylansalim3/dTVSteams/compare/v1.27.0...v1.28.0) (2026-12-05)
 
 
