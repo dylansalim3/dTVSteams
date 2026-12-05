@@ -180,6 +180,19 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
         <h3 class="title">主線</h3>
         <ul class="myui-content__list"><li><a href="/movie/play/45210-1-1.html">第01集</a></li></ul>
       </div>
+      <div class="myui-panel myui-panel-bg">
+        <div class="myui-panel-box">
+          <div class="myui-panel__head"><h3 class="title">猜你喜欢</h3></div>
+          <div class="tab-content myui-panel_bd">
+            <ul id="type" class="myui-vodlist__bd tab-pane fade in active clearfix">
+              <li>
+                <a class="myui-vodlist__thumb" href="/movie/detail/35267979.html" title="爱·回家" data-original="/upload/vod/rel.webp"></a>
+                <h4 class="title"><a href="/movie/detail/35267979.html">爱·回家</a></h4>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </div>
     `;
     const detail = parseXiaobaoDetailHtml(detailHtml, "45210");
     expect(detail.title).toBe("光明之路");
@@ -191,6 +204,9 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
       sid: "1",
       nid: "1",
     });
+    expect(detail.relatedTitle).toBe("猜你喜欢");
+    expect(detail.relatedItems.length).toBe(1);
+    expect(detail.relatedItems[0].id).toBe("35267979");
 
     const playHtml = `<script>var player_aaaa={"url":"https%3A%2F%2Fcdn.xb.test%2Fplay%2Fmaster.m3u8","encrypt":1}</script>`;
     expect(parseXiaobaoPlayStreamUrl(playHtml)).toBe("https://cdn.xb.test/play/master.m3u8");

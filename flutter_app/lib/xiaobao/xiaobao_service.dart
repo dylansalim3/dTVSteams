@@ -630,7 +630,8 @@ class XiaobaoService {
 
       final items = <XiaobaoVodItem>[];
       final seen = <String>{currentId};
-      for (final card in _parseVodListNodes(box.querySelectorAll('ul.myui-vodlist li'))) {
+      for (final card in _parseVodListNodes(
+          box.querySelectorAll('ul.myui-vodlist li, ul.myui-vodlist__bd li'))) {
         if (seen.add(card.id)) items.add(card);
       }
       if (items.isNotEmpty) {

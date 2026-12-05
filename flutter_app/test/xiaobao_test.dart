@@ -153,12 +153,14 @@ const String _sampleDetailHtml = '''
 </div>
 <div class="myui-panel">
   <div class="myui-panel__head"><h3 class="title">猜你喜欢</h3></div>
-  <ul class="myui-vodlist">
-    <li>
-      <a class="myui-vodlist__thumb" href="/movie/detail/35185330.html" title="璀璨之城" data-original="/upload/vod/city.webp"></a>
-      <h4 class="title"><a href="/movie/detail/35185330.html">璀璨之城</a></h4>
-    </li>
-  </ul>
+  <div class="tab-content myui-panel_bd">
+    <ul id="type" class="myui-vodlist__bd tab-pane fade in active clearfix">
+      <li>
+        <a class="myui-vodlist__thumb" href="/movie/detail/35185330.html" title="璀璨之城" data-original="/upload/vod/city.webp"></a>
+        <h4 class="title"><a href="/movie/detail/35185330.html">璀璨之城</a></h4>
+      </li>
+    </ul>
+  </div>
 </div>
 </body></html>
 ''';

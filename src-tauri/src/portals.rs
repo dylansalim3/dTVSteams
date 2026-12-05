@@ -2809,7 +2809,7 @@ fn parse_xiaobao_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
     let mut related_items = Vec::new();
     let mut seen_related = HashSet::new();
     seen_related.insert(fallback_id.to_string());
-    let sel_vod_li = Selector::parse("ul.myui-vodlist li").unwrap();
+    let sel_vod_li = Selector::parse("ul.myui-vodlist li, ul.myui-vodlist__bd li").unwrap();
     for panel in doc.select(&sel_panel) {
         let heading = panel
             .select(&sel_head_title)

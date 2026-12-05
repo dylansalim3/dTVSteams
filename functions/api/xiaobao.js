@@ -575,11 +575,17 @@ export function parseXiaobaoDetailHtml(html, fallbackId) {
     const heading = h3 ? stripTags(h3[1]) : "";
     if (!heading || heading === "剧情简介" || heading === "影片评论") continue;
 
-    const vodUl = chunk.match(/<ul\b[^>]*class=["'][^"']*myui-vodlist\b(?!__)[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i);
-    if (!vodUl) continue;
-    const candidates = parseVodListItemsFromUl(vodUl[1]).filter(
-      (c) => !seenRelated.has(c.id) && seenRelated.add(c.id),
-    );
+    const vodUlRegex =
+      /<ul\b[^>]*class=["'][^"']*\bmyui-vodlist(?:__bd)?\b[^"']*["'][^>]*>([\s\S]*?)<\/ul>/gi;
+    const candidates = [];
+    let ulMatch;
+    while ((ulMatch = vodUlRegex.exec(chunk)) !== null) {
+      for (const c of parseVodListItemsFromUl(ulMatch[1])) {
+        if (!seenRelated.has(c.id) && seenRelated.add(c.id)) {
+          candidates.push(c);
+        }
+      }
+    }
     if (candidates.length > 0) {
       relatedTitle = heading;
       relatedItems.push(...candidates);

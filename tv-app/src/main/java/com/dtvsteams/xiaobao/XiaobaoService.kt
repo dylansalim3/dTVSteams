@@ -383,7 +383,7 @@ class XiaobaoService {
                 if (heading.isEmpty() || heading == "剧情简介" || heading == "影片评论" || box.selectFirst("ul.myui-content__list") != null) continue
                 val items = mutableListOf<XiaobaoVodItem>()
                 val seen = hashSetOf(currentId)
-                for (card in parseVodListNodes(box.select("ul.myui-vodlist li"))) {
+                for (card in parseVodListNodes(box.select("ul.myui-vodlist li, ul.myui-vodlist__bd li"))) {
                     if (seen.add(card.id)) items.add(card)
                 }
                 if (items.isNotEmpty()) return heading to items
