@@ -110,6 +110,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   // Vertical swipe brightness & volume state
   double _currentBrightness = 0.5;
   double _currentVolume = 1.0;
+  bool _promptedWriteSettings = false;
   bool _showBrightnessHud = false;
   bool _showVolumeHud = false;
   Timer? _hudFadeTimer;
@@ -143,6 +144,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   double _pinchBaseZoom = 1.0;
   bool _isPinching = false;
   bool _pinchConvertedFromFill = false;
+  bool _lastPinchSnappedFill = false;
+  Size _lastViewportSize = Size.zero;
   bool _showZoomHud = false;
   Timer? _zoomHudTimer;
   final Set<int> _activePointerIds = <int>{};
@@ -330,9 +333,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _settingsManager.addListener(_onSettingsUpdate);
     _sleepTimerManager.addListener(_onSleepTimerUpdate);
     _sleepTimerManager.onExpired = _onSleepTimerExpired;
-    _playbackBridge.getScreenBrightness().then((b) {
-      if (mounted) setState(() => _currentBrightness = b);
-    });
+    _syncDeviceBrightnessAndVolume();
     _initPlayerForPart(_currentPartIndex);
     _focusOsdEntryIfTv();
     _clockTimer = Timer.periodic(const Duration(seconds: 15), (_) {
@@ -340,6 +341,19 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final next = NativePlayerScreen.format12HourClock(DateTime.now());
       if (next != _clockText) {
         setState(() => _clockText = next);
+      }
+    });
+  }
+
+  void _syncDeviceBrightnessAndVolume() {
+    _playbackBridge.getScreenBrightness().then((b) {
+      if (mounted && !_isVerticalDragging && !_isPointerDown) {
+        setState(() => _currentBrightness = b);
+      }
+    });
+    _playbackBridge.getSystemVolume().then((v) {
+      if (mounted && v != null && !_isVerticalDragging && !_isPointerDown) {
+        setState(() => _currentVolume = v);
       }
     });
   }
@@ -591,6 +605,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _lastImmersiveUiState = null;
       _syncSystemUiMode();
       _syncAutoPip();
+      _syncDeviceBrightnessAndVolume();
     }
   }
 
@@ -781,6 +796,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       }
     });
     if (_showOsd) {
+      _syncDeviceBrightnessAndVolume();
       _focusOsdEntryIfTv();
     } else {
       _focusPlayerSurface();
@@ -1247,6 +1263,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _cycleScaleMode() {
     setState(() {
       _zoomScale = 1.0;
+      _lastPinchSnappedFill = false;
       _showZoomHud = false;
       switch (_scaleMode) {
         case VideoScaleMode.fit:
@@ -1300,7 +1317,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     final ratio = viewportAspect > videoAspect
         ? (viewportAspect / videoAspect)
         : (videoAspect / viewportAspect);
-    return ratio.clamp(1.05, 3.0);
+    return ratio.clamp(1.05, 4.5);
   }
 
   Widget _buildScaledVideoPlayer(VideoPlayerController controller) {
@@ -1336,14 +1353,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     };
 
     if (_zoomScale == 1.0) {
-      return baseVideo;
+      return Center(child: baseVideo);
     }
 
-    return ClipRect(
-      child: Transform.scale(
-        scale: _zoomScale,
-        alignment: Alignment.center,
-        child: baseVideo,
+    // Clip at the full viewport bounds (outside AspectRatio) so pinching out
+    // expands the video smoothly into the black bars just like YouTube mobile.
+    return SizedBox.expand(
+      child: ClipRect(
+        child: Center(
+          child: Transform.scale(
+            scale: _zoomScale,
+            alignment: Alignment.center,
+            child: baseVideo,
+          ),
+        ),
       ),
     );
   }
@@ -1912,6 +1935,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _beginPinchZoom(Size viewportSize) {
+    _lastViewportSize = viewportSize;
     _isPinching = true;
     _isVerticalDragging = false;
     _showBrightnessHud = false;
@@ -1930,6 +1954,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
   void _onPlayerScaleUpdate(ScaleUpdateDetails details, Size viewportSize) {
     if (_isScreenLocked) return;
+    _lastViewportSize = viewportSize;
 
     if (details.pointerCount >= 2 || _isPinching) {
       if (!_isPinching) {
@@ -1939,12 +1964,14 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _singleTapDebounce = null;
       _zoomHudTimer?.cancel();
 
-      final nextScale = (_pinchBaseZoom * details.scale).clamp(0.85, 4.0);
+      final coverRatio = _estimateCoverZoomRatio(viewportSize);
+      final nextScale = (_pinchBaseZoom * details.scale).clamp(0.92, coverRatio * 1.08);
       setState(() {
         if (_pinchConvertedFromFill && _scaleMode == VideoScaleMode.fill && (details.scale - 1.0).abs() > 0.02) {
           _scaleMode = VideoScaleMode.fit;
         }
         _zoomScale = nextScale;
+        _lastPinchSnappedFill = nextScale >= coverRatio * 0.96;
         _showZoomHud = true;
       });
       return;
@@ -1968,12 +1995,36 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
     if (_dragTarget == _VerticalDragTarget.brightness) {
       _currentBrightness = newValue;
-      _playbackBridge.setScreenBrightness(newValue);
+      _playbackBridge.setScreenBrightness(newValue).then((appliedSystem) async {
+        if (!appliedSystem && !_promptedWriteSettings && mounted) {
+          final canWrite = await _playbackBridge.canWriteSystemSettings();
+          if (!canWrite && !_promptedWriteSettings && mounted) {
+            _promptedWriteSettings = true;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: const Text('授權修改系統設定即可同步調整裝置系統亮度'),
+                duration: const Duration(seconds: 4),
+                action: SnackBarAction(
+                  label: '前往授權',
+                  textColor: _playerAccentOnDark,
+                  onPressed: () => _playbackBridge.requestWriteSystemSettings(),
+                ),
+              ),
+            );
+          }
+        }
+      });
       _showBrightnessHud = true;
       _showVolumeHud = false;
     } else {
       _currentVolume = newValue;
-      _controller?.setVolume(newValue);
+      _playbackBridge.setSystemVolume(newValue).then((appliedSystem) {
+        if (!appliedSystem && mounted) {
+          _controller?.setVolume(newValue);
+        } else if (appliedSystem && mounted) {
+          _controller?.setVolume(1.0);
+        }
+      });
       _showVolumeHud = true;
       _showBrightnessHud = false;
     }
@@ -1985,12 +2036,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   void _onPlayerScaleEnd(ScaleEndDetails details) {
     if (_isPinching) {
       _isPinching = false;
+      final wasFromFill = _pinchConvertedFromFill;
       _pinchConvertedFromFill = false;
-      if (_zoomScale <= 1.08) {
+      final coverRatio = _estimateCoverZoomRatio(
+        _lastViewportSize.isEmpty ? MediaQuery.of(context).size : _lastViewportSize,
+      );
+      final shouldFill = wasFromFill
+          ? _zoomScale >= coverRatio * 0.92
+          : _zoomScale > 1.08;
+      if (shouldFill) {
+        _scaleMode = VideoScaleMode.fill;
         _zoomScale = 1.0;
-        if (_scaleMode == VideoScaleMode.fill) {
-          _scaleMode = VideoScaleMode.fit;
-        }
+        _lastPinchSnappedFill = true;
+      } else {
+        _scaleMode = VideoScaleMode.fit;
+        _zoomScale = 1.0;
+        _lastPinchSnappedFill = false;
       }
       _resetZoomHudTimer();
       setState(() {});
@@ -2090,10 +2151,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   Widget _buildZoomHud() {
-    final bool isDefault = _zoomScale <= 1.02;
-    final String label = isDefault
-        ? '原始比例 1.0x'
-        : '畫面縮放 ${_zoomScale.toStringAsFixed(1)}x';
+    final bool isFilled = _lastPinchSnappedFill || (_scaleMode == VideoScaleMode.fill && _zoomScale <= 1.02);
+    final bool isDefault = !isFilled && _zoomScale <= 1.02;
+    final String label = isFilled
+        ? '畫面縮放 · 已填滿螢幕'
+        : (isDefault ? '原始比例 1.0x' : '畫面縮放 ${_zoomScale.toStringAsFixed(1)}x');
 
     return IgnorePointer(
       child: AnimatedOpacity(
@@ -2601,23 +2663,25 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 fit: StackFit.expand,
                 children: [
                   // Video Surface View (Backed by native Android Media3 ExoPlayer)
-                  Center(
+                  Positioned.fill(
                     child: !isInitialized
-                        ? (_isLoading
-                            ? Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  CircularProgressIndicator(color: _playerAccentOnDark),
-                                  const SizedBox(height: 16),
-                                  const Text(
-                                    '正在連線即時串流... (Connecting live stream)',
-                                    key: ValueKey('player_precache_status'),
-                                    textAlign: TextAlign.center,
-                                    style: TextStyle(color: Colors.white70, fontSize: 13),
-                                  ),
-                                ],
-                              )
-                            : Container(color: Colors.black))
+                        ? Center(
+                            child: _isLoading
+                                ? Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      CircularProgressIndicator(color: _playerAccentOnDark),
+                                      const SizedBox(height: 16),
+                                      const Text(
+                                        '正在連線即時串流... (Connecting live stream)',
+                                        key: ValueKey('player_precache_status'),
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(color: Colors.white70, fontSize: 13),
+                                      ),
+                                    ],
+                                  )
+                                : Container(color: Colors.black),
+                          )
                         : _buildScaledVideoPlayer(controller),
                   ),
 

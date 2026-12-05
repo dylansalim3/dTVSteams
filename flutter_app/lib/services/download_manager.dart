@@ -19,19 +19,20 @@ class _DownloadCancelToken {
 }
 
 class DownloadItem {
-  final String episodeId;
-  final String episodeTitle;
-  final String showId;
-  final String showName;
-  final String partLabel;
-  final String partUrl;
+  String episodeId;
+  String episodeTitle;
+  String showId;
+  String showName;
+  String partLabel;
+  String partUrl;
   String localFilePath;
   String poster;
-  final String date;
+  String date;
   int totalBytes;
   int downloadedBytes;
   DownloadStatus status;
   String? error;
+  bool waitingForNetwork;
   double speedBytesPerSec;
   int updatedAtMs;
 
@@ -49,6 +50,7 @@ class DownloadItem {
     this.downloadedBytes = 0,
     this.status = DownloadStatus.idle,
     this.error,
+    this.waitingForNetwork = false,
     this.speedBytesPerSec = 0.0,
     this.updatedAtMs = 0,
   });
@@ -86,6 +88,7 @@ class DownloadItem {
         'totalBytes': totalBytes,
         'downloadedBytes': downloadedBytes,
         'status': status.name,
+        if (waitingForNetwork) 'waitingForNetwork': true,
         if (updatedAtMs > 0) 'updatedAtMs': updatedAtMs,
         if (error != null && error!.isNotEmpty) 'error': error,
       };
@@ -108,7 +111,7 @@ class DownloadItem {
       episodeTitle: title,
       showId: sId,
       showName: sName,
-      partLabel: json['partLabel'] as String? ?? 'Part 1',
+      partLabel: DownloadManager.normalizePartLabel(json['partLabel'] as String? ?? 'Part 1'),
       partUrl: json['partUrl'] as String? ?? '',
       localFilePath: path,
       poster: json['poster'] as String? ?? '',
@@ -120,6 +123,7 @@ class DownloadItem {
         orElse: () => DownloadStatus.idle,
       ),
       error: json['error'] as String?,
+      waitingForNetwork: json['waitingForNetwork'] as bool? ?? false,
       updatedAtMs: (json['updatedAtMs'] as num?)?.toInt() ?? 0,
     );
   }
@@ -128,7 +132,9 @@ class DownloadItem {
 class DownloadManager extends ChangeNotifier {
   static final DownloadManager _instance = DownloadManager._internal();
   factory DownloadManager() => _instance;
-  DownloadManager._internal();
+  DownloadManager._internal() {
+    _bgDownloadChannel.setMethodCallHandler(_handleBackgroundChannelCall);
+  }
 
   final Map<String, DownloadItem> _items = {};
   final Map<String, http.Client> _activeClients = {};
@@ -137,12 +143,42 @@ class DownloadManager extends ChangeNotifier {
   final Set<String> _inFlightStarts = {};
   String? _downloadDirectoryPath;
   bool _isInitialized = false;
+  bool _isResumingNetwork = false;
+  Timer? _networkResumeDebounceTimer;
 
   static const MethodChannel _bgDownloadChannel =
       MethodChannel('com.dtvsteams.dtvsteams/background_download');
   bool _bgServiceActive = false;
   DateTime _lastBgSyncAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _requestedNotifThisSession = false;
+
+  Future<dynamic> _handleBackgroundChannelCall(MethodCall call) async {
+    if (call.method == 'onNetworkRestored') {
+      _scheduleNetworkAutoResume();
+    }
+    return null;
+  }
+
+  void _scheduleNetworkAutoResume() {
+    _networkResumeDebounceTimer?.cancel();
+    _networkResumeDebounceTimer = Timer(const Duration(milliseconds: 600), () {
+      unawaited(handleNetworkRestored());
+    });
+  }
+
+  Future<bool> isNetworkAvailable() async {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return true;
+    }
+    try {
+      final ok = await _bgDownloadChannel.invokeMethod<bool>('isNetworkAvailable');
+      return ok ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   void notifyListeners() {
@@ -245,15 +281,84 @@ class DownloadManager extends ChangeNotifier {
     return '${docDir.path}/dTVSteams_Downloads';
   }
 
+  static String normalizePartLabel(String label) {
+    final trimmed = label.trim();
+    final match = RegExp(r'^Part[\s_]*(\d+)$', caseSensitive: false).firstMatch(trimmed);
+    if (match != null) {
+      return 'Part ${match.group(1)}';
+    }
+    return trimmed;
+  }
+
+  static int comparePartLabels(String a, String b) {
+    final normA = normalizePartLabel(a);
+    final normB = normalizePartLabel(b);
+    final numA = _extractPartNumber(normA);
+    final numB = _extractPartNumber(normB);
+    if (numA != null && numB != null && numA != numB) {
+      return numA.compareTo(numB);
+    }
+    if (numA != null && numB == null) return -1;
+    if (numA == null && numB != null) return 1;
+    return normA.compareTo(normB);
+  }
+
+  static int? _extractPartNumber(String label) {
+    final partMatch = RegExp(r'^Part\s+(\d+)$', caseSensitive: false).firstMatch(label);
+    if (partMatch != null) return int.tryParse(partMatch.group(1)!);
+    final zhMatch = RegExp(r'第\s*(\d+)\s*[集話期部]').firstMatch(label);
+    if (zhMatch != null) return int.tryParse(zhMatch.group(1)!);
+    final tailMatch = RegExp(r'(\d+)$').firstMatch(label);
+    if (tailMatch != null) return int.tryParse(tailMatch.group(1)!);
+    return null;
+  }
+
+  String _itemDedupKey(DownloadItem item) {
+    if (item.localFilePath.isNotEmpty) return item.localFilePath;
+    return '${canonicalGroupKeyForItem(item)}::${normalizePartLabel(item.partLabel).toLowerCase()}';
+  }
+
+  String canonicalEpisodeKey({
+    required String episodeId,
+    String showId = '',
+    String date = '',
+    String title = '',
+    String localFilePath = '',
+  }) {
+    final detectedShowId = CatalogParser.detectShowId('$title $episodeId $localFilePath');
+    final effectiveShowId = (showId.isNotEmpty && showId != 'play')
+        ? showId
+        : (detectedShowId.isNotEmpty ? detectedShowId : showId);
+    if (_isPortalSource(effectiveShowId, episodeId)) {
+      return 'portal::${_normalizeId(episodeId)}';
+    }
+    var effectiveDate = date.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(effectiveDate)) {
+      final m = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch('$title $episodeId $localFilePath');
+      if (m != null) effectiveDate = m.group(0)!;
+    }
+    if (effectiveShowId.isNotEmpty && RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(effectiveDate)) {
+      return 'tv::$effectiveShowId::$effectiveDate';
+    }
+    return _normalizeId(episodeId);
+  }
+
+  String canonicalGroupKeyForItem(DownloadItem item) {
+    return canonicalEpisodeKey(
+      episodeId: item.episodeId,
+      showId: item.showId,
+      date: item.date,
+      title: item.episodeTitle,
+      localFilePath: item.localFilePath,
+    );
+  }
+
   List<DownloadItem> get activeDownloads {
     final seen = <String>{};
     final list = <DownloadItem>[];
     for (final item in _items.values) {
       if (item.status == DownloadStatus.downloading) {
-        final dedupKey = item.localFilePath.isNotEmpty
-            ? item.localFilePath
-            : _buildKey(item.episodeId, item.partLabel);
-        if (seen.add(dedupKey)) {
+        if (seen.add(_itemDedupKey(item))) {
           list.add(item);
         }
       }
@@ -266,10 +371,7 @@ class DownloadManager extends ChangeNotifier {
     final list = <DownloadItem>[];
     for (final item in _items.values) {
       if (item.status == DownloadStatus.queued) {
-        final dedupKey = item.localFilePath.isNotEmpty
-            ? item.localFilePath
-            : _buildKey(item.episodeId, item.partLabel);
-        if (seen.add(dedupKey)) {
+        if (seen.add(_itemDedupKey(item))) {
           list.add(item);
         }
       }
@@ -281,10 +383,7 @@ class DownloadManager extends ChangeNotifier {
     final seen = <String>{};
     final list = <DownloadItem>[];
     for (final item in [...activeDownloads, ...queuedDownloads]) {
-      final dedupKey = item.localFilePath.isNotEmpty
-          ? item.localFilePath
-          : _buildKey(item.episodeId, item.partLabel);
-      if (seen.add(dedupKey)) {
+      if (seen.add(_itemDedupKey(item))) {
         list.add(item);
       }
     }
@@ -296,12 +395,29 @@ class DownloadManager extends ChangeNotifier {
     final list = <DownloadItem>[];
     for (final item in _items.values) {
       if (item.status == DownloadStatus.completed) {
-        if (seen.add(item.localFilePath)) {
+        if (seen.add(_itemDedupKey(item))) {
           list.add(item);
         }
       }
     }
     return list;
+  }
+
+  List<DownloadItem> get pausedDownloads {
+    final seen = <String>{};
+    final list = <DownloadItem>[];
+    for (final item in _items.values) {
+      if (item.status == DownloadStatus.paused) {
+        if (seen.add(_itemDedupKey(item))) {
+          list.add(item);
+        }
+      }
+    }
+    return list;
+  }
+
+  List<DownloadItem> get waitingForNetworkDownloads {
+    return pausedDownloads.where((it) => it.waitingForNetwork).toList();
   }
 
   List<DownloadItem> get failedDownloads {
@@ -309,7 +425,7 @@ class DownloadManager extends ChangeNotifier {
     final list = <DownloadItem>[];
     for (final item in _items.values) {
       if (item.status == DownloadStatus.failed || item.status == DownloadStatus.paused) {
-        if (seen.add(item.localFilePath)) {
+        if (seen.add(_itemDedupKey(item))) {
           list.add(item);
         }
       }
@@ -317,7 +433,8 @@ class DownloadManager extends ChangeNotifier {
     return list;
   }
 
-  String _buildKey(String episodeId, String partLabel) => '${episodeId}_$partLabel';
+  String _buildKey(String episodeId, String partLabel) =>
+      '${episodeId}_${normalizePartLabel(partLabel)}';
 
   String _normalizeId(String id) {
     var s = id.trim();
@@ -337,7 +454,100 @@ class DownloadManager extends ChangeNotifier {
         episodeId.startsWith('xbtv_');
   }
 
-  /// Unified matcher to locate a DownloadItem across various ID schemes (URL vs Date_Title)
+  int _statusPriority(DownloadStatus status) => switch (status) {
+        DownloadStatus.downloading => 5,
+        DownloadStatus.completed => 4,
+        DownloadStatus.queued => 3,
+        DownloadStatus.paused => 2,
+        DownloadStatus.failed => 1,
+        DownloadStatus.idle => 0,
+      };
+
+  bool _isHigherPriority(DownloadItem candidate, DownloadItem current) {
+    final pCand = _statusPriority(candidate.status);
+    final pCur = _statusPriority(current.status);
+    if (pCand != pCur) return pCand > pCur;
+    final candHasHttp = candidate.episodeId.startsWith('http') || candidate.partUrl.isNotEmpty;
+    final curHasHttp = current.episodeId.startsWith('http') || current.partUrl.isNotEmpty;
+    if (candHasHttp != curHasHttp) return candHasHttp;
+    if (candidate.downloadedBytes != current.downloadedBytes) {
+      return candidate.downloadedBytes > current.downloadedBytes;
+    }
+    return candidate.updatedAtMs > current.updatedAtMs;
+  }
+
+  void _mergeMetadata(DownloadItem target, DownloadItem source) {
+    if (target.poster.isEmpty && source.poster.isNotEmpty) target.poster = source.poster;
+    if (target.partUrl.isEmpty && source.partUrl.isNotEmpty) target.partUrl = source.partUrl;
+    if (target.showId.isEmpty && source.showId.isNotEmpty) target.showId = source.showId;
+    if (target.showName.isEmpty && source.showName.isNotEmpty) target.showName = source.showName;
+    if (target.date.isEmpty && source.date.isNotEmpty) target.date = source.date;
+    if (!target.episodeId.startsWith('http') && source.episodeId.startsWith('http')) {
+      target.episodeId = source.episodeId;
+    }
+    if (target.episodeTitle.isEmpty && source.episodeTitle.isNotEmpty) {
+      target.episodeTitle = source.episodeTitle;
+    }
+    if (source.updatedAtMs > target.updatedAtMs) {
+      target.updatedAtMs = source.updatedAtMs;
+    }
+  }
+
+  /// Deduplicates `_items` across localFilePath and canonical (episode, part) slots,
+  /// keeping the highest-priority item and removing stale alias keys.
+  void _deduplicateItems() {
+    if (_items.isEmpty) return;
+
+    final bySlot = <String, DownloadItem>{};
+    final byPath = <String, DownloadItem>{};
+
+    for (final item in _items.values) {
+      item.partLabel = normalizePartLabel(item.partLabel);
+      final slotKey = '${canonicalGroupKeyForItem(item)}::${item.partLabel.toLowerCase()}';
+      final pathKey = item.localFilePath;
+
+      final existingSlot = bySlot[slotKey];
+      final existingPath = pathKey.isNotEmpty ? byPath[pathKey] : null;
+      final existing = existingPath ?? existingSlot;
+
+      if (existing == null) {
+        bySlot[slotKey] = item;
+        if (pathKey.isNotEmpty) byPath[pathKey] = item;
+      } else {
+        var winner = existing;
+        if (!identical(existing, item)) {
+          if (_isHigherPriority(item, existing)) {
+            _mergeMetadata(item, existing);
+            winner = item;
+          } else {
+            _mergeMetadata(existing, item);
+          }
+        }
+        if (existingSlot != null && !identical(existingSlot, winner)) {
+          if (_isHigherPriority(existingSlot, winner)) {
+            _mergeMetadata(existingSlot, winner);
+            winner = existingSlot;
+          } else {
+            _mergeMetadata(winner, existingSlot);
+          }
+        }
+        bySlot[slotKey] = winner;
+        if (pathKey.isNotEmpty) byPath[pathKey] = winner;
+        if (existing.localFilePath.isNotEmpty) byPath[existing.localFilePath] = winner;
+        if (existingSlot != null && existingSlot.localFilePath.isNotEmpty) {
+          byPath[existingSlot.localFilePath] = winner;
+        }
+      }
+    }
+
+    final uniqueItems = <DownloadItem>{...bySlot.values, ...byPath.values};
+    _items.clear();
+    for (final item in uniqueItems) {
+      _items[_buildKey(item.episodeId, item.partLabel)] = item;
+    }
+  }
+
+  /// Pure unified matcher to locate a DownloadItem across various ID schemes (URL vs Date_Title).
   DownloadItem? _findItem(
     String episodeId,
     String partLabel, {
@@ -346,18 +556,22 @@ class DownloadManager extends ChangeNotifier {
     String? date,
     String? title,
   }) {
-    final directKey = _buildKey(episodeId, partLabel);
+    final normalizedPart = normalizePartLabel(partLabel);
+    final directKey = _buildKey(episodeId, normalizedPart);
     if (_items.containsKey(directKey)) {
       return _items[directKey];
     }
+    final rawDirectKey = '${episodeId}_$partLabel';
+    if (_items.containsKey(rawDirectKey)) {
+      return _items[rawDirectKey];
+    }
 
-    final normPart = partLabel.toLowerCase().replaceAll(' ', '');
+    final normPart = normalizedPart.toLowerCase().replaceAll(' ', '');
 
     // 1. Exact local file path match (most authoritative on disk)
     if (localFilePath != null && localFilePath.isNotEmpty) {
       for (final item in _items.values) {
         if (item.localFilePath == localFilePath) {
-          _items[directKey] = item;
           return item;
         }
       }
@@ -367,9 +581,10 @@ class DownloadManager extends ChangeNotifier {
     final normEpId = _normalizeId(episodeId);
     if (normEpId.isNotEmpty) {
       for (final item in _items.values) {
-        if (item.partLabel.toLowerCase().replaceAll(' ', '') != normPart) continue;
+        if (normalizePartLabel(item.partLabel).toLowerCase().replaceAll(' ', '') != normPart) {
+          continue;
+        }
         if (_normalizeId(item.episodeId) == normEpId) {
-          _items[directKey] = item;
           return item;
         }
       }
@@ -386,8 +601,8 @@ class DownloadManager extends ChangeNotifier {
     }
 
     String? epDate = date;
-    if (epDate == null || epDate.isEmpty) {
-      final match = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch(episodeId);
+    if (epDate == null || !RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(epDate)) {
+      final match = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch('$episodeId ${title ?? ''}');
       if (match != null) epDate = match.group(0);
     }
 
@@ -395,7 +610,9 @@ class DownloadManager extends ChangeNotifier {
         RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(epDate) &&
         effectiveShowId.isNotEmpty) {
       for (final item in _items.values) {
-        if (item.partLabel.toLowerCase().replaceAll(' ', '') != normPart) continue;
+        if (normalizePartLabel(item.partLabel).toLowerCase().replaceAll(' ', '') != normPart) {
+          continue;
+        }
 
         final itemShowId = item.showId.isNotEmpty
             ? item.showId
@@ -407,8 +624,10 @@ class DownloadManager extends ChangeNotifier {
           continue;
         }
 
-        if (item.date == epDate || item.episodeId.contains(epDate) || item.localFilePath.contains(epDate)) {
-          _items[directKey] = item;
+        if (item.date == epDate ||
+            item.episodeId.contains(epDate) ||
+            item.episodeTitle.contains(epDate) ||
+            item.localFilePath.contains(epDate)) {
           return item;
         }
       }
@@ -419,12 +638,17 @@ class DownloadManager extends ChangeNotifier {
 
   @visibleForTesting
   void addItemForTesting(DownloadItem item) {
+    item.partLabel = normalizePartLabel(item.partLabel);
     _items[_buildKey(item.episodeId, item.partLabel)] = item;
+    _deduplicateItems();
     notifyListeners();
   }
 
   @visibleForTesting
   void clearForTesting() {
+    _networkResumeDebounceTimer?.cancel();
+    _networkResumeDebounceTimer = null;
+    _isResumingNetwork = false;
     for (final token in _activeCancelTokens.values) {
       token.cancel();
     }
@@ -482,17 +706,17 @@ class DownloadManager extends ChangeNotifier {
           final seenPaths = <String>{};
           for (final raw in list) {
             final item = DownloadItem.fromJson(raw as Map<String, dynamic>);
-            final dedupKey = item.localFilePath.isNotEmpty
-                ? item.localFilePath
-                : _buildKey(item.episodeId, item.partLabel);
+            final dedupKey = _itemDedupKey(item);
             if (!seenPaths.add(dedupKey)) {
               continue;
             }
 
             final file = item.localFilePath.isNotEmpty ? File(item.localFilePath) : null;
             final exists = file != null && await file.exists();
-            if (item.status == DownloadStatus.queued) {
+            if (item.status == DownloadStatus.queued || item.status == DownloadStatus.downloading) {
               item.status = DownloadStatus.paused;
+              item.waitingForNetwork = item.partUrl.isNotEmpty;
+              item.error = item.partUrl.isNotEmpty ? '下載中斷，連線恢復後將自動續傳' : null;
               item.downloadedBytes = exists ? await file.length() : 0;
               _items[_buildKey(item.episodeId, item.partLabel)] = item;
             } else if (item.status == DownloadStatus.failed || item.status == DownloadStatus.paused) {
@@ -514,12 +738,17 @@ class DownloadManager extends ChangeNotifier {
 
       // 2. Scan download directory for any unindexed mp4 files on disk
       await _scanDirectoryForFiles(downloadDir);
+      _deduplicateItems();
 
       // 3. Immediately persist clean, deduplicated manifest to disk
       await _saveManifest();
 
       _isInitialized = true;
       notifyListeners();
+
+      if (waitingForNetworkDownloads.isNotEmpty && await isNetworkAvailable()) {
+        _scheduleNetworkAutoResume();
+      }
     } catch (e) {
       debugPrint('DownloadManager init error: $e');
       _isInitialized = true;
@@ -532,6 +761,12 @@ class DownloadManager extends ChangeNotifier {
       final entities = downloadDir.listSync();
       for (final entity in entities) {
         if (entity is File && (entity.path.endsWith('.mp4') || entity.path.endsWith('.ts'))) {
+          // Skip files with in-progress HLS/temp artifacts so partial downloads aren't marked completed
+          if (File('${entity.path}.tmp').existsSync() ||
+              Directory('${entity.path}.hls_parts').existsSync()) {
+            continue;
+          }
+
           final isTs = entity.path.endsWith('.ts');
           final ext = isTs ? '.ts' : '.mp4';
           final fileName = entity.uri.pathSegments.last;
@@ -539,9 +774,13 @@ class DownloadManager extends ChangeNotifier {
           if (fileSize <= 0) continue;
 
           // Parse pattern: ({showId}_)?{date}_{sanitizedTitle}_{partLabel}.mp4/.ts
-          final matchWithShow = RegExp(r'^([a-z_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.(?:mp4|ts)$', caseSensitive: false)
+          final matchWithShow = RegExp(
+                  r'^([a-z_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part[\s_]*\d+)\.(?:mp4|ts)$',
+                  caseSensitive: false)
               .firstMatch(fileName);
-          final matchWithoutShow = RegExp(r'^([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part\s*\d+)\.(?:mp4|ts)$', caseSensitive: false)
+          final matchWithoutShow = RegExp(
+                  r'^([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part[\s_]*\d+)\.(?:mp4|ts)$',
+                  caseSensitive: false)
               .firstMatch(fileName);
 
           String showId = '';
@@ -553,11 +792,11 @@ class DownloadManager extends ChangeNotifier {
             showId = matchWithShow.group(1) ?? '';
             date = matchWithShow.group(2) ?? '';
             title = (matchWithShow.group(3) ?? '').replaceAll('_', ' ');
-            partLabel = (matchWithShow.group(4) ?? 'Part 1').replaceAll('_', ' ');
+            partLabel = normalizePartLabel((matchWithShow.group(4) ?? 'Part 1').replaceAll('_', ' '));
           } else if (matchWithoutShow != null) {
             date = matchWithoutShow.group(1) ?? '';
             title = (matchWithoutShow.group(2) ?? '').replaceAll('_', ' ');
-            partLabel = (matchWithoutShow.group(3) ?? 'Part 1').replaceAll('_', ' ');
+            partLabel = normalizePartLabel((matchWithoutShow.group(3) ?? 'Part 1').replaceAll('_', ' '));
             showId = CatalogParser.detectShowId(title);
           } else if (isTs &&
               (fileName.startsWith('dbku_') ||
@@ -570,14 +809,14 @@ class DownloadManager extends ChangeNotifier {
             final parts = stem.split('_');
             if (parts.length >= 3) {
               date = parts[1];
-              partLabel = parts.last;
+              partLabel = normalizePartLabel(parts.last);
               title = parts.sublist(2, parts.length - 1).join(' ');
             }
           }
 
           final showName = CatalogParser.detectShowName('$title $showId');
 
-          // Check if already registered by localFilePath or date+part
+          // Check if already registered by localFilePath or showId+date+part
           final existing = _findItem(
             '',
             partLabel,
@@ -608,6 +847,7 @@ class DownloadManager extends ChangeNotifier {
           _items[_buildKey(epId, partLabel)] = item;
         }
       }
+      _deduplicateItems();
     } catch (e) {
       debugPrint('Scan directory error: $e');
     }
@@ -629,10 +869,10 @@ class DownloadManager extends ChangeNotifier {
       for (final item in _items.values) {
         if (item.status == DownloadStatus.completed ||
             item.status == DownloadStatus.failed ||
-            item.status == DownloadStatus.paused) {
-          final dedupKey = item.localFilePath.isNotEmpty
-              ? item.localFilePath
-              : _buildKey(item.episodeId, item.partLabel);
+            item.status == DownloadStatus.paused ||
+            item.status == DownloadStatus.downloading ||
+            item.status == DownloadStatus.queued) {
+          final dedupKey = _itemDedupKey(item);
           if (seen.add(dedupKey)) {
             list.add(item.toJson());
           }
@@ -786,38 +1026,77 @@ class DownloadManager extends ChangeNotifier {
   }
 
   /// Returns all tracked [DownloadItem]s belonging to [episode] (completed, downloading, queued, failed, paused),
-  /// ordered by [episode.parts] order with any orphan items appended.
+  /// deduplicated by file path / normalized part label and ordered cleanly by [episode.parts] / part number.
   List<DownloadItem> getItemsForEpisode(CatalogEpisode episode) {
     final showId = episode.showId.isNotEmpty
         ? episode.showId
         : CatalogParser.detectShowId('${episode.title} ${episode.id}');
-    final seen = <DownloadItem>{};
+    final seenItems = <DownloadItem>{};
+    final seenSlots = <String>{};
     final result = <DownloadItem>[];
 
-    for (final part in episode.parts) {
-      final item = _findItem(episode.id, part.label, showId: showId, title: episode.title);
-      if (item != null &&
-          item.status != DownloadStatus.idle &&
-          seen.add(item)) {
+    void tryAdd(DownloadItem item) {
+      if (item.status == DownloadStatus.idle) return;
+      final normSlot = normalizePartLabel(item.partLabel).toLowerCase();
+      final pathKey = item.localFilePath;
+      if (pathKey.isNotEmpty && seenSlots.contains('path::$pathKey')) return;
+      if (seenSlots.contains('part::$normSlot')) return;
+      if (seenItems.add(item)) {
+        if (pathKey.isNotEmpty) seenSlots.add('path::$pathKey');
+        seenSlots.add('part::$normSlot');
         result.add(item);
+      }
+    }
+
+    for (final part in episode.parts) {
+      final item = _findItem(
+        episode.id,
+        part.label,
+        showId: showId,
+        date: episode.date,
+        title: episode.title,
+      );
+      if (item != null) {
+        tryAdd(item);
       }
     }
 
     final normEpId = _normalizeId(episode.id);
     final isPortalEp = _isPortalSource(showId, episode.id);
-    final hasCalendarDate = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(episode.date);
+    var epDate = episode.date.trim();
+    if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(epDate)) {
+      final m = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch('${episode.title} ${episode.id}');
+      if (m != null) epDate = m.group(0)!;
+    }
+    final hasCalendarDate = RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(epDate);
+    final orphans = <DownloadItem>[];
     for (final it in _items.values) {
       if (it.status == DownloadStatus.idle) continue;
       final sameId = _normalizeId(it.episodeId) == normEpId || it.episodeId == episode.id;
-      final sameShowDate = !isPortalEp &&
-          !_isPortalSource(it.showId, it.episodeId) &&
-          showId.isNotEmpty &&
-          it.showId == showId &&
-          hasCalendarDate &&
-          it.date == episode.date;
-      if ((sameId || sameShowDate) && seen.add(it)) {
-        result.add(it);
+      final itShowId = it.showId.isNotEmpty
+          ? it.showId
+          : CatalogParser.detectShowId('${it.episodeTitle} ${it.episodeId} ${it.localFilePath}');
+      var itDate = it.date.trim();
+      if (!RegExp(r'^\d{4}-\d{2}-\d{2}$').hasMatch(itDate)) {
+        final m = RegExp(r'\d{4}-\d{2}-\d{2}').firstMatch('${it.episodeTitle} ${it.episodeId} ${it.localFilePath}');
+        if (m != null) itDate = m.group(0)!;
       }
+      final sameShowDate = !isPortalEp &&
+          !_isPortalSource(itShowId, it.episodeId) &&
+          showId.isNotEmpty &&
+          itShowId == showId &&
+          hasCalendarDate &&
+          itDate == epDate;
+      if (sameId || sameShowDate) {
+        orphans.add(it);
+      }
+    }
+    orphans.sort((a, b) => comparePartLabels(a.partLabel, b.partLabel));
+    for (final it in orphans) {
+      tryAdd(it);
+    }
+    if (episode.parts.isEmpty) {
+      result.sort((a, b) => comparePartLabels(a.partLabel, b.partLabel));
     }
     return result;
   }
@@ -842,8 +1121,9 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void cancelDownload(String episodeId, String partLabel, {String? showId, String? title}) {
-    final item = _findItem(episodeId, partLabel, showId: showId, title: title);
-    final key = _buildKey(episodeId, partLabel);
+    final normalizedPart = normalizePartLabel(partLabel);
+    final item = _findItem(episodeId, normalizedPart, showId: showId, title: title);
+    final key = _buildKey(episodeId, normalizedPart);
     _cancelActiveKey(key);
     if (item != null) {
       final itemKey = _buildKey(item.episodeId, item.partLabel);
@@ -852,10 +1132,30 @@ class DownloadManager extends ChangeNotifier {
       }
       if (item.status == DownloadStatus.downloading || item.status == DownloadStatus.queued) {
         item.status = DownloadStatus.paused;
+        item.waitingForNetwork = false;
+        item.error = null;
         item.speedBytesPerSec = 0;
+        unawaited(_saveManifest());
         notifyListeners();
       }
     }
+  }
+
+  Future<void> pauseDownload(DownloadItem item) async {
+    cancelDownload(
+      item.episodeId,
+      item.partLabel,
+      showId: item.showId,
+      title: item.episodeTitle,
+    );
+    item.waitingForNetwork = false;
+    item.error = null;
+    if (item.status == DownloadStatus.downloading || item.status == DownloadStatus.queued) {
+      item.status = DownloadStatus.paused;
+      item.speedBytesPerSec = 0;
+    }
+    await _saveManifest();
+    notifyListeners();
   }
 
   Future<void> finalizeDownload(String episodeId, String partLabel, {String? showId, String? title}) async {
@@ -957,11 +1257,40 @@ class DownloadManager extends ChangeNotifier {
     return err is TimeoutException || err is SocketException || err is HttpException;
   }
 
+  bool _isNetworkError(Object? err) {
+    if (err == null) return false;
+    if (err is TimeoutException || err is SocketException || err is HttpException) {
+      return true;
+    }
+    final s = err.toString().toLowerCase();
+    return s.contains('socketexception') ||
+        s.contains('timeoutexception') ||
+        s.contains('handshakeexception') ||
+        s.contains('failed host lookup') ||
+        s.contains('connection closed') ||
+        s.contains('connection reset') ||
+        s.contains('network is unreachable');
+  }
+
+  void _rekeyItem(DownloadItem item, String newKey) {
+    final keysToDrop = <String>[];
+    _items.forEach((k, v) {
+      if (identical(v, item) && k != newKey) {
+        keysToDrop.add(k);
+      }
+    });
+    for (final k in keysToDrop) {
+      _items.remove(k);
+    }
+    _items[newKey] = item;
+  }
+
   String _resolveTargetPath(CatalogEpisode episode, CatalogPart part, {required String showId}) {
     final sanitizedTitle = episode.title
         .replaceAll(RegExp(r'[\\/:*?"<>| ]'), '_')
         .replaceAll(RegExp(r'_+'), '_');
-    final sanitizedPart = part.label.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final normalizedPart = normalizePartLabel(part.label);
+    final sanitizedPart = normalizedPart.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final showPrefix = showId.isNotEmpty ? '${showId}_' : '';
     final isHlsHint = showId == 'dbku' ||
         showId == 'kubb' ||
@@ -983,15 +1312,17 @@ class DownloadManager extends ChangeNotifier {
     http.Client? client,
     Duration retryDelay = const Duration(milliseconds: 600),
   }) async {
+    final normalizedPartLabel = normalizePartLabel(part.label);
     // Synchronous mutex to prevent race condition from double-tapping or multiple triggers
-    final startLockKey = '${episode.date}_${episode.id}_${part.label}';
+    final startLockKey = '${episode.date}_${episode.id}_$normalizedPartLabel';
     if (_inFlightStarts.contains(startLockKey)) {
       debugPrint('startDownload already in flight for $startLockKey');
       return false;
     }
     _inFlightStarts.add(startLockKey);
 
-    final key = _buildKey(episode.id, part.label);
+    final key = _buildKey(episode.id, normalizedPartLabel);
+    var activeKey = key;
     final cancelToken = _DownloadCancelToken();
 
     try {
@@ -1006,28 +1337,40 @@ class DownloadManager extends ChangeNotifier {
       // Check if already downloaded or existing file on disk is complete
       final existingItem = _findItem(
         episode.id,
-        part.label,
+        normalizedPartLabel,
         showId: showId,
         localFilePath: targetPath,
         date: episode.date,
         title: episode.title,
       );
-      if (isDownloaded(episode.id, part.label, showId: showId, title: episode.title) ||
+      if (existingItem != null &&
+          existingItem.localFilePath.isNotEmpty &&
+          existingItem.localFilePath != targetPath &&
+          File(existingItem.localFilePath).existsSync()) {
+        targetPath = existingItem.localFilePath;
+        targetFile = File(targetPath);
+      }
+
+      if (isDownloaded(episode.id, normalizedPartLabel, showId: showId, title: episode.title) ||
           (existingItem != null && existingItem.status == DownloadStatus.completed && targetFile.existsSync()) ||
           (targetFile.existsSync() && targetFile.lengthSync() > 1024 * 1024 && existingItem?.status == DownloadStatus.completed)) {
-        debugPrint('Episode ${episode.title} - ${part.label} is already downloaded.');
+        debugPrint('Episode ${episode.title} - $normalizedPartLabel is already downloaded.');
         if (existingItem != null) {
           existingItem.status = DownloadStatus.completed;
+          existingItem.waitingForNetwork = false;
           existingItem.error = null;
-          _items[key] = existingItem;
+          if (part.url.isNotEmpty && existingItem.partUrl.isEmpty) {
+            existingItem.partUrl = part.url;
+          }
+          _rekeyItem(existingItem, key);
           await _saveManifest();
           notifyListeners();
         }
         return true;
       }
 
-      if (isDownloading(episode.id, part.label, showId: showId, title: episode.title)) {
-        debugPrint('Already downloading: ${episode.id} - ${part.label}');
+      if (isDownloading(episode.id, normalizedPartLabel, showId: showId, title: episode.title)) {
+        debugPrint('Already downloading: ${episode.id} - $normalizedPartLabel');
         return false;
       }
 
@@ -1044,28 +1387,44 @@ class DownloadManager extends ChangeNotifier {
           episodeTitle: episode.title,
           showId: showId,
           showName: showName,
-          partLabel: part.label,
+          partLabel: normalizedPartLabel,
           partUrl: part.url,
           localFilePath: targetPath,
           poster: epPoster,
           date: episode.date,
           downloadedBytes: existingBytes,
           status: DownloadStatus.downloading,
+          waitingForNetwork: false,
           updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         );
         _items[key] = downloadItem;
       } else {
+        if (!downloadItem.episodeId.startsWith('http') && episode.id.startsWith('http')) {
+          downloadItem.episodeId = episode.id;
+        }
+        if (episode.title.isNotEmpty) downloadItem.episodeTitle = episode.title;
+        if (showId.isNotEmpty) downloadItem.showId = showId;
+        if (showName.isNotEmpty) downloadItem.showName = showName;
+        if (part.url.isNotEmpty) downloadItem.partUrl = part.url;
+        if (episode.date.isNotEmpty && downloadItem.date.isEmpty) downloadItem.date = episode.date;
         if (epPoster.isNotEmpty) downloadItem.poster = epPoster;
+        downloadItem.partLabel = normalizedPartLabel;
+        downloadItem.localFilePath = targetPath;
         downloadItem.status = DownloadStatus.downloading;
+        downloadItem.waitingForNetwork = false;
         downloadItem.downloadedBytes = existingBytes;
         downloadItem.error = null;
         downloadItem.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
-        _items[key] = downloadItem;
+        _rekeyItem(downloadItem, _buildKey(downloadItem.episodeId, normalizedPartLabel));
       }
+      activeKey = _buildKey(downloadItem.episodeId, normalizedPartLabel);
       final DownloadItem currentItem = downloadItem;
       _queuedKeys.remove(key);
-      _activeCancelTokens[key] = cancelToken;
+      _queuedKeys.remove(activeKey);
+      _activeCancelTokens[activeKey] = cancelToken;
+      if (key != activeKey) _activeCancelTokens[key] = cancelToken;
       _ensureNotificationRequestedForDownloads();
+      await _saveManifest();
       notifyListeners();
 
       const int maxAttempts = 3;
@@ -1077,12 +1436,13 @@ class DownloadManager extends ChangeNotifier {
         }
 
         final activeClient = client ?? http.Client();
-        _activeClients[key] = activeClient;
+        _activeClients[activeKey] = activeClient;
         IOSink? sink;
 
         try {
           // 1. Resolve live direct MP4/HLS stream URL (fresh resolve on retry handles expired CDN tokens)
           String? streamUrl;
+          Object? resolveError;
           if (part.url.isNotEmpty) {
             try {
               if (part.url.contains('kubb.tv/play/')) {
@@ -1103,7 +1463,9 @@ class DownloadManager extends ChangeNotifier {
                   streamUrl = CatalogParser.parseStreamUrl(res.body);
                 }
               }
-            } catch (_) {}
+            } catch (err) {
+              resolveError = err;
+            }
           }
 
           if (streamUrl == null || streamUrl.isEmpty) {
@@ -1115,6 +1477,9 @@ class DownloadManager extends ChangeNotifier {
           }
 
           if (streamUrl == null || streamUrl.isEmpty) {
+            if (resolveError != null) {
+              throw resolveError;
+            }
             throw Exception('無法取得下載串流位址');
           }
 
@@ -1151,7 +1516,7 @@ class DownloadManager extends ChangeNotifier {
             }
             final hlsOk = await _downloadHlsStream(
               client: activeClient,
-              key: key,
+              key: activeKey,
               cancelToken: cancelToken,
               playlistUrl: streamUrl,
               headers: streamHeaders,
@@ -1159,7 +1524,10 @@ class DownloadManager extends ChangeNotifier {
               currentItem: currentItem,
               maxBytes: maxBytes,
             );
-            _activeClients.remove(key);
+            _activeClients.remove(activeKey);
+            if (_activeCancelTokens[activeKey] == cancelToken) {
+              _activeCancelTokens.remove(activeKey);
+            }
             if (_activeCancelTokens[key] == cancelToken) {
               _activeCancelTokens.remove(key);
             }
@@ -1253,7 +1621,10 @@ class DownloadManager extends ChangeNotifier {
           await sink.flush();
           await sink.close();
           sink = null;
-          _activeClients.remove(key);
+          _activeClients.remove(activeKey);
+          if (_activeCancelTokens[activeKey] == cancelToken) {
+            _activeCancelTokens.remove(activeKey);
+          }
           if (_activeCancelTokens[key] == cancelToken) {
             _activeCancelTokens.remove(key);
           }
@@ -1261,7 +1632,7 @@ class DownloadManager extends ChangeNotifier {
             activeClient.close();
           }
 
-          if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+          if (cancelToken.isCancelled || !identical(_items[activeKey], currentItem)) {
             return false;
           }
 
@@ -1271,6 +1642,7 @@ class DownloadManager extends ChangeNotifier {
           }
           currentItem.speedBytesPerSec = 0.0;
           currentItem.error = null;
+          currentItem.waitingForNetwork = false;
           currentItem.status = DownloadStatus.completed;
           await _saveManifest();
           notifyListeners();
@@ -1281,7 +1653,7 @@ class DownloadManager extends ChangeNotifier {
           try {
             await sink?.close();
           } catch (_) {}
-          _activeClients.remove(key);
+          _activeClients.remove(activeKey);
           if (client == null) {
             try {
               activeClient.close();
@@ -1289,7 +1661,7 @@ class DownloadManager extends ChangeNotifier {
           }
           currentItem.speedBytesPerSec = 0.0;
 
-          if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
+          if (cancelToken.isCancelled || !identical(_items[activeKey], currentItem)) {
             return false;
           }
 
@@ -1310,17 +1682,28 @@ class DownloadManager extends ChangeNotifier {
       }
 
       if (!cancelToken.isCancelled &&
-          identical(_items[key], currentItem) &&
+          identical(_items[activeKey], currentItem) &&
           currentItem.status != DownloadStatus.paused &&
           currentItem.status != DownloadStatus.completed) {
-        currentItem.status = DownloadStatus.failed;
-        currentItem.error = _formatDownloadError(lastError ?? Exception('未知錯誤'));
+        final isNetworkErr = _isNetworkError(lastError);
+        if (isNetworkErr) {
+          currentItem.status = DownloadStatus.paused;
+          currentItem.waitingForNetwork = true;
+          currentItem.error = '網路連線中斷，連線恢復後將自動續傳';
+        } else {
+          currentItem.status = DownloadStatus.failed;
+          currentItem.waitingForNetwork = false;
+          currentItem.error = _formatDownloadError(lastError ?? Exception('未知錯誤'));
+        }
         currentItem.downloadedBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
         await _saveManifest();
         notifyListeners();
       }
       return false;
     } finally {
+      if (_activeCancelTokens[activeKey] == cancelToken) {
+        _activeCancelTokens.remove(activeKey);
+      }
       if (_activeCancelTokens[key] == cancelToken) {
         _activeCancelTokens.remove(key);
       }
@@ -1660,40 +2043,60 @@ class DownloadManager extends ChangeNotifier {
     if (queue.isEmpty) return;
 
     for (final part in queue) {
-      final key = _buildKey(episode.id, part.label);
-      final targetPath = _resolveTargetPath(episode, part, showId: showId);
-      final targetFile = File(targetPath);
-      final existingBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+      final normalizedPart = normalizePartLabel(part.label);
+      final key = _buildKey(episode.id, normalizedPart);
+      var targetPath = _resolveTargetPath(episode, part, showId: showId);
+      var targetFile = File(targetPath);
 
       final existingItem = _findItem(
         episode.id,
-        part.label,
+        normalizedPart,
         showId: showId,
         localFilePath: targetPath,
         date: episode.date,
         title: episode.title,
       );
+      if (existingItem != null &&
+          existingItem.localFilePath.isNotEmpty &&
+          existingItem.localFilePath != targetPath &&
+          File(existingItem.localFilePath).existsSync()) {
+        targetPath = existingItem.localFilePath;
+        targetFile = File(targetPath);
+      }
+      final existingBytes = targetFile.existsSync() ? targetFile.lengthSync() : 0;
+
       final item = existingItem ??
           DownloadItem(
             episodeId: episode.id,
             episodeTitle: episode.title,
             showId: showId,
             showName: showName,
-            partLabel: part.label,
+            partLabel: normalizedPart,
             partUrl: part.url,
             localFilePath: targetPath,
             poster: episode.poster.isNotEmpty ? episode.poster : episode.backdrop,
             date: episode.date,
           );
+      if (!item.episodeId.startsWith('http') && episode.id.startsWith('http')) {
+        item.episodeId = episode.id;
+      }
+      if (episode.title.isNotEmpty) item.episodeTitle = episode.title;
+      if (showId.isNotEmpty) item.showId = showId;
+      if (showName.isNotEmpty) item.showName = showName;
+      if (part.url.isNotEmpty) item.partUrl = part.url;
+      if (episode.date.isNotEmpty && item.date.isEmpty) item.date = episode.date;
       if (item.poster.isEmpty) {
         item.poster = episode.poster.isNotEmpty ? episode.poster : episode.backdrop;
       }
+      item.partLabel = normalizedPart;
+      item.localFilePath = targetPath;
       item.status = DownloadStatus.queued;
+      item.waitingForNetwork = false;
       item.downloadedBytes = existingBytes;
       item.speedBytesPerSec = 0.0;
       item.error = null;
       item.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
-      _items[key] = item;
+      _rekeyItem(item, key);
       _queuedKeys.add(key);
     }
 
@@ -1706,11 +2109,12 @@ class DownloadManager extends ChangeNotifier {
     Future<void> runWorker() async {
       while (cursor < queue.length) {
         final part = queue[cursor++];
-        final key = _buildKey(episode.id, part.label);
+        final normalizedPart = normalizePartLabel(part.label);
+        final key = _buildKey(episode.id, normalizedPart);
         if (!_queuedKeys.remove(key)) {
           continue;
         }
-        final item = _findItem(episode.id, part.label, showId: showId, title: episode.title);
+        final item = _findItem(episode.id, normalizedPart, showId: showId, title: episode.title);
         if (item == null || item.status != DownloadStatus.queued) {
           continue;
         }
@@ -1726,6 +2130,114 @@ class DownloadManager extends ChangeNotifier {
     final concurrency = episode.parts.length > 3 ? 2 : 1;
     await startBatchPartsDownload(episode, episode.parts, concurrency: concurrency);
   }
+
+  /// Resumes a single paused or failed [DownloadItem].
+  Future<bool> resumeDownload(
+    DownloadItem item, {
+    http.Client? client,
+    Duration retryDelay = const Duration(milliseconds: 600),
+  }) async {
+    if (item.partUrl.isEmpty) return false;
+    final ep = CatalogEpisode(
+      id: item.episodeId,
+      title: item.episodeTitle,
+      date: item.date,
+      url: item.partUrl,
+      showId: item.showId,
+      showName: item.showName,
+      poster: item.poster,
+      backdrop: item.poster,
+      parts: [CatalogPart(label: item.partLabel, url: item.partUrl)],
+    );
+    return startDownload(
+      ep,
+      ep.parts.first,
+      client: client,
+      retryDelay: retryDelay,
+    );
+  }
+
+  /// Resumes paused/failed downloads (either only items waiting for network, or all resumable items).
+  Future<int> resumePendingDownloads({
+    bool networkOnly = false,
+    http.Client? client,
+    Duration retryDelay = const Duration(milliseconds: 600),
+  }) async {
+    await init();
+    final candidates = failedDownloads.where((it) {
+      if (it.partUrl.isEmpty) return false;
+      if (networkOnly) {
+        return it.waitingForNetwork ||
+            (it.status == DownloadStatus.failed &&
+                (it.error?.contains('網路') == true || it.error?.contains('逾時') == true));
+      }
+      return it.status == DownloadStatus.paused || it.status == DownloadStatus.failed;
+    }).toList();
+
+    if (candidates.isEmpty) return 0;
+
+    candidates.sort((a, b) {
+      final cmpKey = canonicalGroupKeyForItem(a).compareTo(canonicalGroupKeyForItem(b));
+      if (cmpKey != 0) return cmpKey;
+      return comparePartLabels(a.partLabel, b.partLabel);
+    });
+
+    for (final it in candidates) {
+      final key = _buildKey(it.episodeId, it.partLabel);
+      it.status = DownloadStatus.queued;
+      it.waitingForNetwork = false;
+      it.error = null;
+      it.speedBytesPerSec = 0.0;
+      it.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
+      _rekeyItem(it, key);
+      _queuedKeys.add(key);
+    }
+    _ensureNotificationRequestedForDownloads();
+    await _saveManifest();
+    notifyListeners();
+
+    int resumed = 0;
+    int cursor = 0;
+    final concurrency = candidates.length > 1 ? 2 : 1;
+    Future<void> runWorker() async {
+      while (cursor < candidates.length) {
+        final it = candidates[cursor++];
+        final key = _buildKey(it.episodeId, it.partLabel);
+        if (!_queuedKeys.remove(key)) continue;
+        if (it.status != DownloadStatus.queued) continue;
+        final ok = await resumeDownload(it, client: client, retryDelay: retryDelay);
+        if (ok) resumed++;
+      }
+    }
+
+    await Future.wait(List.generate(concurrency, (_) => runWorker()));
+    return resumed;
+  }
+
+  /// Invoked automatically when device connectivity is restored.
+  Future<int> handleNetworkRestored({
+    http.Client? client,
+    Duration retryDelay = const Duration(milliseconds: 600),
+  }) async {
+    if (_isResumingNetwork) return 0;
+    _isResumingNetwork = true;
+    try {
+      return await resumePendingDownloads(
+        networkOnly: true,
+        client: client,
+        retryDelay: retryDelay,
+      );
+    } finally {
+      _isResumingNetwork = false;
+    }
+  }
+
+  @visibleForTesting
+  Future<int> handleNetworkRestoredForTesting({
+    http.Client? client,
+    Duration retryDelay = Duration.zero,
+  }) =>
+      handleNetworkRestored(client: client, retryDelay: retryDelay);
 
   /// Purges all downloaded/queued/partial/failed files and clears the manifest.
   /// Returns total freed disk bytes.
@@ -1782,10 +2294,7 @@ class DownloadManager extends ChangeNotifier {
           item.status == DownloadStatus.downloading ||
           item.status == DownloadStatus.failed ||
           item.status == DownloadStatus.paused) {
-        final dedupKey = item.localFilePath.isNotEmpty
-            ? item.localFilePath
-            : _buildKey(item.episodeId, item.partLabel);
-        if (seen.add(dedupKey)) {
+        if (seen.add(_itemDedupKey(item))) {
           total += item.downloadedBytes;
         }
       }

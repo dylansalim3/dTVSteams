@@ -266,8 +266,10 @@ Future<int?> showDeleteDownloadsSheet({
                                 statusText = '已下載至本機$sizeLabel';
                                 statusColor = AppColors.success;
                               } else {
-                                statusText =
-                                    '${it.status == DownloadStatus.paused ? "已暫停" : "下載失敗"}$sizeLabel';
+                                final prefix = it.status == DownloadStatus.paused
+                                    ? (it.waitingForNetwork ? '等待網路續傳' : '已暫停')
+                                    : '下載失敗';
+                                statusText = '$prefix$sizeLabel';
                                 statusColor = AppColors.warning;
                               }
 

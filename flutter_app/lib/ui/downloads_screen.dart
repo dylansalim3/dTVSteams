@@ -1,4 +1,3 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
@@ -230,6 +229,15 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     _historyManager.addListener(_onManagerUpdate);
     _historyManager.init();
     _refreshBatteryPermissionStatus();
+    _checkAutoResumePending();
+  }
+
+  Future<void> _checkAutoResumePending() async {
+    await _manager.init();
+    if (_manager.waitingForNetworkDownloads.isNotEmpty &&
+        await _manager.isNetworkAvailable()) {
+      await _manager.handleNetworkRestored();
+    }
   }
 
   Future<void> _refreshBatteryPermissionStatus() async {
@@ -306,59 +314,48 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
 
   List<CatalogEpisode> get downloadedEpisodes {
     final Map<String, List<DownloadItem>> grouped = {};
+    final seenItems = <String>{};
     for (final item in [
-      ..._manager.completedDownloads,
       ..._manager.activeDownloads,
+      ..._manager.completedDownloads,
       ..._manager.queuedDownloads,
       ..._manager.failedDownloads,
     ]) {
       if (!_matchesScope(item)) continue;
-      grouped.putIfAbsent(item.episodeId, () => []).add(item);
+      final groupKey = _manager.canonicalGroupKeyForItem(item);
+      final partKey = '$groupKey::${DownloadManager.normalizePartLabel(item.partLabel).toLowerCase()}';
+      if (!seenItems.add(partKey)) continue;
+      grouped.putIfAbsent(groupKey, () => []).add(item);
     }
 
     final episodes = <CatalogEpisode>[];
     for (final entry in grouped.entries) {
-      final items = entry.value;
+      final items = List<DownloadItem>.from(entry.value)
+        ..sort((a, b) => DownloadManager.comparePartLabels(a.partLabel, b.partLabel));
       if (items.isEmpty) continue;
-      final first = items.first;
+      final primary = items.firstWhere(
+        (it) => it.episodeId.startsWith('http'),
+        orElse: () => items.first,
+      );
 
       final partsMap = <String, CatalogPart>{};
       for (final it in items) {
-        partsMap[it.partLabel] = CatalogPart(label: it.partLabel, url: it.partUrl);
+        final normLabel = DownloadManager.normalizePartLabel(it.partLabel);
+        partsMap[normLabel] = CatalogPart(label: normLabel, url: it.partUrl);
       }
 
-      final hasCustomLabels = partsMap.keys.any(
-        (label) => !RegExp(r'^Part\s+\d+$', caseSensitive: false).hasMatch(label.trim()),
-      );
+      final parts = partsMap.values.toList();
 
-      final parts = <CatalogPart>[];
-      if (hasCustomLabels ||
-          first.showId == 'dbku' ||
-          first.showId == 'kubb' ||
-          first.showId == 'xiaobao') {
-        parts.addAll(partsMap.values);
-      } else {
-        final maxParts = math.max(3, partsMap.length);
-        for (int i = 1; i <= maxParts; i++) {
-          final label = 'Part $i';
-          if (partsMap.containsKey(label)) {
-            parts.add(partsMap[label]!);
-          } else {
-            parts.add(CatalogPart(label: label, url: first.partUrl));
-          }
-        }
-      }
-
-      final showId = first.showId.isNotEmpty
-          ? first.showId
-          : CatalogParser.detectShowId('${first.episodeTitle} ${first.episodeId}');
-      final showName = first.showName.isNotEmpty
-          ? first.showName
-          : CatalogParser.detectShowName('${first.episodeTitle} ${first.episodeId} $showId');
+      final showId = primary.showId.isNotEmpty
+          ? primary.showId
+          : CatalogParser.detectShowId('${primary.episodeTitle} ${primary.episodeId}');
+      final showName = primary.showName.isNotEmpty
+          ? primary.showName
+          : CatalogParser.detectShowName('${primary.episodeTitle} ${primary.episodeId} $showId');
       var posterUrl = items.map((e) => e.poster).firstWhere((p) => p.isNotEmpty, orElse: () => '');
       if (posterUrl.isEmpty) {
         for (final fav in _favoritesManager.favoriteEpisodes) {
-          if (fav.id == entry.key) {
+          if (fav.id == primary.episodeId) {
             posterUrl = fav.poster.isNotEmpty ? fav.poster : fav.backdrop;
             break;
           }
@@ -366,7 +363,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
       if (posterUrl.isEmpty) {
         for (final rec in _historyManager.allRecordsSorted) {
-          if (rec.episodeId == entry.key && rec.effectiveThumbnail.isNotEmpty) {
+          if (rec.episodeId == primary.episodeId && rec.effectiveThumbnail.isNotEmpty) {
             posterUrl = rec.effectiveThumbnail;
             break;
           }
@@ -374,10 +371,10 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       }
 
       episodes.add(CatalogEpisode(
-        id: entry.key,
-        title: first.episodeTitle,
-        date: first.date,
-        url: first.partUrl,
+        id: primary.episodeId,
+        title: primary.episodeTitle,
+        date: primary.date,
+        url: primary.partUrl,
         showId: showId,
         showName: showName,
         overview: '本機離線影片',
@@ -388,18 +385,29 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     }
 
     // Sort descending by newest download activity timestamp, then air/catalog date.
-    final latestUpdatedByEp = <String, int>{};
-    for (final ep in episodes) {
-      final items = grouped[ep.id] ?? const <DownloadItem>[];
+    final latestUpdatedByGroup = <String, int>{};
+    for (final entry in grouped.entries) {
       var latest = 0;
-      for (final item in items) {
+      for (final item in entry.value) {
         if (item.updatedAtMs > latest) latest = item.updatedAtMs;
       }
-      latestUpdatedByEp[ep.id] = latest;
+      latestUpdatedByGroup[entry.key] = latest;
     }
     episodes.sort((a, b) {
-      final ta = latestUpdatedByEp[a.id] ?? 0;
-      final tb = latestUpdatedByEp[b.id] ?? 0;
+      final keyA = _manager.canonicalEpisodeKey(
+        episodeId: a.id,
+        showId: a.showId,
+        date: a.date,
+        title: a.title,
+      );
+      final keyB = _manager.canonicalEpisodeKey(
+        episodeId: b.id,
+        showId: b.showId,
+        date: b.date,
+        title: b.title,
+      );
+      final ta = latestUpdatedByGroup[keyA] ?? 0;
+      final tb = latestUpdatedByGroup[keyB] ?? 0;
       if (ta != tb) return tb.compareTo(ta);
       return CatalogParser.compareDateDescending(a, b);
     });
@@ -437,11 +445,22 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
         items.where((it) => it.status == DownloadStatus.downloading).length;
     final queuedCount =
         items.where((it) => it.status == DownloadStatus.queued).length;
+    final waitingNetCount = items
+        .where((it) => it.status == DownloadStatus.paused && it.waitingForNetwork)
+        .length;
+    final pausedCount = items
+        .where((it) => it.status == DownloadStatus.paused && !it.waitingForNetwork)
+        .length;
+    final failedCount =
+        items.where((it) => it.status == DownloadStatus.failed).length;
     final episodeCount = items.isNotEmpty ? items.length : ep.parts.length;
 
     final statusSegments = <String>[
       if (activeCount > 0) '$activeCount 下載中',
       if (queuedCount > 0) '$queuedCount 排隊中',
+      if (waitingNetCount > 0) '$waitingNetCount 等待網路',
+      if (pausedCount > 0) '$pausedCount 已暫停',
+      if (failedCount > 0) '$failedCount 失敗',
     ];
     final countLabel = statusSegments.isEmpty
         ? '$episodeCount 集'
@@ -459,6 +478,16 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
     );
     final showAsset = ShowChannels.getShowAsset(showId);
 
+    final String? badgeText = activeCount > 0
+        ? '下載中 $activeCount'
+        : (queuedCount > 0
+            ? '排隊中 $queuedCount'
+            : (waitingNetCount > 0
+                ? '等網路 $waitingNetCount'
+                : (pausedCount > 0
+                    ? '已暫停 $pausedCount'
+                    : (failedCount > 0 ? '失敗 $failedCount' : null))));
+
     return MediaLibraryRow(
       key: ValueKey('dl_show_${ep.id}'),
       title: displayTitle,
@@ -467,9 +496,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
       subtitle: subtitle,
       thumbnailUrl: thumbUrl,
       fallbackAsset: showAsset,
-      bottomThumbnailBadge: activeCount > 0
-          ? '下載中 $activeCount'
-          : (queuedCount > 0 ? '排隊中 $queuedCount' : null),
+      bottomThumbnailBadge: badgeText,
       trailing: Icon(
         Icons.chevron_right_rounded,
         color: AppColors.textSecondary,
@@ -682,12 +709,39 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                           children: [
                             Text('本機離線空間', style: AppType.caption1Medium),
                             const SizedBox(height: 2),
-                            Text(
-                              '$totalSize • ${episodes.length} 部節目${(activeList.isNotEmpty || queuedList.isNotEmpty) ? " (${activeList.length} 下載中${queuedList.isNotEmpty ? " · ${queuedList.length} 排隊中" : ""})" : ""}',
-                              style: AppType.headlineMedium.copyWith(
-                                fontWeight: FontWeight.w600,
-                                fontFeatures: AppType.tabular,
-                              ),
+                            Builder(
+                              builder: (context) {
+                                final waitingCount = failedList
+                                    .where((it) =>
+                                        it.status == DownloadStatus.paused &&
+                                        it.waitingForNetwork)
+                                    .length;
+                                final pausedCount = failedList
+                                    .where((it) =>
+                                        it.status == DownloadStatus.paused &&
+                                        !it.waitingForNetwork)
+                                    .length;
+                                final hardFailedCount = failedList
+                                    .where((it) => it.status == DownloadStatus.failed)
+                                    .length;
+                                final summaryParts = <String>[
+                                  if (activeList.isNotEmpty) '${activeList.length} 下載中',
+                                  if (queuedList.isNotEmpty) '${queuedList.length} 排隊中',
+                                  if (waitingCount > 0) '$waitingCount 等待網路',
+                                  if (pausedCount > 0) '$pausedCount 已暫停',
+                                  if (hardFailedCount > 0) '$hardFailedCount 失敗',
+                                ];
+                                final suffix = summaryParts.isNotEmpty
+                                    ? ' (${summaryParts.join(" · ")})'
+                                    : '';
+                                return Text(
+                                  '$totalSize • ${episodes.length} 部節目$suffix',
+                                  style: AppType.headlineMedium.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                    fontFeatures: AppType.tabular,
+                                  ),
+                                );
+                              },
                             ),
                           ],
                         ),
@@ -725,6 +779,31 @@ class _DownloadsScreenState extends State<DownloadsScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.end,
                     children: [
+                      if (failedList.any((it) => it.partUrl.isNotEmpty)) ...[
+                        TvFocusableButton(
+                          borderRadius: BorderRadius.circular(AppRadius.control),
+                          onPressed: () => _manager.resumePendingDownloads(),
+                          child: ExcludeFocus(
+                            child: OutlinedButton.icon(
+                              key: const Key('downloads_resume_all_btn'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppColors.accentForeground,
+                                side: BorderSide(color: AppColors.accent.withValues(alpha: 0.5)),
+                                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+                                minimumSize: const Size(0, 44),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                              ),
+                              onPressed: () => _manager.resumePendingDownloads(),
+                              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                              label: Text(
+                                '繼續全部 (${failedList.where((it) => it.partUrl.isNotEmpty).length})',
+                                style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
                       if (_manager.isUsingCustomDirectory) ...[
                         TvFocusableButton(
                           borderRadius: BorderRadius.circular(AppRadius.control),
@@ -1208,29 +1287,55 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                           final isDone = it.status == DownloadStatus.completed;
                           final isDl = it.status == DownloadStatus.downloading;
                           final isQueued = it.status == DownloadStatus.queued;
-                          final isFail =
-                              it.status == DownloadStatus.failed || it.status == DownloadStatus.paused;
+                          final isWaitingNet =
+                              it.status == DownloadStatus.paused && it.waitingForNetwork;
+                          final isPaused =
+                              it.status == DownloadStatus.paused && !it.waitingForNetwork;
+                          final isFail = it.status == DownloadStatus.failed;
+                          final isResumable = isWaitingNet || isPaused || isFail;
                           final rec = _historyManager.getRecord(currentEpisode.id, it.partLabel);
                           final sizeStr = it.downloadedBytes > 0
                               ? _manager.formatBytes(it.downloadedBytes)
                               : '';
+                          final totalStr = it.totalBytes > 0 && it.totalBytes >= it.downloadedBytes
+                              ? _manager.formatBytes(it.totalBytes)
+                              : '';
+                          final pct = (it.progress * 100).toInt();
 
                           final String subtitle;
                           if (isDone) {
                             subtitle = sizeStr.isNotEmpty ? '已下載 | $sizeStr' : '已下載至本機';
                           } else if (isDl) {
-                            subtitle = sizeStr.isNotEmpty
-                                ? '下載中 ${(it.progress * 100).toInt()}% | $sizeStr'
-                                : '下載中 ${(it.progress * 100).toInt()}%';
+                            final speed = it.speedBytesPerSec > 0
+                                ? ' • ${_manager.formatSpeed(it.speedBytesPerSec)}'
+                                : '';
+                            final eta = it.etaString.isNotEmpty ? ' • ${it.etaString}' : '';
+                            final sizePart = sizeStr.isNotEmpty
+                                ? (totalStr.isNotEmpty ? ' | $sizeStr / $totalStr' : ' | $sizeStr')
+                                : '';
+                            subtitle = '下載中 $pct%$speed$eta$sizePart';
                           } else if (isQueued) {
-                            subtitle = '排隊等待中';
+                            subtitle = '排隊等待下載中';
+                          } else if (isWaitingNet) {
+                            final pctPart = pct > 0 ? ' $pct%' : '';
+                            final sizePart = sizeStr.isNotEmpty ? ' | $sizeStr' : '';
+                            subtitle = '網路中斷 · 連線恢復後將自動續傳$pctPart$sizePart';
+                          } else if (isPaused) {
+                            final pctPart = pct > 0 ? ' $pct%' : '';
+                            final sizePart = sizeStr.isNotEmpty ? ' | $sizeStr' : '';
+                            subtitle = '已暫停$pctPart$sizePart · 點擊繼續';
                           } else {
-                            subtitle = '下載失敗 · 點擊重試';
+                            final errPart = it.error != null && it.error!.isNotEmpty
+                                ? ' · ${it.error}'
+                                : '';
+                            subtitle = '下載失敗$errPart · 點擊重試';
                           }
 
                           final double? barProgress = isDone
                               ? rec?.progress
-                              : (isDl ? it.progress : null);
+                              : ((isDl || isPaused || isWaitingNet) && it.progress > 0
+                                  ? it.progress
+                                  : null);
 
                           final Widget centerOverlay = isDl
                               ? Container(
@@ -1257,14 +1362,18 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                                   child: Icon(
                                     isQueued
                                         ? Icons.schedule_rounded
-                                        : (isFail ? Icons.refresh_rounded : Icons.play_arrow_rounded),
+                                        : (isWaitingNet
+                                            ? Icons.wifi_off_rounded
+                                            : (isFail
+                                                ? Icons.refresh_rounded
+                                                : Icons.play_arrow_rounded)),
                                     color: Colors.white,
                                     size: 18,
                                   ),
                                 );
 
                           return MediaLibraryRow(
-                            key: ValueKey('dl_part_${it.partLabel}'),
+                            key: ValueKey('dl_part_${it.partLabel}_$i'),
                             title: it.partLabel,
                             sourceShowId: showAsset != null && showId.isNotEmpty ? showId : null,
                             subtitle: subtitle,
@@ -1272,22 +1381,63 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
                             fallbackAsset: showAsset,
                             progress: barProgress,
                             centerThumbnailOverlay: centerOverlay,
-                            trailing: IconButton(
-                              key: ValueKey('delete_episode_item_${it.partLabel}'),
-                              icon: Icon(
-                                Icons.delete_outline_rounded,
-                                color: AppColors.textTertiary,
-                                size: 20,
-                              ),
-                              tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除下載檔案',
-                              onPressed: () => _manager.deleteDownloadItems([it]),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (isDl || isQueued)
+                                  IconButton(
+                                    key: ValueKey('pause_episode_item_${it.partLabel}'),
+                                    icon: Icon(
+                                      Icons.pause_circle_outline_rounded,
+                                      color: AppColors.textSecondary,
+                                      size: 20,
+                                    ),
+                                    tooltip: '暫停下載',
+                                    onPressed: () => _manager.pauseDownload(it),
+                                  )
+                                else if (isResumable && it.partUrl.isNotEmpty)
+                                  IconButton(
+                                    key: ValueKey('resume_episode_item_${it.partLabel}'),
+                                    icon: Icon(
+                                      isFail
+                                          ? Icons.refresh_rounded
+                                          : Icons.play_circle_outline_rounded,
+                                      color: AppColors.accentForeground,
+                                      size: 20,
+                                    ),
+                                    tooltip: isFail ? '重試下載' : '繼續下載',
+                                    onPressed: () => _manager.resumeDownload(it),
+                                  ),
+                                IconButton(
+                                  key: ValueKey('delete_episode_item_${it.partLabel}'),
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    color: AppColors.textTertiary,
+                                    size: 20,
+                                  ),
+                                  tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除下載檔案',
+                                  onPressed: () => _manager.deleteDownloadItems([it]),
+                                ),
+                              ],
                             ),
                             onTap: () {
-                              if (isFail) {
-                                final part = CatalogPart(label: it.partLabel, url: it.partUrl);
-                                _manager.startDownload(currentEpisode, part);
+                              if (isDl || isQueued) {
+                                _manager.pauseDownload(it);
                                 ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('已重新開始下載 ${it.partLabel}')),
+                                  SnackBar(content: Text('已暫停下載 ${it.partLabel}')),
+                                );
+                                return;
+                              }
+                              if (isResumable) {
+                                _manager.resumeDownload(it);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      isFail
+                                          ? '已重新開始下載 ${it.partLabel}'
+                                          : '已繼續下載 ${it.partLabel}',
+                                    ),
+                                  ),
                                 );
                                 return;
                               }

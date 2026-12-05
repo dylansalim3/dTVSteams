@@ -12,6 +12,11 @@ import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -55,6 +60,8 @@ class MainActivity : FlutterActivity() {
     private var pipIsPlaying: Boolean = false
     private var suppressNextUserLeaveAutoPip: Boolean = false
     private var pipActionReceiver: BroadcastReceiver? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var hasSeenNetworkLoss: Boolean = false
 
     override fun configureFlutterEngine(@NonNull flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -306,16 +313,123 @@ class MainActivity : FlutterActivity() {
                 }
                 "setScreenBrightness" -> {
                     val brightness = call.argument<Double>("brightness") ?: -1.0
+                    var appliedSystem = false
                     runOnUiThread {
-                        val lp = window.attributes
-                        lp.screenBrightness = if (brightness < 0) -1.0f else brightness.toFloat().coerceIn(0.01f, 1.0f)
-                        window.attributes = lp
+                        if (brightness < 0) {
+                            val lp = window.attributes
+                            lp.screenBrightness = -1.0f
+                            window.attributes = lp
+                        } else {
+                            val clamped = brightness.toFloat().coerceIn(0.01f, 1.0f)
+                            val canWrite = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                Settings.System.canWrite(this@MainActivity)
+                            if (canWrite) {
+                                try {
+                                    Settings.System.putInt(
+                                        contentResolver,
+                                        Settings.System.SCREEN_BRIGHTNESS_MODE,
+                                        Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL
+                                    )
+                                    val sysValue = (clamped * 255f).toInt().coerceIn(1, 255)
+                                    Settings.System.putInt(
+                                        contentResolver,
+                                        Settings.System.SCREEN_BRIGHTNESS,
+                                        sysValue
+                                    )
+                                    val lp = window.attributes
+                                    lp.screenBrightness = -1.0f
+                                    window.attributes = lp
+                                    appliedSystem = true
+                                } catch (_: Exception) {
+                                    val lp = window.attributes
+                                    lp.screenBrightness = clamped
+                                    window.attributes = lp
+                                }
+                            } else {
+                                val lp = window.attributes
+                                lp.screenBrightness = clamped
+                                window.attributes = lp
+                            }
+                        }
                     }
-                    result.success(true)
+                    result.success(appliedSystem || brightness < 0)
                 }
                 "getScreenBrightness" -> {
-                    val b = window.attributes.screenBrightness.toDouble()
-                    result.success(if (b < 0) 0.5 else b)
+                    val winB = window.attributes.screenBrightness.toDouble()
+                    if (winB >= 0.0) {
+                        result.success(winB.coerceIn(0.0, 1.0))
+                    } else {
+                        val sysB = try {
+                            val raw = Settings.System.getInt(
+                                contentResolver,
+                                Settings.System.SCREEN_BRIGHTNESS,
+                                128
+                            )
+                            (raw / 255.0).coerceIn(0.01, 1.0)
+                        } catch (_: Exception) {
+                            0.5
+                        }
+                        result.success(sysB)
+                    }
+                }
+                "canWriteSystemSettings" -> {
+                    val canWrite = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                        Settings.System.canWrite(this@MainActivity)
+                    result.success(canWrite)
+                }
+                "requestWriteSystemSettings" -> {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M &&
+                        !Settings.System.canWrite(this@MainActivity)
+                    ) {
+                        try {
+                            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+                                data = Uri.parse("package:$packageName")
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            suppressNextUserLeaveAutoPip = true
+                            startActivity(intent)
+                            result.success(true)
+                        } catch (e: Exception) {
+                            result.error("SETTINGS_ERROR", e.message, null)
+                        }
+                    } else {
+                        result.success(true)
+                    }
+                }
+                "getSystemVolume" -> {
+                    try {
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            am.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+                        } else {
+                            0
+                        }
+                        val curVol = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                        val span = (maxVol - minVol).coerceAtLeast(1)
+                        val normalized = ((curVol - minVol).toDouble() / span.toDouble()).coerceIn(0.0, 1.0)
+                        result.success(normalized)
+                    } catch (_: Exception) {
+                        result.success(1.0)
+                    }
+                }
+                "setSystemVolume" -> {
+                    val volume = (call.argument<Double>("volume") ?: 1.0).coerceIn(0.0, 1.0)
+                    try {
+                        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+                        val maxVol = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val minVol = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            am.getStreamMinVolume(AudioManager.STREAM_MUSIC)
+                        } else {
+                            0
+                        }
+                        val span = (maxVol - minVol).coerceAtLeast(1)
+                        val target = (minVol + Math.round(volume * span)).toInt().coerceIn(minVol, maxVol)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                        result.success(true)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
                 }
                 "isAndroidTv" -> {
                     val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -603,9 +717,13 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
+                "isNetworkAvailable" -> {
+                    result.success(checkIsNetworkAvailable())
+                }
                 else -> result.notImplemented()
             }
         }
+        registerNetworkCallback()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -801,7 +919,75 @@ class MainActivity : FlutterActivity() {
         pipChannel?.invokeMethod("onPipModeChanged", isInPictureInPictureMode)
     }
 
+    private fun checkIsNetworkAvailable(): Boolean {
+        return try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return true
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                val active = cm.activeNetwork ?: return false
+                val caps = cm.getNetworkCapabilities(active) ?: return false
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            } else {
+                @Suppress("DEPRECATION")
+                cm.activeNetworkInfo?.isConnected == true
+            }
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    private fun registerNetworkCallback() {
+        unregisterNetworkCallback()
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            hasSeenNetworkLoss = !checkIsNetworkAvailable()
+            val cb = object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (hasSeenNetworkLoss) {
+                        hasSeenNetworkLoss = false
+                        runOnUiThread {
+                            downloadChannel?.invokeMethod("onNetworkRestored", null)
+                        }
+                    }
+                }
+
+                override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                    val hasInternet = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    if (hasInternet && hasSeenNetworkLoss) {
+                        hasSeenNetworkLoss = false
+                        runOnUiThread {
+                            downloadChannel?.invokeMethod("onNetworkRestored", null)
+                        }
+                    }
+                }
+
+                override fun onLost(network: Network) {
+                    if (!checkIsNetworkAvailable()) {
+                        hasSeenNetworkLoss = true
+                    }
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                cm.registerDefaultNetworkCallback(cb)
+            } else {
+                val req = NetworkRequest.Builder()
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .build()
+                cm.registerNetworkCallback(req, cb)
+            }
+            networkCallback = cb
+        } catch (_: Exception) {}
+    }
+
+    private fun unregisterNetworkCallback() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            networkCallback?.let { cm?.unregisterNetworkCallback(it) }
+        } catch (_: Exception) {}
+        networkCallback = null
+    }
+
     override fun onDestroy() {
+        unregisterNetworkCallback()
         unregisterPipActionReceiver()
         BackgroundAudioService.onMediaActionListener = null
         try {

@@ -931,5 +931,228 @@ void main() {
       expect(histRows.first.title, '最新紀錄');
       expect(histRows.last.title, '較早紀錄');
     });
+
+    testWidgets(
+        'TV show 3-part episode deduplicates mixed disk-scanned/URL IDs, avoids 4-part inflation, and sorts Part 1..3 cleanly',
+        (WidgetTester tester) async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final f1 = File('${tempDir.path}/mr_player_2026-11-22_綜藝玩很大_2026-11-22_台中_前輩說了算_Part 1.mp4')
+        ..writeAsBytesSync(List.filled(200, 1));
+      final f2 = File('${tempDir.path}/mr_player_2026-11-22_綜藝玩很大_2026-11-22_台中_前輩說了算_Part 2.mp4')
+        ..writeAsBytesSync(List.filled(300, 2));
+      final f3 = File('${tempDir.path}/mr_player_2026-11-22_綜藝玩很大_2026-11-22_台中_前輩說了算_Part 3.mp4')
+        ..writeAsBytesSync(List.filled(100, 3));
+
+      // Simulate disk-scanned Part 1 with date_title ID, plus Part 3 & Part 2 out of order with URL ID,
+      // plus a duplicate Part1 entry with slightly different ID format.
+      manager.addItemForTesting(DownloadItem(
+        episodeId: '2026-11-22_綜藝玩很大 2026-11-22 台中 前輩說了算',
+        episodeTitle: '綜藝玩很大 2026-11-22 台中 前輩說了算',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: '',
+        localFilePath: f1.path,
+        date: '2026-11-22',
+        downloadedBytes: 200 * 1024 * 1024,
+        totalBytes: 200 * 1024 * 1024,
+        status: DownloadStatus.completed,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'https://srgoideas.com/%e7%b6%9c%e8%97%9d%e7%8e%a9%e5%be%88%e5%a4%a7-2026-11-22/',
+        episodeTitle: '綜藝玩很大 2026-11-22 台中 前輩說了算',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 3',
+        partUrl: 'https://srgoideas.com/ep22/3/',
+        localFilePath: f3.path,
+        date: '2026-11-22',
+        downloadedBytes: 100 * 1024 * 1024,
+        totalBytes: 300 * 1024 * 1024,
+        status: DownloadStatus.downloading,
+      ));
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'https://srgoideas.com/%e7%b6%9c%e8%97%9d%e7%8e%a9%e5%be%88%e5%a4%a7-2026-11-22/',
+        episodeTitle: '綜藝玩很大 2026-11-22 台中 前輩說了算',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 2',
+        partUrl: 'https://srgoideas.com/ep22/2/',
+        localFilePath: f2.path,
+        date: '2026-11-22',
+        downloadedBytes: 300 * 1024 * 1024,
+        totalBytes: 300 * 1024 * 1024,
+        status: DownloadStatus.completed,
+      ));
+      // Duplicate Part1 alias pointing to same episode
+      manager.addItemForTesting(DownloadItem(
+        episodeId: 'https://srgoideas.com/%E7%B6%9C%E8%97%9D%E7%8E%A9%E5%BE%88%E5%A4%A7-2026-11-22',
+        episodeTitle: '綜藝玩很大 2026-11-22 台中 前輩說了算',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part1',
+        partUrl: 'https://srgoideas.com/ep22/',
+        localFilePath: f1.path,
+        date: '2026-11-22',
+        downloadedBytes: 200 * 1024 * 1024,
+        totalBytes: 200 * 1024 * 1024,
+        status: DownloadStatus.completed,
+      ));
+
+      await tester.pumpWidget(const MaterialApp(home: DownloadsScreen()));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Must collapse into exactly 1 show row with 3 parts (600.0 MB total), NOT duplicated or inflated to 4!
+      expect(find.byType(MediaLibraryRow), findsOneWidget);
+      expect(find.textContaining('600.0 MB • 1 部節目 (1 下載中)'), findsOneWidget);
+      final row = tester.widget<MediaLibraryRow>(find.byType(MediaLibraryRow));
+      expect(row.subtitle, equals('3 集 (1 下載中) | 600.0 MB'));
+
+      // Tap into DownloadShowEpisodesScreen -> parts must be ordered Part 1, Part 2, Part 3
+      await tester.tap(find.byType(MediaLibraryRow));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+
+      expect(find.byType(DownloadShowEpisodesScreen), findsOneWidget);
+      final partRows = tester.widgetList<MediaLibraryRow>(find.byType(MediaLibraryRow)).toList();
+      expect(partRows.map((r) => r.title).toList(), equals(['Part 1', 'Part 2', 'Part 3']));
+      expect(find.byKey(const ValueKey('pause_episode_item_Part 3')), findsOneWidget);
+    });
+
+    test('Network drop pauses download with waitingForNetwork and auto-resumes via Range once connection resumes',
+        () async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_net_resume/',
+        title: '綜藝玩很大 2026-12-01 宜蘭 網路續傳測試',
+        date: '2026-12-01',
+        url: 'https://srgoideas.com/ep_net_resume/',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        parts: [
+          CatalogPart(
+            label: 'Part 1',
+            url: 'https://srgoideas.com/ep_net_resume/',
+            streamUrl: 'https://cdn.example.com/resume.mp4',
+          ),
+        ],
+      );
+
+      // Seed valid partial file (1200 bytes) on disk and simulate connection loss (SocketException)
+      final partPath =
+          '${tempDir.path}/mr_player_2026-12-01_綜藝玩很大_2026-12-01_宜蘭_網路續傳測試_Part 1.mp4';
+      File(partPath).writeAsBytesSync(List.filled(1200, 0x41));
+
+      final offlineClient = MockClient.streaming((request, bodyStream) async {
+        throw const SocketException('Network is unreachable');
+      });
+
+      final firstOk = await manager.startDownload(
+        ep,
+        ep.parts.first,
+        client: offlineClient,
+        retryDelay: Duration.zero,
+      );
+      expect(firstOk, isFalse);
+
+      final waitingItem = manager.getItem(ep.id, 'Part 1', showId: 'mr_player', title: ep.title);
+      expect(waitingItem, isNotNull);
+      expect(waitingItem!.status, DownloadStatus.paused);
+      expect(waitingItem.waitingForNetwork, isTrue);
+      expect(waitingItem.error, contains('連線恢復後將自動續傳'));
+      expect(manager.waitingForNetworkDownloads, hasLength(1));
+
+      // Connection returns -> handleNetworkRestoredForTesting automatically resumes with Range bytes=1200-
+      String? seenRangeHeader;
+      final onlineClient = MockClient.streaming((request, bodyStream) async {
+        if (request.url.toString() == ep.parts.first.url) {
+          return http.StreamedResponse(
+            Stream.value(
+              '<video><source src="https://cdn.example.com/resume.mp4"></video>'.codeUnits,
+            ),
+            200,
+          );
+        }
+        seenRangeHeader = request.headers['Range'];
+        final remaining = List.filled(800, 0x42);
+        return http.StreamedResponse(
+          Stream.value(remaining),
+          206,
+          contentLength: remaining.length,
+        );
+      });
+
+      final resumedCount = await manager.handleNetworkRestoredForTesting(client: onlineClient);
+      expect(resumedCount, equals(1));
+      expect(seenRangeHeader, equals('bytes=1200-'));
+      expect(manager.isDownloaded(ep.id, 'Part 1', showId: 'mr_player', title: ep.title), isTrue);
+      expect(waitingItem.waitingForNetwork, isFalse);
+      expect(waitingItem.downloadedBytes, equals(2000));
+      expect(File(partPath).lengthSync(), equals(2000));
+    });
+
+    test('Manual pause does not auto-resume on network restore, while explicit resumePendingDownloads resumes it',
+        () async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_manual_pause/',
+        title: '綜藝玩很大 2026-12-02 台北 手動暫停測試',
+        date: '2026-12-02',
+        url: 'https://srgoideas.com/ep_manual_pause/',
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_manual_pause/'),
+        ],
+      );
+
+      final partPath =
+          '${tempDir.path}/mr_player_2026-12-02_綜藝玩很大_2026-12-02_台北_手動暫停測試_Part 1.mp4';
+      File(partPath).writeAsBytesSync(List.filled(1200, 0x31));
+      final item = DownloadItem(
+        episodeId: ep.id,
+        episodeTitle: ep.title,
+        showId: 'mr_player',
+        showName: '綜藝玩很大',
+        partLabel: 'Part 1',
+        partUrl: ep.parts.first.url,
+        localFilePath: partPath,
+        date: ep.date,
+        downloadedBytes: 1200,
+        totalBytes: 2000,
+        status: DownloadStatus.downloading,
+      );
+      manager.addItemForTesting(item);
+
+      await manager.pauseDownload(item);
+      expect(item.status, DownloadStatus.paused);
+      expect(item.waitingForNetwork, isFalse);
+
+      int fetchCount = 0;
+      final client = MockClient.streaming((request, bodyStream) async {
+        fetchCount++;
+        if (request.url.toString() == ep.parts.first.url) {
+          return http.StreamedResponse(
+            Stream.value('<video><source src="https://cdn.example.com/p.mp4"></video>'.codeUnits),
+            200,
+          );
+        }
+        final rem = List.filled(800, 0x32);
+        return http.StreamedResponse(Stream.value(rem), 206, contentLength: rem.length);
+      });
+
+      // Network restore ignores manually paused item
+      final autoCount = await manager.handleNetworkRestoredForTesting(client: client);
+      expect(autoCount, equals(0));
+      expect(fetchCount, equals(0));
+
+      // Explicit user resume resumes and completes it
+      final manualCount = await manager.resumePendingDownloads(
+        client: client,
+        retryDelay: Duration.zero,
+      );
+      expect(manualCount, equals(1));
+      expect(manager.isDownloaded(ep.id, 'Part 1', showId: 'mr_player', title: ep.title), isTrue);
+    });
   });
 }

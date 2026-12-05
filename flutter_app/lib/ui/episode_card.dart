@@ -632,8 +632,16 @@ void showDownloadSelectionSheet(
                                   showId: showId, title: episode.title);
                           final item = downloadManager.getItem(episode.id, p.label,
                               showId: showId, title: episode.title);
+                          final isWaitingNet =
+                              isFail && item?.status == DownloadStatus.paused && (item?.waitingForNetwork ?? false);
+                          final isPaused =
+                              isFail && item?.status == DownloadStatus.paused && !(item?.waitingForNetwork ?? false);
+                          final isHardFail = isFail && !isWaitingNet && !isPaused;
                           final sizeStr = item != null && item.downloadedBytes > 0
                               ? downloadManager.formatBytes(item.downloadedBytes)
+                              : '';
+                          final speedStr = item != null && item.speedBytesPerSec > 0
+                              ? ' • ${downloadManager.formatSpeed(item.speedBytesPerSec)}'
                               : '';
 
                           return Container(
@@ -717,7 +725,7 @@ void showDownloadSelectionSheet(
                                             const SizedBox(width: 6),
                                             Flexible(
                                               child: Text(
-                                                '下載中 ${item != null ? item.progressPercentage : ""}',
+                                                '下載中 ${item != null ? item.progressPercentage : ""}$speedStr',
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -756,11 +764,21 @@ void showDownloadSelectionSheet(
                                       Expanded(
                                         child: Row(
                                           children: [
-                                            Icon(Icons.error_outline, size: 14, color: AppColors.warning),
+                                            Icon(
+                                              isWaitingNet
+                                                  ? Icons.wifi_off_rounded
+                                                  : (isPaused ? Icons.pause_circle_outline : Icons.error_outline),
+                                              size: 14,
+                                              color: AppColors.warning,
+                                            ),
                                             const SizedBox(width: AppSpacing.xs),
                                             Flexible(
                                               child: Text(
-                                                '下載失敗 ${sizeStr.isNotEmpty ? "(已暫存 $sizeStr)" : ""}',
+                                                isWaitingNet
+                                                    ? '等待網路恢復後自動續傳 ${sizeStr.isNotEmpty ? "($sizeStr)" : ""}'
+                                                    : (isPaused
+                                                        ? '已暫停 ${sizeStr.isNotEmpty ? "($sizeStr)" : ""}'
+                                                        : '下載失敗 ${sizeStr.isNotEmpty ? "(已暫存 $sizeStr)" : ""}'),
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: TextStyle(
@@ -831,60 +849,76 @@ void showDownloadSelectionSheet(
                                           onDeleted: () {},
                                         ),
                                       ),
-                                    ] else if (isDl || isQueued || isFail) ...[
-                                      IconButton(
-                                        padding: EdgeInsets.zero,
-                                        constraints: const BoxConstraints.tightFor(width: 44, height: 44),
-                                        style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                                        icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 19),
-                                        tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除失敗下載檔案',
-                                        onPressed: () => _confirmDeletePart(
-                                          dialogContext: sheetContext,
-                                          messenger: rootMessenger,
-                                          downloadManager: downloadManager,
-                                          episode: episode,
-                                          part: p,
-                                          showId: showId,
-                                          isDownloading: isDl || isQueued,
-                                          isFailed: isFail,
-                                          onDeleted: () {},
+                                      ] else if (isDl || isQueued || isFail) ...[
+                                        if ((isDl || isQueued) && item != null)
+                                          IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                                            style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                                            icon: Icon(Icons.pause_circle_outline, color: AppColors.textSecondary, size: 20),
+                                            tooltip: '暫停下載',
+                                            onPressed: () => downloadManager.pauseDownload(item),
+                                          ),
+                                        IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints.tightFor(width: 44, height: 44),
+                                          style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap),
+                                          icon: Icon(Icons.delete_outline, color: AppColors.textTertiary, size: 19),
+                                          tooltip: (isDl || isQueued) ? '停止並刪除下載' : '刪除失敗下載檔案',
+                                          onPressed: () => _confirmDeletePart(
+                                            dialogContext: sheetContext,
+                                            messenger: rootMessenger,
+                                            downloadManager: downloadManager,
+                                            episode: episode,
+                                            part: p,
+                                            showId: showId,
+                                            isDownloading: isDl || isQueued,
+                                            isFailed: isFail,
+                                            onDeleted: () {},
+                                          ),
                                         ),
-                                      ),
+                                      ],
                                     ],
-                                  ],
-                                ),
-
-                                if (isFail && item?.error != null && item!.error!.isNotEmpty) ...[
-                                  const SizedBox(height: AppSpacing.xs),
-                                  Text(
-                                    item.error!,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: AppColors.textSecondary,
-                                      fontSize: 11,
-                                      height: 1.35,
-                                    ),
                                   ),
-                                ],
 
-                                // Row 2: Retry or Download Action
-                                if (!isDown && !isDl && !isQueued) ...[
-                                  const SizedBox(height: AppSpacing.sm),
-                                  SizedBox(
-                                    width: double.infinity,
-                                    child: ElevatedButton.icon(
-                                      style: ElevatedButton.styleFrom(
-                                        backgroundColor: isFail ? AppColors.warning : AppColors.accent,
-                                        foregroundColor: isFail ? AppColors.onWarning : AppColors.onAccent,
-                                        minimumSize: const Size(0, 44),
-                                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+                                  if (isHardFail && item?.error != null && item!.error!.isNotEmpty) ...[
+                                    const SizedBox(height: AppSpacing.xs),
+                                    Text(
+                                      item.error!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: AppColors.textSecondary,
+                                        fontSize: 11,
+                                        height: 1.35,
                                       ),
-                                      icon: Icon(isFail ? Icons.refresh : Icons.download, size: 16),
-                                      label: Text(
-                                        isFail ? '重試下載 (${p.label})' : '下載全集',
-                                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
-                                      ),
+                                    ),
+                                  ],
+
+                                  // Row 2: Retry / Resume / Download Action
+                                  if (!isDown && !isDl && !isQueued) ...[
+                                    const SizedBox(height: AppSpacing.sm),
+                                    SizedBox(
+                                      width: double.infinity,
+                                      child: ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: isFail ? AppColors.warning : AppColors.accent,
+                                          foregroundColor: isFail ? AppColors.onWarning : AppColors.onAccent,
+                                          minimumSize: const Size(0, 44),
+                                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.chip)),
+                                        ),
+                                        icon: Icon(
+                                          isWaitingNet || isPaused
+                                              ? Icons.play_arrow_rounded
+                                              : (isHardFail ? Icons.refresh : Icons.download),
+                                          size: 16,
+                                        ),
+                                        label: Text(
+                                          isWaitingNet || isPaused
+                                              ? '繼續下載 (${p.label})'
+                                              : (isHardFail ? '重試下載 (${p.label})' : '下載全集'),
+                                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                                        ),
                                       onPressed: () {
                                         Navigator.of(ctx).pop();
                                         _startPartDownloadWithFeedback(
@@ -1354,7 +1388,13 @@ class YouTubeEpisodeCard extends StatelessWidget {
                   } else if (isPartQueued) {
                     chipLabel = '${p.label} (排隊中)';
                   } else if (isPartFailed) {
-                    chipLabel = '${p.label} (失敗)';
+                    if (item?.status == DownloadStatus.paused && (item?.waitingForNetwork ?? false)) {
+                      chipLabel = '${p.label} (等網路)';
+                    } else if (item?.status == DownloadStatus.paused) {
+                      chipLabel = '${p.label} (已暫停)';
+                    } else {
+                      chipLabel = '${p.label} (失敗)';
+                    }
                   } else if (isPartWatched) {
                     chipLabel = '${p.label} ✓';
                   } else if (inProgressWatched) {

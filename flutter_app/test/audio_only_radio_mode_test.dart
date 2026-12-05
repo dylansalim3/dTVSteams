@@ -870,5 +870,156 @@ void main() {
       // Let HUD fade timers complete before test teardown
       await tester.pump(const Duration(seconds: 2));
     });
+
+    testWidgets('Vertical swipes update system device brightness & volume via PlaybackBridge',
+        (WidgetTester tester) async {
+      final calls = <MethodCall>[];
+      const playbackChannel = MethodChannel('com.dtvsteams.dtvsteams/playback');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(playbackChannel, (call) async {
+        calls.add(call);
+        if (call.method == 'getScreenBrightness') return 0.35;
+        if (call.method == 'getSystemVolume') return 0.40;
+        if (call.method == 'canWriteSystemSettings') return true;
+        return true;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(playbackChannel, null),
+      );
+
+      tester.view.physicalSize = const Size(840, 390);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_sys_ctrl/',
+        title: '系統亮度音量測試',
+        date: '2026-12-05',
+        url: 'https://srgoideas.com/ep_sys_ctrl/',
+        parts: [CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_sys_ctrl/1')],
+      );
+
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(840, 390)),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(calls.any((c) => c.method == 'getScreenBrightness'), isTrue);
+      expect(calls.any((c) => c.method == 'getSystemVolume'), isTrue);
+
+      // Left swipe up -> increases system brightness from 0.35
+      await tester.dragFrom(const Offset(140, 220), const Offset(0, -100));
+      await tester.pump();
+      final brightCalls = calls.where((c) => c.method == 'setScreenBrightness').toList();
+      expect(brightCalls, isNotEmpty);
+      expect((brightCalls.last.arguments as Map)['brightness'] as double, greaterThan(0.35));
+
+      // Right swipe up -> increases system volume from 0.40
+      await tester.dragFrom(const Offset(660, 220), const Offset(0, -100));
+      await tester.pump();
+      final volCalls = calls.where((c) => c.method == 'setSystemVolume').toList();
+      expect(volCalls, isNotEmpty);
+      expect((volCalls.last.arguments as Map)['volume'] as double, greaterThan(0.40));
+
+      await tester.pump(const Duration(seconds: 2));
+    });
+
+    testWidgets('YouTube-style pinch-to-zoom expands across black bars and snaps to fill screen',
+        (WidgetTester tester) async {
+      // 20:9 wide phone viewport (1000x450) playing 16:9 video -> left/right black bars in Fit mode
+      tester.view.physicalSize = const Size(1000, 450);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final controller = _TrackingVideoPlayerController();
+      final ep = CatalogEpisode(
+        id: 'https://srgoideas.com/ep_yt_zoom/',
+        title: 'YouTube Pinch Fill Test',
+        date: '2026-12-05',
+        url: 'https://srgoideas.com/ep_yt_zoom/',
+        parts: [CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/ep_yt_zoom/1')],
+      );
+
+      await tester.pumpWidget(MediaQuery(
+        data: const MediaQueryData(size: Size(1000, 450)),
+        child: MaterialApp(
+          home: NativePlayerScreen(
+            episode: ep,
+            initialPartIndex: 0,
+            testController: controller,
+          ),
+        ),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Before pinch: video is inside 16:9 AspectRatio (800x450 centered with 100px black bars each side)
+      final aspectBox = tester.getSize(find.byType(AspectRatio));
+      expect(aspectBox.width, closeTo(800.0, 1.0));
+
+      // Moderate pinch-out (~1.25x) -> during gesture ClipRect must span full 1000x450 viewport (no black bar clipping)
+      final center = tester.getCenter(find.byType(NativePlayerScreen));
+      final p1 = await tester.startGesture(center - const Offset(100, 0), pointer: 21);
+      final p2 = await tester.startGesture(center + const Offset(100, 0), pointer: 22);
+      await tester.pump();
+      await p1.moveBy(const Offset(-25, 0));
+      await p2.moveBy(const Offset(25, 0));
+      await tester.pump();
+
+      final clipSizeDuringPinch = tester.getSize(find.byType(ClipRect).first);
+      expect(clipSizeDuringPinch.width, equals(1000.0));
+      expect(clipSizeDuringPinch.height, equals(450.0));
+
+      // Release -> snaps cleanly to VideoScaleMode.fill (BoxFit.cover) filling the black bars!
+      await p1.up();
+      await p2.up();
+      await tester.pump();
+
+      expect(find.text('畫面縮放 · 已填滿螢幕'), findsOneWidget);
+      final fittedBox = tester.widget<FittedBox>(find.byType(FittedBox));
+      expect(fittedBox.fit, equals(BoxFit.cover));
+
+      // Pinch back in -> snaps cleanly back to original 16:9 Fit
+      final p3 = await tester.startGesture(center - const Offset(120, 0), pointer: 23);
+      final p4 = await tester.startGesture(center + const Offset(120, 0), pointer: 24);
+      await tester.pump();
+      await p3.moveBy(const Offset(60, 0));
+      await p4.moveBy(const Offset(-60, 0));
+      await tester.pump();
+      await p3.up();
+      await p4.up();
+      await tester.pump();
+
+      expect(find.text('原始比例 1.0x'), findsOneWidget);
+      expect(find.byType(AspectRatio), findsOneWidget);
+
+      // Even a wide pinch-out (>2x) snaps strictly to Fill-All (2-state YouTube behavior)
+      final p5 = await tester.startGesture(center - const Offset(30, 0), pointer: 25);
+      final p6 = await tester.startGesture(center + const Offset(30, 0), pointer: 26);
+      await tester.pump();
+      await p5.moveBy(const Offset(-90, 0));
+      await p6.moveBy(const Offset(90, 0));
+      await tester.pump();
+      await p5.up();
+      await p6.up();
+      await tester.pump();
+
+      expect(find.text('畫面縮放 · 已填滿螢幕'), findsOneWidget);
+      expect(tester.widget<FittedBox>(find.byType(FittedBox)).fit, equals(BoxFit.cover));
+
+      await tester.pump(const Duration(seconds: 2));
+    });
   });
 }
