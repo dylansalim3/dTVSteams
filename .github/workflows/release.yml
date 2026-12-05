@@ -1,4 +1,4 @@
-name: Release All Platforms (Mobile, TV, iOS, Desktop & Web)
+name: Release All Platforms (Mobile, TV, Tizen, iOS, Desktop & Web)
 
 on:
   push:
@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       force_build:
-        description: 'Force build & attach Mobile APK, TV APK, iOS IPA, and Desktop installers to latest release'
+        description: 'Force build & attach Mobile APK, TV APK, Tizen TV, iOS IPA, and Desktop installers to latest release'
         required: false
         type: boolean
         default: false
@@ -225,6 +225,84 @@ jobs:
           path: |
             flutter_app/build/app/outputs/flutter-apk/dTVSteams-*.apk
             flutter_app/build/app/outputs/flutter-apk/checksums-sha256.txt
+          retention-days: 30
+
+  build-and-release-tizen:
+    name: Build & Release Samsung Tizen TV Package
+    needs: [release-please, build-and-release-apk]
+    if: ${{ needs.release-please.outputs.release_created == 'true' || inputs.force_build == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Package Samsung Tizen TV (.wgt & installer bundle)
+        id: prep
+        shell: bash
+        run: |
+          TAG="${{ needs.release-please.outputs.tag_name }}"
+          VERSION="${{ needs.release-please.outputs.version }}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+          STAGE_DIR="$(pwd)/tizen-stage"
+          OUT_DIR="$(pwd)/tizen-out"
+          rm -rf "$STAGE_DIR" "$OUT_DIR"
+          mkdir -p "$STAGE_DIR" "$OUT_DIR"
+
+          cp tizen-app/config.xml tizen-app/index.html tizen-app/icon.png tizen-app/package-tizen.ps1 tizen-app/README.md "$STAGE_DIR/"
+          STAGE_DIR="$STAGE_DIR" VERSION="$VERSION" node -e '
+            const fs = require("fs");
+            const p = process.env.STAGE_DIR + "/config.xml";
+            const xml = fs.readFileSync(p, "utf8");
+            const re = /(<widget\b[\s\S]*?\bversion=")([^"]+)(")/;
+            if (!re.test(xml)) {
+              console.error("Failed to locate widget version attribute in config.xml");
+              process.exit(1);
+            }
+            const next = xml.replace(re, "$1" + process.env.VERSION + "$3");
+            fs.writeFileSync(p, next);
+          '
+
+          (
+            cd "$STAGE_DIR"
+            zip -q "$OUT_DIR/dTVSteams-v${VERSION}-tizen-unsigned.wgt" config.xml index.html icon.png
+            zip -q "$OUT_DIR/dTVSteams-tizen-tv-v${VERSION}.zip" config.xml index.html icon.png package-tizen.ps1 README.md
+          )
+
+          cp "$OUT_DIR/dTVSteams-v${VERSION}-tizen-unsigned.wgt" "$OUT_DIR/dTVSteams-tizen-unsigned.wgt"
+          cp "$OUT_DIR/dTVSteams-tizen-tv-v${VERSION}.zip" "$OUT_DIR/dTVSteams-tizen-tv-release.zip"
+
+          (
+            cd "$OUT_DIR"
+            sha256sum dTVSteams-*.wgt dTVSteams-*.zip > tizen-checksums-sha256.txt
+            cat tizen-checksums-sha256.txt
+          )
+
+      - name: Upload Tizen Packages to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.prep.outputs.tag }}"
+          OUT_DIR="tizen-out"
+          gh release upload "$TAG" \
+            "$OUT_DIR/dTVSteams-v${{ steps.prep.outputs.version }}-tizen-unsigned.wgt" \
+            "$OUT_DIR/dTVSteams-tizen-unsigned.wgt" \
+            "$OUT_DIR/dTVSteams-tizen-tv-v${{ steps.prep.outputs.version }}.zip" \
+            "$OUT_DIR/dTVSteams-tizen-tv-release.zip" \
+            "$OUT_DIR/tizen-checksums-sha256.txt" \
+            --clobber
+
+      - name: Upload Tizen Package as Workflow Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dTVSteams-v${{ steps.prep.outputs.version }}-tizen
+          path: |
+            tizen-out/dTVSteams-*.wgt
+            tizen-out/dTVSteams-*.zip
+            tizen-out/tizen-checksums-sha256.txt
           retention-days: 30
 
   build-and-release-ios:
