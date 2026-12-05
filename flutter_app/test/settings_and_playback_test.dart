@@ -279,6 +279,62 @@ void main() {
       expect(find.text('播放中防止裝置休眠 (保持螢幕常亮)'), findsOneWidget);
     });
 
+    testWidgets('Playback settings aspect-ratio and screen-lock rows open selectable pickers',
+        (WidgetTester tester) async {
+      final testEp = CatalogEpisode(
+        id: 'https://srgoideas.com/picker_test/',
+        title: '綜藝玩很大 2026-11-21 選擇測試',
+        date: '2026-11-21',
+        url: 'https://srgoideas.com/picker_test/',
+        parts: [
+          CatalogPart(label: 'Part 1', url: 'https://srgoideas.com/picker_test/1'),
+        ],
+      );
+
+      await tester.pumpWidget(MaterialApp(
+        home: NativePlayerScreen(episode: testEp, initialPartIndex: 0),
+      ));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      // Open the playback settings sheet.
+      await tester.tap(find.byIcon(Icons.tune));
+      await tester.pumpAndSettle();
+
+      // Tapping the aspect-ratio row opens a picker (does not just apply the next mode).
+      await tester.ensureVisible(find.text('畫面比例縮放 (Aspect Ratio)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('畫面比例縮放 (Aspect Ratio)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('適應 (Fit)'), findsOneWidget);
+      expect(find.text('填滿裁剪 (Fill)'), findsOneWidget);
+      expect(find.text('拉伸 (Stretch)'), findsOneWidget);
+
+      // Selecting a specific mode applies exactly that mode and closes the picker.
+      await tester.tap(find.byKey(const ValueKey('scale_mode_option_stretch')));
+      await tester.pumpAndSettle();
+      expect(find.text('拉伸 (Stretch)'), findsNothing);
+
+      // Re-open settings, the row subtitle now reflects the chosen mode.
+      await tester.tap(find.byIcon(Icons.tune));
+      await tester.pumpAndSettle();
+      expect(find.text('畫面比例：拉伸 (Stretch)'), findsOneWidget);
+
+      // Screen-lock row opens a picker offering keep-unlocked / lock-now.
+      await tester.ensureVisible(find.text('螢幕鎖定防誤觸 (Screen Lock)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('螢幕鎖定防誤觸 (Screen Lock)'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('保持解鎖 (Keep Unlocked)'), findsOneWidget);
+      expect(find.text('立即鎖定 (Lock Now)'), findsOneWidget);
+
+      // Choosing "keep unlocked" leaves the player unlocked.
+      await tester.tap(find.byKey(const ValueKey('screen_lock_option_keep_unlocked')));
+      await tester.pumpAndSettle();
+      expect(find.text('保持解鎖 (Keep Unlocked)'), findsNothing);
+    });
+
     testWidgets('Portrait PlayerScreen omits green/red engine text, avoids overflow, and handles double-tap fast forward safely',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(390, 844);

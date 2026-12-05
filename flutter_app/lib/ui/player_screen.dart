@@ -1265,22 +1265,12 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _resetOsdTimer();
   }
 
-  void _cycleScaleMode() {
+  void _applyScaleMode(VideoScaleMode mode) {
     setState(() {
       _zoomScale = 1.0;
       _lastPinchSnappedFill = false;
       _showZoomHud = false;
-      switch (_scaleMode) {
-        case VideoScaleMode.fit:
-          _scaleMode = VideoScaleMode.fill;
-          break;
-        case VideoScaleMode.fill:
-          _scaleMode = VideoScaleMode.stretch;
-          break;
-        case VideoScaleMode.stretch:
-          _scaleMode = VideoScaleMode.fit;
-          break;
-      }
+      _scaleMode = mode;
     });
 
     final name = switch (_scaleMode) {
@@ -1299,6 +1289,34 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     );
     _resetOsdTimer();
   }
+
+  // OSD shortcut keeps the simple fit -> fill -> stretch -> fit cycle.
+  void _cycleScaleMode() {
+    final next = switch (_scaleMode) {
+      VideoScaleMode.fit => VideoScaleMode.fill,
+      VideoScaleMode.fill => VideoScaleMode.stretch,
+      VideoScaleMode.stretch => VideoScaleMode.fit,
+    };
+    _applyScaleMode(next);
+  }
+
+  String _scaleModeLabel(VideoScaleMode mode) => switch (mode) {
+        VideoScaleMode.fit => '適應 (Fit)',
+        VideoScaleMode.fill => '填滿裁剪 (Fill)',
+        VideoScaleMode.stretch => '拉伸 (Stretch)',
+      };
+
+  String _scaleModeSubtitle(VideoScaleMode mode) => switch (mode) {
+        VideoScaleMode.fit => '保持原始比例，完整顯示畫面，兩側保留黑邊',
+        VideoScaleMode.fill => '依螢幕比例放大並裁切邊緣，填滿全螢幕無黑邊',
+        VideoScaleMode.stretch => '拉伸畫面填滿全螢幕，不保留原始比例',
+      };
+
+  IconData _scaleModeIconFor(VideoScaleMode mode) => switch (mode) {
+        VideoScaleMode.fit => Icons.fit_screen,
+        VideoScaleMode.fill => Icons.crop_free,
+        VideoScaleMode.stretch => Icons.aspect_ratio,
+      };
 
   IconData get _scaleModeIcon => switch (_scaleMode) {
         VideoScaleMode.fit => Icons.fit_screen,
@@ -1663,7 +1681,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   trailing: const Icon(Icons.chevron_right, color: Colors.white38, size: 18),
                                   onTap: () {
                                     Navigator.of(ctx).pop();
-                                    _cycleScaleMode();
+                                    _showScaleModePicker();
                                   },
                                 ),
                                 const Divider(color: Colors.white12, height: 1),
@@ -1705,7 +1723,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                   trailing: const Icon(Icons.chevron_right, color: Colors.white38, size: 18),
                                   onTap: () {
                                     Navigator.of(ctx).pop();
-                                    _lockScreen();
+                                    _showScreenLockPicker();
                                   },
                                 ),
                               ],
@@ -1724,6 +1742,265 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     ).then((_) {
       if (mounted) _resetOsdTimer();
     });
+  }
+
+  /// Lets the user pick a specific aspect-ratio scale mode from the settings
+  /// sheet instead of blindly cycling to the next one.
+  Future<void> _showScaleModePicker() {
+    _osdTimer?.cancel();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).padding.bottom;
+        return Container(
+          decoration: const BoxDecoration(
+            color: Color(0xFF1E1E1E),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: SafeArea(
+            top: true,
+            bottom: true,
+            minimum: const EdgeInsets.only(top: 8),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, 6, 18, (bottomInset + 16) / 2),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.aspect_ratio, color: _playerAccentOnDark, size: 20),
+                          const SizedBox(width: 8),
+                          const Text(
+                            '畫面比例縮放 (Aspect Ratio)',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Material(
+                    color: const Color(0xFF2A2A2A),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: Colors.white12),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        for (final mode in VideoScaleMode.values)
+                          _buildOptionTile(
+                            ctx: ctx,
+                            key: ValueKey('scale_mode_option_${mode.name}'),
+                            icon: _scaleModeIconFor(mode),
+                            label: _scaleModeLabel(mode),
+                            subtitle: _scaleModeSubtitle(mode),
+                            isSelected: _scaleMode == mode,
+                            onTap: () {
+                              Navigator.of(ctx).pop();
+                              _applyScaleMode(mode);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ).then((_) {
+      if (mounted) _resetOsdTimer();
+    });
+  }
+
+  /// Lets the user choose to lock the screen now (or keep it unlocked) instead
+  /// of locking immediately when the settings row is tapped.
+  Future<void> _showScreenLockPicker() {
+    _osdTimer?.cancel();
+    return showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final bottomInset = MediaQuery.of(ctx).padding.bottom;
+        return Container(
+          decoration: const BoxDecoration(
+            color: Color(0xFF1E1E1E),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+          ),
+          child: SafeArea(
+            top: true,
+            bottom: true,
+            minimum: const EdgeInsets.only(top: 8),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(18, 6, 18, (bottomInset + 16) / 2),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 38,
+                      height: 4,
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        color: Colors.white24,
+                        borderRadius: BorderRadius.circular(2),
+                      ),
+                    ),
+                  ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.lock_outline_rounded, color: _playerAccentOnDark, size: 20),
+                          const SizedBox(width: 8),
+                          const Text(
+                            '螢幕鎖定防誤觸 (Screen Lock)',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.close, color: Colors.white70),
+                        onPressed: () => Navigator.of(ctx).pop(),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Material(
+                    color: const Color(0xFF2A2A2A),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      side: const BorderSide(color: Colors.white12),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      children: [
+                        _buildOptionTile(
+                          ctx: ctx,
+                          key: const ValueKey('screen_lock_option_keep_unlocked'),
+                          icon: Icons.lock_open_rounded,
+                          label: '保持解鎖 (Keep Unlocked)',
+                          subtitle: '維持目前可操作狀態，不鎖定控制項與手勢',
+                          isSelected: !_isScreenLocked,
+                          onTap: () => Navigator.of(ctx).pop(),
+                        ),
+                        const Divider(color: Colors.white12, height: 1),
+                        _buildOptionTile(
+                          ctx: ctx,
+                          key: const ValueKey('screen_lock_option_lock_now'),
+                          icon: Icons.lock_rounded,
+                          label: '立即鎖定 (Lock Now)',
+                          subtitle: '鎖定所有控制項與手勢，長按側邊按鈕 1 秒可解鎖',
+                          isSelected: _isScreenLocked,
+                          onTap: () {
+                            Navigator.of(ctx).pop();
+                            if (!_isScreenLocked) _lockScreen();
+                          },
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ).then((_) {
+      if (mounted) _resetOsdTimer();
+    });
+  }
+
+  Widget _buildOptionTile({
+    required BuildContext ctx,
+    required Key key,
+    required IconData icon,
+    required String label,
+    required String subtitle,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+        decoration: BoxDecoration(
+          color: isSelected ? _playerAccent.withValues(alpha: 0.16) : Colors.transparent,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              isSelected ? Icons.check_circle : Icons.radio_button_unchecked,
+              size: 20,
+              color: isSelected ? _playerAccentOnDark : Colors.white38,
+            ),
+            const SizedBox(width: 10),
+            Icon(icon, size: 18, color: isSelected ? Colors.white : Colors.white70),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    label,
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontSize: 13,
+                      fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(color: Colors.white60, fontSize: 11),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _seekRelative(int seconds, {bool fromPip = false}) {
