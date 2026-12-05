@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   RiArrowDownLine,
   RiArrowLeftLine,
@@ -76,8 +77,18 @@ import {
   getStoredResume,
 } from "./VideoJs10Player.js";
 import { WebSettingsState } from "./themes.js";
+import {
+  PortalMode,
+  PORTAL_DEFAULT_SORT,
+  PORTAL_HOME_CAT_ID,
+  buildPortalCategoryPath,
+  buildPortalDetailPath,
+  buildPortalHomePath,
+  buildPortalSearchPath,
+  parsePortalRoute,
+} from "./routes.js";
 
-export type PortalMode = "duboku" | "kubb" | "xiaobao" | "nunuyy";
+export type { PortalMode };
 
 interface PortalCategoryDef {
   id: string;
@@ -178,6 +189,7 @@ export interface PortalBrowserProps {
   onUserDataChanged?: () => void;
   pendingVodTarget?: PortalVodNavigationTarget | null;
   refreshSignal?: number;
+  routePath?: string;
 }
 
 function makePortalEpisodeId(mode: PortalMode, vodId: string): string {
@@ -220,7 +232,19 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   onUserDataChanged,
   pendingVodTarget = null,
   refreshSignal = 0,
+  routePath,
 }) => {
+  const navigate = useNavigate();
+  const routerLocation = useLocation();
+  const effectiveRouteUrl =
+    routePath || `${routerLocation.pathname}${routerLocation.search}`;
+  const parsedRoute = useMemo(() => {
+    const qIdx = effectiveRouteUrl.indexOf("?");
+    const p = qIdx >= 0 ? effectiveRouteUrl.slice(0, qIdx) : effectiveRouteUrl;
+    const s = qIdx >= 0 ? effectiveRouteUrl.slice(qIdx) : "";
+    return parsePortalRoute(p, s);
+  }, [effectiveRouteUrl]);
+
   const isDesktop = useIsDesktopViewport();
   const isDuboku = mode === "duboku";
   const isKubb = mode === "kubb";
@@ -247,32 +271,39 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const favStorageKey = PORTAL_STORAGE_KEYS[mode].fav;
   const resumeStorageKey = PORTAL_STORAGE_KEYS[mode].resume;
 
-  const [activeCategoryId, setActiveCategoryId] = useState<string>(categories[0].id);
-  const [sortBy, setSortBy] = useState<string>(sortOptions[0].value);
-  const [filters, setFilters] = useState<Record<string, string>>({});
+  const activeCategoryId = parsedRoute?.catId || PORTAL_HOME_CAT_ID[mode];
+  const sortBy = parsedRoute?.sort ?? PORTAL_DEFAULT_SORT[mode];
+  const filters = useMemo(() => parsedRoute?.filters || {}, [parsedRoute]);
+  const currentPage = parsedRoute?.page || 1;
+  const activeSearchQuery = parsedRoute?.kind === "search" ? parsedRoute.query : "";
+  const isDetailRoute = Boolean(parsedRoute?.kind === "detail" && parsedRoute.vodId);
+  const routeVodId = isDetailRoute ? parsedRoute?.vodId || "" : "";
+
   const [filterGroups, setFilterGroups] = useState<PortalFilterGroup[]>([]);
   const [isFilterModalOpen, setIsFilterModalOpen] = useState(false);
 
   const [homeSections, setHomeSections] = useState<PortalHomeSection[]>([]);
   const [items, setItems] = useState<PortalVodItem[]>([]);
-  const [currentPage, setCurrentPage] = useState<number>(1);
   const [totalPages, setTotalPages] = useState<number>(1);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [isLoading, setIsLoading] = useState<boolean>(!isDetailRoute);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  const [searchInput, setSearchInput] = useState<string>("");
-  const [activeSearchQuery, setActiveSearchQuery] = useState<string>("");
+  const [searchInput, setSearchInput] = useState<string>(activeSearchQuery);
   const [searchHistory, setSearchHistory] = useState<string[]>(() =>
     readJsonArray<string>(searchStorageKey),
   );
   const [isSearchFocused, setIsSearchFocused] = useState<boolean>(false);
+
+  useEffect(() => {
+    setSearchInput(activeSearchQuery);
+  }, [activeSearchQuery]);
 
   const [isPageJumpOpen, setIsPageJumpOpen] = useState<boolean>(false);
   const [pageJumpInput, setPageJumpInput] = useState<string>("1");
 
   // Detail & Inline Player state
   const [selectedDetail, setSelectedDetail] = useState<PortalVodDetail | null>(null);
-  const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(false);
+  const [isLoadingDetail, setIsLoadingDetail] = useState<boolean>(isDetailRoute);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [selectedGroupIdx, setSelectedGroupIdx] = useState<number>(0);
   const [selectedEpisodeIdx, setSelectedEpisodeIdx] = useState<number>(0);
@@ -301,6 +332,10 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   const autoRetriedPlayKeyRef = useRef<string>("");
   const initRefreshSignal = useRef(refreshSignal);
   const handledVodTargetSeqRef = useRef<number>(-1);
+  const lastLoadedBrowseKeyRef = useRef<string>("");
+  const lastLoadedDetailKeyRef = useRef<string>("");
+  const parsedRouteRef = useRef(parsedRoute);
+  parsedRouteRef.current = parsedRoute;
 
   const showToast = useCallback((msg: string) => {
     setStatusBanner(msg);
@@ -351,7 +386,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 `/api/${mode}?action=search&q=${encodeURIComponent(query)}&page=${page}`,
               );
           setItems(data.items || []);
-          setCurrentPage(data.currentPage || page);
           setTotalPages(Math.max(1, data.totalPages || 1));
         } else if (isDuboku && catId === "-1") {
           const secs = desktopRuntime
@@ -416,7 +450,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 }).toString()}`,
               );
           setItems(res.items || []);
-          setCurrentPage(res.currentPage || page);
           setTotalPages(Math.max(1, res.totalPages || 1));
           if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
             setFilterGroups(res.filterGroups);
@@ -446,7 +479,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 }).toString()}`,
               );
           setItems(res.items || []);
-          setCurrentPage(res.currentPage || page);
           setTotalPages(Math.max(1, res.totalPages || 1));
           if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
             setFilterGroups(res.filterGroups);
@@ -474,7 +506,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 }).toString()}`,
               );
           setItems(res.items || []);
-          setCurrentPage(res.currentPage || page);
           setTotalPages(Math.max(1, res.totalPages || 1));
           if (Array.isArray(res.filterGroups) && res.filterGroups.length > 0) {
             setFilterGroups(res.filterGroups);
@@ -511,12 +542,19 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               : Promise.resolve(filterGroups),
           ]);
           setItems(res.items || []);
-          setCurrentPage(res.currentPage || page);
           setTotalPages(Math.max(1, res.totalPages || 1));
           if (Array.isArray(conds) && conds.length > 0) {
             setFilterGroups(conds);
           }
         }
+        lastLoadedBrowseKeyRef.current = JSON.stringify({
+          mode,
+          catId,
+          page,
+          query,
+          sort,
+          filters: f,
+        });
       } catch (err) {
         setErrorMsg(err instanceof Error ? err.message : "載入失敗，請重試");
       } finally {
@@ -540,35 +578,52 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     ],
   );
 
+  const browseKey = isDetailRoute
+    ? ""
+    : JSON.stringify({
+        mode,
+        catId: activeCategoryId,
+        page: currentPage,
+        query: activeSearchQuery,
+        sort: sortBy,
+        filters,
+      });
+
   useEffect(() => {
-    void loadBrowseContent({ page: 1 });
+    if (!browseKey) return;
+    if (lastLoadedBrowseKeyRef.current === browseKey) {
+      setIsLoading(false);
+      return;
+    }
+    void loadBrowseContent({
+      catId: activeCategoryId,
+      page: currentPage,
+      query: activeSearchQuery,
+      sort: sortBy,
+      nextFilters: filters,
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode]);
+  }, [browseKey]);
 
   useEffect(() => {
     if (refreshSignal !== initRefreshSignal.current) {
       initRefreshSignal.current = refreshSignal;
-      void loadBrowseContent();
+      if (!isDetailRoute) {
+        lastLoadedBrowseKeyRef.current = "";
+        void loadBrowseContent();
+      }
     }
-  }, [refreshSignal, loadBrowseContent]);
+  }, [refreshSignal, loadBrowseContent, isDetailRoute]);
 
   const handleSelectCategory = (catId: string) => {
-    setSelectedDetail(null);
-    setActiveSearchQuery("");
     setSearchInput("");
-    setActiveCategoryId(catId);
-    setFilters({});
-    setCurrentPage(1);
-    void loadBrowseContent({ catId, query: "", page: 1, nextFilters: {} });
+    navigate(buildPortalCategoryPath(mode, catId));
   };
 
   const handleExecuteSearch = (rawQuery: string) => {
     const clean = rawQuery.trim();
     setSearchInput(clean);
-    setActiveSearchQuery(clean);
-    setSelectedDetail(null);
     setIsSearchFocused(false);
-    setCurrentPage(1);
     if (clean) {
       const nextHist = [
         clean,
@@ -577,11 +632,55 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       setSearchHistory(nextHist);
       writeJsonValue(searchStorageKey, nextHist);
     }
-    void loadBrowseContent({ query: clean, page: 1 });
+    navigate(buildPortalSearchPath(mode, clean, 1));
   };
 
+  const handleNavigatePage = (targetPage: number) => {
+    const p = Math.max(1, targetPage);
+    if (activeSearchQuery) {
+      navigate(buildPortalSearchPath(mode, activeSearchQuery, p));
+    } else {
+      navigate(buildPortalCategoryPath(mode, activeCategoryId, { page: p, sort: sortBy, filters }));
+    }
+  };
+
+  const navigateToDetail = useCallback(
+    (vodId: string, opts?: { groupIdx?: number; epIdx?: number; line?: string; replace?: boolean }) => {
+      const cleanId = extractPortalIdFromEpisodeId(vodId);
+      const backTo = isDetailRoute
+        ? (routerLocation.state as { backTo?: string } | null)?.backTo
+        : `${routerLocation.pathname}${routerLocation.search}`;
+      navigate(
+        buildPortalDetailPath(mode, cleanId, {
+          groupIdx: opts?.groupIdx,
+          epIdx: opts?.epIdx,
+          line: opts?.line,
+        }),
+        {
+          replace: opts?.replace ?? false,
+          state: backTo ? { backTo } : undefined,
+        },
+      );
+    },
+    [isDetailRoute, mode, navigate, routerLocation.pathname, routerLocation.search, routerLocation.state],
+  );
+
+  const navigateBackFromDetail = useCallback(() => {
+    const backTo = (routerLocation.state as { backTo?: string } | null)?.backTo;
+    if (backTo) {
+      navigate(backTo);
+    } else {
+      navigate(buildPortalHomePath(mode));
+    }
+  }, [mode, navigate, routerLocation.state]);
+
   const resolveAndPlayEpisode = useCallback(
-    async (detail: PortalVodDetail, groupIdx: number, epIdx: number) => {
+    async (
+      detail: PortalVodDetail,
+      groupIdx: number,
+      epIdx: number,
+      preferredLineSite?: string,
+    ) => {
       const group = detail.sourceGroups[groupIdx] || detail.sourceGroups[0];
       const ep = group?.episodes[epIdx];
       if (!ep) return;
@@ -645,7 +744,13 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           setNunuyyLines(isNunuyy ? rawLines : []);
 
           let chosenIdx = 0;
-          if (isNunuyy && rawLines.length > 1) {
+          const forcedIdx =
+            isNunuyy && preferredLineSite
+              ? rawLines.findIndex((l) => l.site === preferredLineSite)
+              : -1;
+          if (forcedIdx >= 0) {
+            chosenIdx = forcedIdx;
+          } else if (isNunuyy && rawLines.length > 1) {
             const topCandidates = rawLines.slice(0, 3);
             const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
             let timerId: ReturnType<typeof setTimeout> | null = null;
@@ -707,10 +812,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     [desktopDownloads, desktopMediaPort, desktopRuntime, fetchJson, isDuboku, isKubb, isNunuyy, isXiaobao, mode],
   );
 
-  const openVodDetail = useCallback(
-    async (vodIdOrItem: string | PortalVodItem, overridePartIndex?: number) => {
-      const rawId = typeof vodIdOrItem === "string" ? vodIdOrItem : vodIdOrItem.id;
-      const vodId = extractPortalIdFromEpisodeId(rawId);
+  const fetchVodDetail = useCallback(
+    async (
+      vodId: string,
+      opts?: { overrideGroupIdx?: number; overridePartIndex?: number; preferredLineSite?: string },
+    ) => {
       setIsLoadingDetail(true);
       setDetailError(null);
       setResolvedStreamUrl("");
@@ -737,19 +843,24 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         setSelectedDetail(detail);
 
         const stored = getStoredResume(makePortalEpisodeId(mode, detail.id), resumeStorageKey);
-        const startGroup = 0;
+        const startGroup =
+          typeof opts?.overrideGroupIdx === "number" &&
+          opts.overrideGroupIdx >= 0 &&
+          opts.overrideGroupIdx < detail.sourceGroups.length
+            ? opts.overrideGroupIdx
+            : 0;
         const maxEps = detail.sourceGroups[startGroup]?.episodes.length || 1;
         const startEp =
-          typeof overridePartIndex === "number" &&
-          overridePartIndex >= 0 &&
-          overridePartIndex < maxEps
-            ? overridePartIndex
+          typeof opts?.overridePartIndex === "number" &&
+          opts.overridePartIndex >= 0 &&
+          opts.overridePartIndex < maxEps
+            ? opts.overridePartIndex
             : stored && stored.partIndex >= 0 && stored.partIndex < maxEps
               ? stored.partIndex
               : 0;
         setSelectedGroupIdx(startGroup);
         setSelectedEpisodeIdx(startEp);
-        void resolveAndPlayEpisode(detail, startGroup, startEp);
+        void resolveAndPlayEpisode(detail, startGroup, startEp, opts?.preferredLineSite);
       } catch (err) {
         setDetailError(err instanceof Error ? err.message : "無法讀取影片詳情");
       } finally {
@@ -759,6 +870,40 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     [desktopRuntime, fetchJson, isDuboku, isKubb, isXiaobao, mode, resolveAndPlayEpisode, resumeStorageKey],
   );
 
+  const detailRouteKey = isDetailRoute ? `${mode}:${routeVodId}` : "";
+  useEffect(() => {
+    if (!detailRouteKey) {
+      lastLoadedDetailKeyRef.current = "";
+      setSelectedDetail(null);
+      setIsLoadingDetail(false);
+      setDetailError(null);
+      setResolvedStreamUrl("");
+      setResolvedAlternateUrl("");
+      setNunuyyLines([]);
+      return;
+    }
+    if (lastLoadedDetailKeyRef.current === detailRouteKey) return;
+    lastLoadedDetailKeyRef.current = detailRouteKey;
+    const pr = parsedRouteRef.current;
+    void fetchVodDetail(routeVodId, {
+      overrideGroupIdx: pr?.groupIdx,
+      overridePartIndex: pr?.partIdx,
+      preferredLineSite: pr?.lineSite,
+    });
+  }, [detailRouteKey, routeVodId, fetchVodDetail]);
+
+  const openVodDetail = useCallback(
+    (vodIdOrItem: string | PortalVodItem, overridePartIndex?: number) => {
+      const rawId = typeof vodIdOrItem === "string" ? vodIdOrItem : vodIdOrItem.id;
+      lastLoadedDetailKeyRef.current = "";
+      navigateToDetail(rawId, { epIdx: overridePartIndex });
+      if (typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
+    },
+    [navigateToDetail],
+  );
+
   useEffect(() => {
     if (
       pendingVodTarget &&
@@ -766,7 +911,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       pendingVodTarget.seq !== handledVodTargetSeqRef.current
     ) {
       handledVodTargetSeqRef.current = pendingVodTarget.seq;
-      void openVodDetail(pendingVodTarget.vodId, pendingVodTarget.partIndex);
+      openVodDetail(pendingVodTarget.vodId, pendingVodTarget.partIndex);
     }
   }, [pendingVodTarget, openVodDetail]);
 
@@ -840,12 +985,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       ) {
         return;
       }
-      setSelectedDetail(null);
-      setResolvedStreamUrl("");
+      navigateBackFromDetail();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedDetail, isBatchDownloadOpen, isDeleteSheetOpen, isFilterModalOpen, isPageJumpOpen]);
+  }, [selectedDetail, isBatchDownloadOpen, isDeleteSheetOpen, isFilterModalOpen, isPageJumpOpen, navigateBackFromDetail]);
 
   const isHomeMode =
     !activeSearchQuery &&
@@ -961,16 +1105,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                   handleExecuteSearch(detail.region);
                   return;
                 }
-                setSelectedDetail(null);
                 const fKey = isKubb ? "region" : "area";
-                const nextF = { [fKey]: detail.region };
-                setFilters(nextF);
-                setCurrentPage(1);
-                void loadBrowseContent({
-                  catId: isDuboku ? "2" : isKubb ? "0,1,4" : "2",
-                  nextFilters: nextF,
-                  page: 1,
-                });
+                const catId = isDuboku ? "2" : isKubb ? "0,1,4" : "2";
+                navigate(
+                  buildPortalCategoryPath(mode, catId, {
+                    filters: { [fKey]: detail.region },
+                    page: 1,
+                  }),
+                );
               }}
               className="cursor-pointer rounded-md border border-separator-border bg-background-tertiary-default px-2 py-0.5 text-caption-1-medium text-text-secondary hover:border-border-button-hover hover:text-text-primary"
             >
@@ -981,15 +1123,13 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
             <button
               type="button"
               onClick={() => {
-                setSelectedDetail(null);
-                const nextF = { year: detail.year };
-                setFilters(nextF);
-                setCurrentPage(1);
-                void loadBrowseContent({
-                  catId: isDuboku ? "2" : isKubb ? "0,1,4" : isNunuyy ? "tv" : "2",
-                  nextFilters: nextF,
-                  page: 1,
-                });
+                const catId = isDuboku ? "2" : isKubb ? "0,1,4" : isNunuyy ? "tv" : "2";
+                navigate(
+                  buildPortalCategoryPath(mode, catId, {
+                    filters: { year: detail.year },
+                    page: 1,
+                  }),
+                );
               }}
               className="cursor-pointer rounded-md border border-separator-border bg-background-tertiary-default px-2 py-0.5 text-caption-1-medium text-text-secondary hover:border-border-button-hover hover:text-text-primary"
             >
@@ -1066,11 +1206,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               variant="secondary"
               size="small"
               leadingIcon={RiArrowLeftLine}
-              onClick={() => {
-                setSelectedDetail(null);
-                setResolvedStreamUrl("");
-                setDetailError(null);
-              }}
+              onClick={navigateBackFromDetail}
             >
               返回列表
             </Button>
@@ -1264,6 +1400,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           setActiveNunuyyLineIdx(nextIdx);
                           setResolvedAlternateUrl(nextLine.proxyUrl || "");
                           setResolvedStreamUrl(nextLine.streamUrl);
+                          navigateToDetail(selectedDetail.id, {
+                            groupIdx: selectedGroupIdx,
+                            epIdx: selectedEpisodeIdx,
+                            line: nextLine.site,
+                            replace: true,
+                          });
                           showToast(`已切換播放線路：${nextLine.label}`);
                         } else if (selectedDetail.sourceGroups.length > 1) {
                           const nextGroupIdx =
@@ -1276,6 +1418,11 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           showToast(
                             `已切換備用路線：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`,
                           );
+                          navigateToDetail(selectedDetail.id, {
+                            groupIdx: nextGroupIdx,
+                            epIdx: nextEpIdx,
+                            replace: true,
+                          });
                           void resolveAndPlayEpisode(selectedDetail, nextGroupIdx, nextEpIdx);
                         } else {
                           showToast("正在重新解析播放串流...");
@@ -1317,10 +1464,23 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           webSettings.autoPlayNext &&
                           selectedEpisodeIdx + 1 < activeEpisodes.length
                         ) {
+                          const nextEpIdx = selectedEpisodeIdx + 1;
+                          navigateToDetail(selectedDetail.id, {
+                            groupIdx: selectedGroupIdx,
+                            epIdx: nextEpIdx,
+                            line:
+                              isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                                ? nunuyyLines[activeNunuyyLineIdx].site
+                                : undefined,
+                            replace: true,
+                          });
                           void resolveAndPlayEpisode(
                             selectedDetail,
                             selectedGroupIdx,
-                            selectedEpisodeIdx + 1,
+                            nextEpIdx,
+                            isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                              ? nunuyyLines[activeNunuyyLineIdx].site
+                              : undefined,
                           );
                         }
                       }}
@@ -1365,8 +1525,16 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                         type="button"
                         onClick={() => {
                           setSelectedGroupIdx(gIdx);
-                          const safeIdx = Math.min(selectedEpisodeIdx, grp.episodes.length - 1);
-                          void resolveAndPlayEpisode(selectedDetail, gIdx, Math.max(0, safeIdx));
+                          const safeIdx = Math.max(
+                            0,
+                            Math.min(selectedEpisodeIdx, grp.episodes.length - 1),
+                          );
+                          navigateToDetail(selectedDetail.id, {
+                            groupIdx: gIdx,
+                            epIdx: safeIdx,
+                            replace: true,
+                          });
+                          void resolveAndPlayEpisode(selectedDetail, gIdx, safeIdx);
                         }}
                         className={cx(
                           "cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors",
@@ -1387,6 +1555,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                             setActiveNunuyyLineIdx(lIdx);
                             setResolvedAlternateUrl(line.proxyUrl || "");
                             setResolvedStreamUrl(line.streamUrl);
+                            navigateToDetail(selectedDetail.id, {
+                              groupIdx: selectedGroupIdx,
+                              epIdx: selectedEpisodeIdx,
+                              line: line.site,
+                              replace: true,
+                            });
                             showToast(`已切換播放線路：${line.label}`);
                           }}
                           className={cx(
@@ -1436,9 +1610,24 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                       <div key={ep.playPath + epIdx} className="inline-flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() =>
-                            void resolveAndPlayEpisode(selectedDetail, selectedGroupIdx, epIdx)
-                          }
+                          onClick={() => {
+                            const lineSite =
+                              isNunuyy && nunuyyLines[activeNunuyyLineIdx]?.site
+                                ? nunuyyLines[activeNunuyyLineIdx].site
+                                : undefined;
+                            navigateToDetail(selectedDetail.id, {
+                              groupIdx: selectedGroupIdx,
+                              epIdx,
+                              line: lineSite,
+                              replace: true,
+                            });
+                            void resolveAndPlayEpisode(
+                              selectedDetail,
+                              selectedGroupIdx,
+                              epIdx,
+                              lineSite,
+                            );
+                          }}
                           className={cx(
                             "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold tabular-nums transition-colors",
                             isPlayingEp
@@ -1643,9 +1832,13 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     key={opt.value}
                     type="button"
                     onClick={() => {
-                      setSortBy(opt.value);
-                      setCurrentPage(1);
-                      void loadBrowseContent({ sort: opt.value, page: 1 });
+                      navigate(
+                        buildPortalCategoryPath(mode, activeCategoryId, {
+                          sort: opt.value,
+                          page: 1,
+                          filters,
+                        }),
+                      );
                     }}
                     className={cx(
                       "cursor-pointer rounded-full border px-2.5 py-1 text-caption-1-semibold transition-colors",
@@ -1785,7 +1978,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     size="small"
                     disabled={currentPage <= 1 || isLoading}
                     leadingIcon={RiArrowLeftSLine}
-                    onClick={() => void loadBrowseContent({ page: currentPage - 1 })}
+                    onClick={() => handleNavigatePage(currentPage - 1)}
                   >
                     上一頁
                   </Button>
@@ -1793,7 +1986,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     <button
                       key={p}
                       type="button"
-                      onClick={() => void loadBrowseContent({ page: p })}
+                      onClick={() => handleNavigatePage(p)}
                       className={cx(
                         "flex h-9 min-w-9 cursor-pointer items-center justify-center rounded-lg border px-2 text-caption-1-semibold tabular-nums transition-colors",
                         p === currentPage
@@ -1808,7 +2001,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                     variant="secondary"
                     size="small"
                     disabled={currentPage >= totalPages || isLoading}
-                    onClick={() => void loadBrowseContent({ page: currentPage + 1 })}
+                    onClick={() => handleNavigatePage(currentPage + 1)}
                   >
                     <span>下一頁</span>
                     <RiArrowRightSLine className="size-4" aria-hidden="true" />
@@ -1861,10 +2054,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                           type="button"
                           onClick={() => {
                             const nextF = { ...filters, [grp.key]: opt.value };
-                            setFilters(nextF);
-                            setCurrentPage(1);
                             setIsFilterModalOpen(false);
-                            void loadBrowseContent({ nextFilters: nextF, page: 1 });
+                            navigate(
+                              buildPortalCategoryPath(mode, activeCategoryId, {
+                                sort: sortBy,
+                                filters: nextF,
+                                page: 1,
+                              }),
+                            );
                           }}
                           className={cx(
                             "cursor-pointer rounded-full border px-2.5 py-1 text-caption-1-medium transition-colors",
@@ -1886,10 +2083,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 variant="secondary"
                 size="small"
                 onClick={() => {
-                  setFilters({});
-                  setCurrentPage(1);
                   setIsFilterModalOpen(false);
-                  void loadBrowseContent({ nextFilters: {}, page: 1 });
+                  navigate(
+                    buildPortalCategoryPath(mode, activeCategoryId, {
+                      sort: sortBy,
+                      filters: {},
+                      page: 1,
+                    }),
+                  );
                 }}
               >
                 全部重設
@@ -1934,7 +2135,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 onClick={() => {
                   const p = Math.max(1, Math.min(totalPages, Number(pageJumpInput) || 1));
                   setIsPageJumpOpen(false);
-                  void loadBrowseContent({ page: p });
+                  handleNavigatePage(p);
                 }}
               >
                 前往

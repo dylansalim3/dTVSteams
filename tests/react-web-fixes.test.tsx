@@ -55,6 +55,7 @@ const LIVE_EPISODES = [
 describe("Normal Web (src/react) Fixes & Settings Parity", () => {
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
     document.documentElement.className = "dark";
     document.documentElement.removeAttribute("style");
     window.history.replaceState({}, "", "/");
@@ -668,6 +669,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getByText("第01集")).toBeTruthy();
     });
     cleanup();
+    window.history.replaceState({}, "", "/");
 
     // 2. Mobile viewport (< 768px): Flutter 1-column YouTubeEpisodeCard layout (no desktop multi-col grid)
     window.matchMedia = vi.fn((query: string) => ({
@@ -744,7 +746,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getByText("下載 dTVSteams 到您的裝置")).toBeTruthy();
       expect(screen.getByText("最新版本 v1.14.0")).toBeTruthy();
     });
-    expect(window.location.search).toContain("page=apps");
+    expect(window.location.pathname).toBe("/apps");
 
     // Verify iOS tab prioritizes SideStore first, then AltStore, and explains iPhone + iPad dual-Apple-ID setup
     const iosRadio = screen.getByRole("radio", { name: /iOS/ });
@@ -773,7 +775,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     // Back button returns cleanly to episode catalog
     fireEvent.click(screen.getByRole("button", { name: "返回節目清單" }));
     expect(screen.queryByText("下載 dTVSteams 到您的裝置")).toBeNull();
-    expect(window.location.search).not.toContain("page=apps");
+    expect(window.location.pathname).not.toBe("/apps");
   });
 
   it("preserves selected dual-mode theme when toggling header light/dark brightness and smart-advances completed Part 1 to Part 2", async () => {
@@ -1280,6 +1282,157 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getByText("动作 / 爱情")).toBeTruthy();
       expect(screen.getByText("繁城霍家故事")).toBeTruthy();
       expect(screen.getByText("第01集")).toBeTruthy();
+    });
+    expect(window.location.pathname).toBe("/nunuyy/v/202620131");
+  });
+
+  it("restores exact BrowserRouter page across browser refresh for VOD category/detail, TV channel/watch, Library tab, and Settings", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/api/nunuyy?action=category")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            currentPage: 2,
+            totalPages: 5,
+            items: [
+              {
+                id: "202620999",
+                title: "第二頁刷新測試劇",
+                detailUrl: "https://www.nunuyy5.com/vod/202620999.html",
+                posterUrl: "https://www.nunuyy5.com/pic2/202620999.jpg",
+                score: "8.5",
+                status: "第10集",
+              },
+            ],
+            filterGroups: [],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/nunuyy?action=detail")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            detail: {
+              id: "202620131",
+              title: "不夜港刷新測試",
+              posterUrl: "https://www.nunuyy5.com/pic2/202620131.jpg",
+              score: "6.2",
+              updatedAt: "第14集",
+              actors: "張三",
+              director: "",
+              categoryName: "陸劇",
+              region: "大陸",
+              year: "2026",
+              overview: "簡介",
+              sourceGroups: [
+                {
+                  name: "努努雲播",
+                  episodes: [
+                    { label: "第01集", playPath: "202620131-ep1" },
+                    { label: "第02集", playPath: "202620131-ep2" },
+                  ],
+                },
+              ],
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/nunuyy?action=play")) {
+        const isEp2 = url.includes("ep2");
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            streamUrl: isEp2 ? "./media/sample-part2.mp4" : "./media/sample-part1.mp4",
+            proxyUrl: isEp2 ? "./media/sample-part2.mp4" : "./media/sample-part1.mp4",
+            lines: [
+              {
+                site: "lzzy",
+                label: "量子雲",
+                streamUrl: isEp2 ? "https://cdn.lzzy.example.com/ep2.m3u8" : "https://cdn.lzzy.example.com/ep1.m3u8",
+                proxyUrl: "/api/nunuyy?action=hls",
+              },
+              {
+                site: "bfzy",
+                label: "暴風雲",
+                streamUrl: "https://cdn.bfzy.example.com/ep2.m3u8",
+                proxyUrl: "/api/nunuyy?action=hls",
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes("/api/episodes") && url.includes("show=hunger_games")) {
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            episodes: [
+              {
+                id: "https://srgoideas.com/hunger-games-2026-11-20/",
+                title: "飢餓遊戲 2026-11-20 台南 刷新測試",
+                date: "2026-11-20",
+                url: "https://srgoideas.com/hunger-games-2026-11-20/",
+                showId: "hunger_games",
+                showName: "飢餓遊戲",
+                parts: [{ label: "Part 1", url: "https://srgoideas.com/hunger-games-2026-11-20/" }],
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    // 1. Simulate hard refresh on /nunuyy/c/tv?page=2
+    window.history.replaceState({}, "", "/nunuyy/c/tv?page=2");
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("第二頁刷新測試劇")).toBeTruthy();
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("/api/nunuyy?action=category&typeId=tv&page=2")),
+      ).toBe(true);
+    });
+    cleanup();
+
+    // 2. Simulate hard refresh directly on /nunuyy/v/202620131?part=2&line=bfzy
+    window.history.replaceState({}, "", "/nunuyy/v/202620131?part=2&line=bfzy");
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("不夜港刷新測試")).toBeTruthy();
+      expect(
+        fetchMock.mock.calls.some(([u]) => String(u).includes("/api/nunuyy?action=play&path=202620131-ep2")),
+      ).toBe(true);
+      const bfzyBtn = screen.getByRole("button", { name: "暴風雲" });
+      expect(bfzyBtn.className).toContain("bg-accent-500");
+    });
+    cleanup();
+
+    // 3. Simulate hard refresh directly on /shows/hunger_games
+    window.history.replaceState({}, "", "/shows/hunger_games");
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-20 台南 刷新測試/).length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByRole("button", { name: "切換節目頻道" }).textContent).toContain("飢餓遊戲");
+    });
+    cleanup();
+
+    // 4. Simulate hard refresh directly on /library/history and /settings
+    window.history.replaceState({}, "", "/library/history");
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByRole("radio", { name: /觀看紀錄/ }).getAttribute("aria-checked")).toBe("true");
+    });
+    cleanup();
+
+    window.history.replaceState({}, "", "/settings");
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getByText("預設啟動首頁")).toBeTruthy();
     });
   });
 });

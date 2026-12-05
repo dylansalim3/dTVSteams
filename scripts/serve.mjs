@@ -7,6 +7,7 @@ import { Readable } from "node:stream";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
 import { onRequestGet as dubokuGet } from "../functions/api/duboku.js";
 import { onRequestGet as kubbGet } from "../functions/api/kubb.js";
+import { onRequestGet as nunuyyGet } from "../functions/api/nunuyy.js";
 import { onRequestGet as xiaobaoGet } from "../functions/api/xiaobao.js";
 
 process.on("uncaughtException", (err) => {
@@ -182,6 +183,7 @@ const server = http.createServer(async (req, res) => {
   const PORTAL_HANDLERS = {
     "/api/duboku": dubokuGet,
     "/api/kubb": kubbGet,
+    "/api/nunuyy": nunuyyGet,
     "/api/xiaobao": xiaobaoGet,
   };
   if (PORTAL_HANDLERS[urlPath] && req.method !== "OPTIONS") {
@@ -397,6 +399,19 @@ const server = http.createServer(async (req, res) => {
     if (!err && st.isDirectory()) file = path.join(file, "index.html");
     fs.readFile(file, (e, data) => {
       if (e) {
+        // SPA BrowserRouter fallback: serve index.html for client-side routes without file extension
+        if (!urlPath.startsWith("/api/") && !path.extname(urlPath)) {
+          fs.readFile(path.join(dir, "index.html"), (indexErr, indexData) => {
+            if (!indexErr) {
+              res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+              res.end(indexData);
+              return;
+            }
+            res.writeHead(404);
+            res.end("not found");
+          });
+          return;
+        }
         res.writeHead(404);
         res.end("not found");
         return;

@@ -133,6 +133,7 @@ function classifyReleaseAssets(data: {
 export interface AppDownloadPageProps {
   onBack: () => void;
   initialTab?: PlatformSetupTab;
+  onTabChange?: (tab: PlatformSetupTab) => void;
 }
 
 const InlineCode: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -144,11 +145,17 @@ const InlineCode: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
   onBack,
   initialTab,
+  onTabChange,
 }) => {
   const isDesktop = useIsDesktopViewport();
   const [activeTab, setActiveTab] = useState<PlatformSetupTab>(
     () => initialTab ?? detectDefaultPlatformTab(),
   );
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
   const [release, setRelease] = useState<ResolvedReleaseAssets>(() =>
     classifyReleaseAssets({
       tag_name: "v1.15.0",
@@ -299,7 +306,10 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
           selectedKeys={[activeTab]}
           onSelectionChange={(keys) => {
             const next = Array.from(keys)[0] as PlatformSetupTab | undefined;
-            if (next) setActiveTab(next);
+            if (next) {
+              setActiveTab(next);
+              onTabChange?.(next);
+            }
           }}
           className="flex w-full min-w-0"
         >

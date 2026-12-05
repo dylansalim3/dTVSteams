@@ -19,6 +19,8 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
 
   beforeEach(() => {
     localStorage.clear();
+    sessionStorage.clear();
+    window.history.replaceState({}, "", "/");
     document.documentElement.className = "dark";
     resetPlatformCache();
     window.scrollTo = vi.fn();

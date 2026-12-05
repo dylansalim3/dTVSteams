@@ -1,6 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  BrowserRouter,
+  Link,
+  Navigate,
+  useLocation,
+  useNavigate,
+} from "react-router-dom";
+import {
   RiArrowDownLine,
   RiArrowDownSLine,
   RiArrowLeftSLine,
@@ -67,8 +74,23 @@ import {
   triggerBrowserDownload,
 } from "./download.js";
 import { DesktopSettingsModal } from "./DesktopSettingsModal.js";
-import { AppDownloadPage } from "./AppDownloadPage.js";
+import { AppDownloadPage, PlatformSetupTab } from "./AppDownloadPage.js";
 import { PortalBrowser, PortalVodNavigationTarget } from "./PortalBrowser.js";
+import {
+  APPS_PATH,
+  SETTINGS_PATH,
+  buildAppsPath,
+  buildLibraryPath,
+  buildPortalDetailPath,
+  buildPortalHomePath,
+  buildTvChannelPath,
+  buildTvWatchPath,
+  defaultHomeToPath,
+  isPortalMode,
+  parsePortalRoute,
+  parseTvRoute,
+  resolveLegacyEntryRedirect,
+} from "./routes.js";
 import { TripleCircleDownloadButton } from "./TripleCircleDownloadButton.js";
 import {
   SourceNavigationTarget,
@@ -309,15 +331,32 @@ function buildFallbackEpisodeFromUrl(epId: string): EpisodeItem {
   };
 }
 
-function App() {
+const LAST_BROWSE_ROUTE_KEY = "dtv_last_browse_route";
+
+function readLastBrowseRoute(): string {
+  if (typeof sessionStorage === "undefined") return "";
+  try {
+    return sessionStorage.getItem(LAST_BROWSE_ROUTE_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function writeLastBrowseRoute(url: string): void {
+  if (typeof sessionStorage === "undefined" || !url) return;
+  try {
+    sessionStorage.setItem(LAST_BROWSE_ROUTE_KEY, url);
+  } catch {}
+}
+
+function AppRouterInner() {
+  const navigate = useNavigate();
+  const routerLocation = useLocation();
   const desktopRuntime = isTauri();
   const isDesktop = useIsDesktopViewport();
   const [webSettings, setWebSettings] = useState<WebSettingsState>(() => readWebSettings());
-  const [activePortal, setActivePortal] = useState<DefaultHomePage>(
-    () => readWebSettings().defaultHomePage || "tv",
-  );
+  const wasRootEntryRef = useRef<boolean>(routerLocation.pathname === "/");
   const hasManuallySwitchedPortalRef = useRef<boolean>(false);
-  const [pendingVodTarget, setPendingVodTarget] = useState<PortalVodNavigationTarget | null>(null);
   const [userDataRevision, setUserDataRevision] = useState<number>(0);
   const [portalRefreshSignal, setPortalRefreshSignal] = useState<number>(0);
   const [desktopMediaPort, setDesktopMediaPort] = useState<number>(0);
@@ -327,13 +366,6 @@ function App() {
   const [startupUpdatePrompt, setStartupUpdatePrompt] = useState<DesktopUpdateInfo | null>(null);
   const [isInstallingStartupUpdate, setIsInstallingStartupUpdate] = useState<boolean>(false);
   const [startupUpdatePct, setStartupUpdatePct] = useState<number | null>(null);
-  const [isDesktopSettingsOpen, setIsDesktopSettingsOpen] = useState(false);
-  const [isDownloadCenterOpen, setIsDownloadCenterOpen] = useState<boolean>(() => {
-    if (typeof window === "undefined") return false;
-    const p = new URLSearchParams(window.location.search).get("page");
-    return p === "apps" || p === "downloads";
-  });
-  const [isTheaterOpen, setIsTheaterOpen] = useState(false);
   const [downloadToastNotice, setDownloadToastNotice] = useState<string | null>(null);
   const [confirmDialog, setConfirmDialog] = useState<{
     title: string;
@@ -346,17 +378,95 @@ function App() {
   const [isSleepTimerModalOpen, setIsSleepTimerModalOpen] = useState(false);
   const fetchedPartsRef = useRef<Set<string>>(new Set());
 
-  const [currentChannel, setCurrentChannel] = useState<ShowChannelMeta>(SHOW_CHANNELS[0]);
-  const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
-  const [selectedEpId, setSelectedEpId] = useState<string>("");
-  const [partIndex, setPartIndex] = useState(0);
-  const [userTriggeredPlay, setUserTriggeredPlay] = useState(false);
-  const [currentPage, setCurrentPage] = useState(1);
-  const [pageCache, setPageCache] = useState<Record<string, EpisodeItem[]>>({});
+  const cleanPathname = routerLocation.pathname.replace(/\/+$/, "") || "/";
+  const appsTabMatch = cleanPathname.match(/^\/apps(?:\/(ios|android|desktop))?$/);
+  const isAppsRoute = !desktopRuntime && Boolean(appsTabMatch);
+  const appsInitialTab = appsTabMatch?.[1] as PlatformSetupTab | undefined;
 
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedYear, setSelectedYear] = useState<string>("全部");
-  const [isSortAscending, setIsSortAscending] = useState(false);
+  const libraryMatch = cleanPathname.match(/^\/library(?:\/(favorites|history|downloads))?$/);
+  const isLibraryModalOpen = Boolean(libraryMatch);
+  const libraryTab: UnifiedLibraryTab =
+    (libraryMatch?.[1] as UnifiedLibraryTab | undefined) ||
+    (desktopRuntime ? "downloads" : "favorites");
+
+  const isDesktopSettingsOpen = cleanPathname === SETTINGS_PATH;
+  const isModalRoute = isLibraryModalOpen || isDesktopSettingsOpen;
+  const currentUrl = `${routerLocation.pathname}${routerLocation.search}`;
+  const stateBgUrl = (routerLocation.state as { backgroundLocation?: string } | null)
+    ?.backgroundLocation;
+
+  const directPortalRoute = useMemo(
+    () => parsePortalRoute(cleanPathname, routerLocation.search),
+    [cleanPathname, routerLocation.search],
+  );
+  const directTvRoute = useMemo(
+    () => parseTvRoute(cleanPathname, routerLocation.search),
+    [cleanPathname, routerLocation.search],
+  );
+  const isUnknownRoute =
+    cleanPathname !== "/" &&
+    !appsTabMatch &&
+    !libraryMatch &&
+    !isDesktopSettingsOpen &&
+    !directPortalRoute &&
+    !directTvRoute;
+
+  const lastBrowseRouteRef = useRef<string>(
+    readLastBrowseRoute() || defaultHomeToPath(webSettings.defaultHomePage),
+  );
+  if (
+    !isModalRoute &&
+    !appsTabMatch &&
+    cleanPathname !== "/" &&
+    !isUnknownRoute
+  ) {
+    lastBrowseRouteRef.current = currentUrl;
+  }
+  useEffect(() => {
+    if (!isModalRoute && !appsTabMatch && cleanPathname !== "/" && !isUnknownRoute) {
+      writeLastBrowseRoute(currentUrl);
+    }
+  }, [isModalRoute, appsTabMatch, cleanPathname, isUnknownRoute, currentUrl]);
+
+  const effectiveBrowseUrl =
+    isModalRoute || appsTabMatch || cleanPathname === "/" || isUnknownRoute
+      ? stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage)
+      : currentUrl;
+  const [effPath, effQuery] = useMemo(() => {
+    const qIdx = effectiveBrowseUrl.indexOf("?");
+    return qIdx >= 0
+      ? [effectiveBrowseUrl.slice(0, qIdx), effectiveBrowseUrl.slice(qIdx)]
+      : [effectiveBrowseUrl, ""];
+  }, [effectiveBrowseUrl]);
+
+  const effectivePortalRoute = useMemo(
+    () => parsePortalRoute(effPath, effQuery),
+    [effPath, effQuery],
+  );
+  const effectiveTvRoute = useMemo(
+    () => parseTvRoute(effPath, effQuery),
+    [effPath, effQuery],
+  );
+  const activePortal: DefaultHomePage = effectivePortalRoute ? effectivePortalRoute.mode : "tv";
+  const isDownloadCenterOpen = isAppsRoute;
+
+  const currentChannel = useMemo(
+    () =>
+      SHOW_CHANNELS.find((c) => c.id === effectiveTvRoute?.channelId) ||
+      SHOW_CHANNELS[0],
+    [effectiveTvRoute?.channelId],
+  );
+  const isTheaterOpen = Boolean(effectiveTvRoute?.isWatch && effectiveTvRoute.epId);
+  const selectedEpId = effectiveTvRoute?.epId || "";
+  const partIndex = effectiveTvRoute?.partIndex || 0;
+  const currentPage = effectiveTvRoute?.page || 1;
+  const searchQuery = effectiveTvRoute?.q || "";
+  const selectedYear = effectiveTvRoute?.year || "全部";
+  const isSortAscending = Boolean(effectiveTvRoute?.sortAsc);
+
+  const [episodes, setEpisodes] = useState<EpisodeItem[]>([]);
+  const [userTriggeredPlay, setUserTriggeredPlay] = useState(false);
+  const [pageCache, setPageCache] = useState<Record<string, EpisodeItem[]>>({});
   const [searchHistory, setSearchHistory] = useState<string[]>(() => readSearchHistory());
   const [isSearchPanelOpen, setIsSearchPanelOpen] = useState(false);
 
@@ -367,10 +477,6 @@ function App() {
 
   const [streamRetryLevel, setStreamRetryLevel] = useState(0);
   const [isChannelModalOpen, setIsChannelModalOpen] = useState(false);
-  const [isLibraryModalOpen, setIsLibraryModalOpen] = useState(false);
-  const [libraryTab, setLibraryTab] = useState<UnifiedLibraryTab>(
-    desktopRuntime ? "downloads" : "favorites",
-  );
   const [downloadTargetEp, setDownloadTargetEp] = useState<EpisodeItem | null>(null);
   const [resolvedDownloadUrls, setResolvedDownloadUrls] = useState<Record<number, string>>({});
   const [partResolveStates, setPartResolveStates] = useState<Record<number, "idle" | "resolving" | "ready" | "error">>({});
@@ -380,6 +486,7 @@ function App() {
 
   const [favorites, setFavorites] = useState<EpisodeItem[]>(() => readFavorites());
   const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>(() => readHistoryList());
+  const lastLoadedTvKeyRef = useRef<string>("");
 
   useEffect(() => {
     applyWebTheme(webSettings.themeId, webSettings.brightness);
@@ -390,40 +497,80 @@ function App() {
     setWebSettings((prev) => ({ ...prev, ...patch }));
   };
 
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const handlePopState = () => {
-      const p = new URLSearchParams(window.location.search).get("page");
-      setIsDownloadCenterOpen(p === "apps" || p === "downloads");
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
+  const navigateTvState = (
+    patch: {
+      channelId?: string;
+      page?: number;
+      q?: string;
+      year?: string;
+      sortAsc?: boolean;
+    },
+    opts?: { replace?: boolean },
+  ) => {
+    const nextChannelId = patch.channelId ?? currentChannel.id;
+    const targetUrl = buildTvChannelPath(nextChannelId, {
+      page: patch.page ?? (patch.channelId && patch.channelId !== currentChannel.id ? 1 : currentPage),
+      q: patch.q ?? (patch.channelId && patch.channelId !== currentChannel.id ? "" : searchQuery),
+      year: patch.year ?? (patch.channelId && patch.channelId !== currentChannel.id ? "全部" : selectedYear),
+      sortAsc: patch.sortAsc ?? isSortAscending,
+    });
+    navigate(targetUrl, { replace: opts?.replace ?? false });
+  };
+
+  const openTvWatchPage = (epId: string, targetPartIndex = 0, opts?: { replace?: boolean }) => {
+    const ch = detectShowChannel({ id: epId, title: epId, url: epId });
+    const targetChId =
+      activePortal === "tv" && currentChannel.id === ch.id ? currentChannel.id : ch.id;
+    const listBackUrl =
+      activePortal === "tv" && !isTheaterOpen && !isModalRoute && !isAppsRoute
+        ? currentUrl
+        : buildTvChannelPath(targetChId);
+    navigate(buildTvWatchPath(targetChId, epId, targetPartIndex), {
+      replace: opts?.replace ?? false,
+      state: { listBackUrl },
+    });
+  };
+
+  const closeTvWatchPage = () => {
+    const listBackUrl = (routerLocation.state as { listBackUrl?: string } | null)?.listBackUrl;
+    navigate(listBackUrl || buildTvChannelPath(currentChannel.id));
+  };
+
+  const openLibraryPage = (tab?: UnifiedLibraryTab) => {
+    const targetTab = tab || (desktopRuntime ? "downloads" : "favorites");
+    const bg = isModalRoute || isAppsRoute ? stateBgUrl || lastBrowseRouteRef.current : currentUrl;
+    navigate(buildLibraryPath(targetTab), {
+      state: { backgroundLocation: bg },
+    });
+  };
+
+  const closeLibraryPage = () => {
+    navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
+  };
+
+  const openSettingsPage = () => {
+    const bg = isModalRoute || isAppsRoute ? stateBgUrl || lastBrowseRouteRef.current : currentUrl;
+    navigate(SETTINGS_PATH, {
+      state: { backgroundLocation: bg },
+    });
+  };
+
+  const closeSettingsPage = () => {
+    navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
+  };
 
   const openDownloadCenterPage = () => {
-    setIsDownloadCenterOpen(true);
-    setIsTheaterOpen(false);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("page", "apps");
-      window.history.pushState({ page: "apps" }, "", url.toString());
-    } catch {
-      // ignore history errors in sandboxed frames
-    }
+    const bg = isModalRoute || isAppsRoute ? stateBgUrl || lastBrowseRouteRef.current : currentUrl;
+    navigate(APPS_PATH, {
+      state: { backgroundLocation: bg },
+    });
     if (typeof window.scrollTo === "function") {
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
   };
 
   const closeDownloadCenterPage = () => {
-    setIsDownloadCenterOpen(false);
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.delete("page");
-      window.history.replaceState({}, "", url.toString());
-    } catch {
-      // ignore
-    }
+    navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
   };
 
   const loadChannelPage = async (
@@ -434,7 +581,6 @@ function App() {
     const cacheKey = `${channel.id}:${page}`;
     if (!options?.forceRefresh && pageCache[cacheKey]) {
       setEpisodes(pageCache[cacheKey]);
-      setCurrentPage(page);
       setIsInitialLoading(false);
       return;
     }
@@ -462,8 +608,6 @@ function App() {
             : cachedStatic;
         setPageCache((prev) => ({ ...prev, [cacheKey]: listWithLink }));
         setEpisodes(listWithLink);
-        setCurrentPage(page);
-        setSelectedEpId((prev) => options?.deepLinkEpId || prev || listWithLink[0]?.id || "");
         setIsInitialLoading(false);
       }
 
@@ -488,10 +632,6 @@ function App() {
 
       setPageCache((prev) => ({ ...prev, [cacheKey]: finalLoaded }));
       setEpisodes(finalLoaded);
-      setCurrentPage(page);
-      if (page === 1) {
-        setSelectedEpId((prev) => options?.deepLinkEpId || prev || finalLoaded[0]?.id || "");
-      }
       setStatusMessage(`已同步最新集數 (${finalLoaded.length} 集)`);
     } catch {
       if (!cachedStatic.length) {
@@ -501,9 +641,6 @@ function App() {
             ? [buildFallbackEpisodeFromUrl(options.deepLinkEpId), ...fallbackBase]
             : fallbackBase;
         setEpisodes(fallback);
-        if (page === 1) {
-          setSelectedEpId((prev) => options?.deepLinkEpId || prev || fallback[0]?.id || "");
-        }
         setCatalogError("暫時無法連線至遠端目錄，已顯示離線預設清單。");
       }
     } finally {
@@ -512,40 +649,20 @@ function App() {
     }
   };
 
+  const tvFetchPage = isTheaterOpen ? 1 : currentPage;
+  const tvLoadKey =
+    cleanPathname !== "/" && !isUnknownRoute && activePortal === "tv"
+      ? `${currentChannel.id}:${tvFetchPage}`
+      : "";
   useEffect(() => {
-    const params =
-      typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-    const epParam = params?.get("ep")?.trim() || "";
-    const partParam = parseInt(params?.get("part") || "1", 10);
-
-    let initialChannel = SHOW_CHANNELS[0];
-    let tvDeepLinkEpId: string | undefined;
-    if (epParam) {
-      const targetPartIdx = !Number.isNaN(partParam) && partParam >= 1 ? partParam - 1 : 0;
-      const detectedSource = detectMediaSource({ episodeId: epParam, url: epParam });
-      hasManuallySwitchedPortalRef.current = true;
-      if (detectedSource !== "tv") {
-        setActivePortal(detectedSource);
-        setPendingVodTarget({
-          vodId: epParam,
-          partIndex: targetPartIdx,
-          seq: Date.now(),
-        });
-      } else {
-        initialChannel = detectShowChannel({ id: epParam, title: epParam, url: epParam });
-        tvDeepLinkEpId = epParam;
-        setActivePortal("tv");
-        setCurrentChannel(initialChannel);
-        setSelectedEpId(epParam);
-        setPartIndex(targetPartIdx);
-        setIsTheaterOpen(true);
-      }
-    }
-
-    void loadChannelPage(initialChannel, 1, {
-      deepLinkEpId: tvDeepLinkEpId,
+    if (!tvLoadKey) return;
+    if (lastLoadedTvKeyRef.current === tvLoadKey) return;
+    lastLoadedTvKeyRef.current = tvLoadKey;
+    void loadChannelPage(currentChannel, tvFetchPage, {
+      deepLinkEpId: isTheaterOpen && selectedEpId ? selectedEpId : undefined,
     });
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tvLoadKey]);
 
   // Shared Sleep Timer timed countdown across Desktop Theater & Settings modal
   useEffect(() => {
@@ -633,8 +750,8 @@ function App() {
                   ? ((s as unknown as { precachePercent: number }).precachePercent > 0)
                   : prev.precacheEnabled,
           }));
-          if (!hasManuallySwitchedPortalRef.current) {
-            setActivePortal(nextHome);
+          if (wasRootEntryRef.current && !hasManuallySwitchedPortalRef.current) {
+            navigate(defaultHomeToPath(nextHome), { replace: true });
           }
         }
       })
@@ -891,13 +1008,15 @@ function App() {
       : matchedAllEpisodes.slice(startIdx, startIdx + 10);
   }, [isFiltering, matchedAllEpisodes, currentPage]);
 
-  const activeEp = useMemo(
-    () =>
-      episodes.find((ep) => ep.id === selectedEpId) ||
-      episodes[0] ||
-      currentChannel.fallbackEpisodes[0],
-    [episodes, selectedEpId, currentChannel],
-  );
+  const activeEp = useMemo(() => {
+    if (selectedEpId) {
+      return (
+        episodes.find((ep) => ep.id === selectedEpId) ||
+        buildFallbackEpisodeFromUrl(selectedEpId)
+      );
+    }
+    return episodes[0] || currentChannel.fallbackEpisodes[0];
+  }, [episodes, selectedEpId, currentChannel]);
 
   const parts = activeEp.parts?.length ? activeEp.parts : currentChannel.fallbackEpisodes[0].parts;
   const safePartIndex = partIndex < parts.length ? partIndex : 0;
@@ -907,12 +1026,15 @@ function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setIsChannelModalOpen(false);
-        setIsLibraryModalOpen(false);
         setDownloadTargetEp(null);
         setIsSearchPanelOpen(false);
-        setIsDesktopSettingsOpen(false);
         setConfirmDialog(null);
         setIsSleepTimerModalOpen(false);
+        if (isLibraryModalOpen || isDesktopSettingsOpen) {
+          navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
+        } else if (isTheaterOpen) {
+          closeTvWatchPage();
+        }
         return;
       }
       const target = e.target as HTMLElement | null;
@@ -923,16 +1045,17 @@ function App() {
           target.tagName === "SELECT" ||
           target.isContentEditable);
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
-      if (e.key === "1" || e.key === "2" || e.key === "3") {
+      if (activePortal === "tv" && (e.key === "1" || e.key === "2" || e.key === "3")) {
         const idx = Number(e.key) - 1;
-        if (idx < parts.length) {
-          setPartIndex(idx);
+        if (idx < parts.length && isTheaterOpen) {
+          openTvWatchPage(activeEp.id, idx, { replace: true });
         }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [parts.length]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parts.length, activePortal, activeEp.id, isTheaterOpen, isLibraryModalOpen, isDesktopSettingsOpen, stateBgUrl]);
 
   useEffect(() => {
     setStreamRetryLevel(0);
@@ -985,16 +1108,9 @@ function App() {
 
   const handleSelectChannel = (ch: ShowChannelMeta) => {
     setIsChannelModalOpen(false);
-    if (ch.id === currentChannel.id) return;
-    setCurrentChannel(ch);
-    setSearchQuery("");
-    setSelectedYear("全部");
     setIsSearchPanelOpen(false);
-    setSelectedEpId("");
-    setPartIndex(0);
-    setCurrentPage(1);
-    setIsTheaterOpen(false);
-    void loadChannelPage(ch, 1);
+    hasManuallySwitchedPortalRef.current = true;
+    navigate(buildTvChannelPath(ch.id));
   };
 
   const handleDownloadPart = (ep: EpisodeItem, idx = 0): boolean => {
@@ -1073,12 +1189,10 @@ function App() {
 
   const handlePageSelect = (targetPage: number) => {
     if (targetPage < 1 || targetPage === currentPage || isLoadingPage) return;
-    if (isFiltering && matchedAllEpisodes.length > 10) {
-      setCurrentPage(targetPage);
+    navigateTvState({ page: targetPage });
+    if (typeof window.scrollTo === "function") {
       window.scrollTo({ top: 0, behavior: "smooth" });
-      return;
     }
-    void loadChannelPage(currentChannel, targetPage);
   };
 
   const lookupPosterForEpisode = useMemo(() => {
@@ -1190,23 +1304,15 @@ function App() {
 
   const handleNavigateToSource = (target: SourceNavigationTarget) => {
     hasManuallySwitchedPortalRef.current = true;
-    setIsDownloadCenterOpen(false);
-    if (
-      target.source === "duboku" ||
-      target.source === "kubb" ||
-      target.source === "xiaobao" ||
-      target.source === "nunuyy"
-    ) {
-      setActivePortal(target.source);
-      setPendingVodTarget({
-        vodId: extractPortalIdFromEpisodeId(target.episodeId),
-        partIndex: target.partIndex,
-        seq: Date.now() + Math.random(),
-      });
+    if (isPortalMode(target.source)) {
+      navigate(
+        buildPortalDetailPath(target.source, extractPortalIdFromEpisodeId(target.episodeId), {
+          epIdx: target.partIndex,
+        }),
+      );
       return;
     }
 
-    setActivePortal("tv");
     const existing = episodes.find((e) => e.id === target.episodeId);
     if (!existing) {
       const reconstructed = buildFallbackEpisodeFromUrl(target.episodeId);
@@ -1215,11 +1321,11 @@ function App() {
         prev.some((e) => e.id === target.episodeId) ? prev : [reconstructed, ...prev],
       );
     }
-    setSelectedEpId(target.episodeId);
-    setPartIndex(Math.max(0, target.partIndex || 0));
     setUserTriggeredPlay(true);
-    setIsTheaterOpen(true);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    openTvWatchPage(target.episodeId, Math.max(0, target.partIndex || 0));
+    if (typeof window.scrollTo === "function") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
 
   const activeDownloadCount = desktopDownloads.filter((d) => d.status === "downloading").length;
@@ -1277,11 +1383,11 @@ function App() {
               resume.partIndex + 1 < totalParts
             ? resume.partIndex + 1
             : 0;
-      setSelectedEpId(ep.id);
-      setPartIndex(smartPart);
       setUserTriggeredPlay(true);
-      setIsTheaterOpen(true);
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      openTvWatchPage(ep.id, smartPart);
+      if (typeof window.scrollTo === "function") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      }
     };
 
     const partChipsBlock = (
@@ -1327,11 +1433,11 @@ function App() {
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation();
-                  setSelectedEpId(ep.id);
-                  setPartIndex(pIdx);
                   setUserTriggeredPlay(true);
-                  setIsTheaterOpen(true);
-                  window.scrollTo({ top: 0, behavior: "smooth" });
+                  openTvWatchPage(ep.id, pIdx);
+                  if (typeof window.scrollTo === "function") {
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }
                 }}
                 className={cx(
                   "inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-bold tabular-nums transition-colors",
@@ -1622,6 +1728,14 @@ function App() {
     );
   };
 
+  if (cleanPathname === "/" || isUnknownRoute) {
+    const redirectTarget =
+      cleanPathname === "/"
+        ? resolveLegacyEntryRedirect(routerLocation.search, webSettings.defaultHomePage)
+        : defaultHomeToPath(webSettings.defaultHomePage);
+    return <Navigate to={redirectTarget} replace />;
+  }
+
   return (
     <DirectionProvider locale="zh-Hant">
       <div className="min-h-screen overflow-x-clip bg-background-full text-text-primary">
@@ -1635,8 +1749,8 @@ function App() {
           >
             {/* Left: dTV badge + STEAMS + Channel Switcher Pill */}
             <div className="flex min-w-0 items-center gap-2">
-              <a
-                href="./"
+              <Link
+                to={defaultHomeToPath(webSettings.defaultHomePage)}
                 className="flex shrink-0 items-center gap-1.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
               >
                 <span className="rounded-md bg-accent-500 px-1.5 py-0.5 text-sm font-extrabold tracking-wide text-[var(--color-text-on-accent)]">
@@ -1645,7 +1759,7 @@ function App() {
                 <span className="hidden text-caption-1-semibold tracking-widest text-text-secondary sm:inline">
                   STEAMS
                 </span>
-              </a>
+              </Link>
 
               <button
                 type="button"
@@ -1704,10 +1818,7 @@ function App() {
                   onClick={() => {
                     setHistoryEntries(readHistoryList());
                     setUserDataRevision((n) => n + 1);
-                    if (desktopRuntime) {
-                      setLibraryTab("downloads");
-                    }
-                    setIsLibraryModalOpen(true);
+                    openLibraryPage(desktopRuntime ? "downloads" : "favorites");
                   }}
                 />
                 {desktopRuntime && activeDownloadCount > 0 ? (
@@ -1745,7 +1856,7 @@ function App() {
                     ? `發現新版本 v${startupUpdatePrompt.latestVersion} · 點擊開啟設定與更新`
                     : "預設首頁與主題設定"
                 }
-                onClick={() => setIsDesktopSettingsOpen(true)}
+                onClick={openSettingsPage}
               />
 
               {!desktopRuntime ? (
@@ -1787,7 +1898,16 @@ function App() {
         </header>
 
         {isDownloadCenterOpen && !desktopRuntime ? (
-          <AppDownloadPage onBack={closeDownloadCenterPage} />
+          <AppDownloadPage
+            initialTab={appsInitialTab}
+            onTabChange={(tab) =>
+              navigate(buildAppsPath(tab), {
+                replace: true,
+                state: routerLocation.state,
+              })
+            }
+            onBack={closeDownloadCenterPage}
+          />
         ) : activePortal === "duboku" ||
           activePortal === "kubb" ||
           activePortal === "xiaobao" ||
@@ -1805,11 +1925,11 @@ function App() {
               sleepTimerMode={sleepTimerMode}
               sleepRemainingSeconds={sleepRemainingSeconds}
               onSelectSleepTimerMode={handleSelectSleepTimerMode}
-              onOpenSettings={() => setIsDesktopSettingsOpen(true)}
+              onOpenSettings={openSettingsPage}
               onConfirmAction={setConfirmDialog}
               onUserDataChanged={() => setUserDataRevision((n) => n + 1)}
-              pendingVodTarget={pendingVodTarget}
               refreshSignal={portalRefreshSignal}
+              routePath={effectiveBrowseUrl}
             />
           </main>
         ) : (
@@ -1883,7 +2003,7 @@ function App() {
                         precacheEnabled={!completedOffline && (webSettings.precacheEnabled ?? true)}
                         keepScreenAwake={keepScreenAwake}
                         theaterMode={isTheaterOpen}
-                        onExitTheater={() => setIsTheaterOpen(false)}
+                        onExitTheater={closeTvWatchPage}
                         isFavorite={isActiveFav}
                         onToggleFavorite={() => handleToggleFavorite(activeEp)}
                         onTriggerDownload={() => setDownloadTargetEp(activeEp)}
@@ -1901,7 +2021,7 @@ function App() {
                               }
                             : undefined
                         }
-                        onOpenSettings={() => setIsDesktopSettingsOpen(true)}
+                        onOpenSettings={openSettingsPage}
                         sleepTimerModeExternal={sleepTimerMode}
                         sleepRemainingSecondsExternal={sleepRemainingSeconds}
                         onSelectSleepTimerExternal={handleSelectSleepTimerMode}
@@ -1937,7 +2057,7 @@ function App() {
                           if (!webSettings.autoPlayNext) return;
                           if (safePartIndex < parts.length - 1) {
                             setUserTriggeredPlay(true);
-                            setPartIndex(safePartIndex + 1);
+                            openTvWatchPage(activeEp.id, safePartIndex + 1, { replace: true });
                             return;
                           }
                           const list = filteredEpisodes.length ? filteredEpisodes : episodes;
@@ -1945,8 +2065,7 @@ function App() {
                           if (currentIdx >= 0 && currentIdx + 1 < list.length) {
                             const nextEp = list[currentIdx + 1];
                             setUserTriggeredPlay(true);
-                            setSelectedEpId(nextEp.id);
-                            setPartIndex(0);
+                            openTvWatchPage(nextEp.id, 0, { replace: true });
                           }
                         }}
                       />
@@ -1959,7 +2078,7 @@ function App() {
                         const next = Number(Array.from(keys)[0] ?? 0);
                         if (!Number.isNaN(next)) {
                           setUserTriggeredPlay(true);
-                          setPartIndex(next);
+                          openTvWatchPage(activeEp.id, next, { replace: true });
                         }
                       }}
                       className="w-full"
@@ -2027,8 +2146,7 @@ function App() {
                   size="medium"
                   value={searchQuery}
                   onChange={(val) => {
-                    setSearchQuery(val);
-                    setCurrentPage(1);
+                    navigateTvState({ q: val, page: 1 }, { replace: true });
                   }}
                 />
 
@@ -2070,8 +2188,7 @@ function App() {
                             <button
                               type="button"
                               onClick={() => {
-                                setSearchQuery(item);
-                                setCurrentPage(1);
+                                navigateTvState({ q: item, page: 1 }, { replace: true });
                                 recordSearchHistory(item);
                                 setIsSearchPanelOpen(false);
                               }}
@@ -2102,8 +2219,7 @@ function App() {
                           key={tag}
                           type="button"
                           onClick={() => {
-                            setSearchQuery(tag);
-                            setCurrentPage(1);
+                            navigateTvState({ q: tag, page: 1 }, { replace: true });
                             recordSearchHistory(tag);
                             setIsSearchPanelOpen(false);
                           }}
@@ -2131,8 +2247,7 @@ function App() {
                           type="button"
                           aria-pressed={isSelected}
                           onClick={() => {
-                            setSelectedYear(year);
-                            setCurrentPage(1);
+                            navigateTvState({ year, page: 1 }, { replace: true });
                           }}
                           className={cx(
                             "shrink-0 cursor-pointer rounded-lg border px-2.5 py-1 text-caption-1-semibold tabular-nums transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
@@ -2151,7 +2266,7 @@ function App() {
                     type="button"
                     aria-label="切換集數排序"
                     aria-pressed={isSortAscending}
-                    onClick={() => setIsSortAscending((prev) => !prev)}
+                    onClick={() => navigateTvState({ sortAsc: !isSortAscending }, { replace: true })}
                     className={cx(
                       "flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1 text-caption-1-semibold transition-colors outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
                       isSortAscending
@@ -2211,7 +2326,7 @@ function App() {
                           setStartupUpdatePct(0);
                           void desktopDownloadAndOpenInstaller(startupUpdatePrompt.downloadUrl)
                             .catch(() => {
-                              setIsDesktopSettingsOpen(true);
+                              openSettingsPage();
                             })
                             .finally(() => {
                               setIsInstallingStartupUpdate(false);
@@ -2225,7 +2340,7 @@ function App() {
                       <Button
                         variant="secondary"
                         size="xs"
-                        onClick={() => setIsDesktopSettingsOpen(true)}
+                        onClick={openSettingsPage}
                       >
                         更新詳情
                       </Button>
@@ -2323,9 +2438,7 @@ function App() {
                     variant="secondary"
                     size="small"
                     onClick={() => {
-                      setSearchQuery("");
-                      setSelectedYear("全部");
-                      setCurrentPage(1);
+                      navigateTvState({ q: "", year: "全部", page: 1 });
                     }}
                   >
                     重設篩選條件
@@ -2478,9 +2591,8 @@ function App() {
                       type="button"
                       onClick={() => {
                         hasManuallySwitchedPortalRef.current = true;
-                        setIsDownloadCenterOpen(false);
-                        setActivePortal(portal.id);
                         setIsChannelModalOpen(false);
+                        navigate(buildPortalHomePath(portal.id));
                       }}
                       className={cx(
                         "flex w-full cursor-pointer items-center gap-3 rounded-xl border p-3 text-left transition-colors",
@@ -2525,8 +2637,6 @@ function App() {
                       type="button"
                       onClick={() => {
                         hasManuallySwitchedPortalRef.current = true;
-                        setIsDownloadCenterOpen(false);
-                        setActivePortal("tv");
                         handleSelectChannel(ch);
                       }}
                       className={cx(
@@ -2573,9 +2683,14 @@ function App() {
         {/* Unified 4-Source Collapsible Netflix Library Modal */}
         <UnifiedLibraryModal
           open={isLibraryModalOpen}
-          onClose={() => setIsLibraryModalOpen(false)}
+          onClose={closeLibraryPage}
           activeTab={libraryTab}
-          onTabChange={setLibraryTab}
+          onTabChange={(tab) =>
+            navigate(buildLibraryPath(tab), {
+              replace: true,
+              state: routerLocation.state,
+            })
+          }
           desktopRuntime={desktopRuntime}
           desktopDownloads={desktopDownloads}
           onDesktopDownloadsChange={setDesktopDownloads}
@@ -2597,12 +2712,8 @@ function App() {
               reconstructed.showName = item.showName;
               setEpisodes((prev) => [reconstructed, ...prev]);
             }
-            setActivePortal("tv");
-            setSelectedEpId(item.episodeId);
-            setPartIndex(item.partIndex);
             setUserTriggeredPlay(true);
-            setIsTheaterOpen(true);
-            setIsLibraryModalOpen(false);
+            openTvWatchPage(item.episodeId, item.partIndex);
           }}
           onConfirmAction={setConfirmDialog}
           onNotify={(msg) => setStatusMessage(msg)}
@@ -2793,10 +2904,9 @@ function App() {
                                     size="xs"
                                     leadingIcon={RiPlayFill}
                                     onClick={() => {
-                                      setSelectedEpId(downloadTargetEp.id);
-                                      setPartIndex(idx);
-                                      setIsTheaterOpen(true);
                                       setDownloadTargetEp(null);
+                                      setUserTriggeredPlay(true);
+                                      openTvWatchPage(downloadTargetEp.id, idx);
                                     }}
                                   >
                                     播放
@@ -2967,8 +3077,7 @@ function App() {
               onClick={() => {
                 setDownloadToastNotice(null);
                 setDownloadTargetEp(null);
-                setLibraryTab("downloads");
-                setIsLibraryModalOpen(true);
+                openLibraryPage("downloads");
               }}
             >
               查看進度
@@ -3078,7 +3187,7 @@ function App() {
 
         <DesktopSettingsModal
           open={isDesktopSettingsOpen}
-          onClose={() => setIsDesktopSettingsOpen(false)}
+          onClose={closeSettingsPage}
           webSettings={webSettings}
           onUpdateWebSettings={updateWebSettings}
           isDesktopRuntime={desktopRuntime}
@@ -3101,6 +3210,14 @@ function App() {
         />
       </div>
     </DirectionProvider>
+  );
+}
+
+function App() {
+  return (
+    <BrowserRouter>
+      <AppRouterInner />
+    </BrowserRouter>
   );
 }
 
