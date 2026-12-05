@@ -3170,12 +3170,38 @@ fn parse_nunuyy_cards<'a>(li_iter: impl Iterator<Item = ElementRef<'a>>) -> Vec<
         });
     }
 
+    let current_year = current_utc_year();
     items.sort_by_key(|item| {
         let yr = extract_nunuyy_item_year(&item.year, &item.id);
-        std::cmp::Reverse(yr)
+        let (band, sec) = if yr > 0 && yr <= current_year {
+            (2u8, yr as i32)
+        } else if yr > current_year {
+            (1u8, -(yr as i32))
+        } else {
+            (0u8, 0i32)
+        };
+        (std::cmp::Reverse(band), std::cmp::Reverse(sec))
     });
 
     items
+}
+
+fn current_utc_year() -> u32 {
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let yr = y + if m <= 2 { 1 } else { 0 };
+    yr.max(2026) as u32
 }
 
 fn extract_nunuyy_item_year(year: &str, id: &str) -> u32 {
@@ -3642,42 +3668,59 @@ pub async fn fetch_nunuyy_category(
         "movie" | "tv" | "show" | "anime" => type_id.trim().to_lowercase(),
         _ => "tv".to_string(),
     };
-    let mut params: Vec<(&str, String)> = Vec::new();
-    if let Some(g) = genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        params.push(("genre", g.to_string()));
-    }
-    if let Some(c) = country.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        params.push(("country", c.to_string()));
-    }
-    if let Some(y) = year.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        params.push(("year", y.to_string()));
-    }
-    if let Some(b) = by.as_deref().map(str::trim) {
-        let ob = match b.to_lowercase().as_str() {
+    let explicit_year = year.as_deref().map(str::trim).unwrap_or("");
+    let ob = by
+        .as_deref()
+        .map(str::trim)
+        .map(|b| match b.to_lowercase().as_str() {
             "click" | "hits" => "click",
             "rating" | "score" => "rating",
             _ => "",
-        };
+        })
+        .unwrap_or("");
+    let default_year = if explicit_year.is_empty() && ob.is_empty() {
+        current_utc_year().to_string()
+    } else {
+        String::new()
+    };
+
+    let build_url = |year_val: &str| -> Result<reqwest::Url, String> {
+        let mut params: Vec<(&str, String)> = Vec::new();
+        if let Some(g) = genre.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(("genre", g.to_string()));
+        }
+        if let Some(c) = country.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+            params.push(("country", c.to_string()));
+        }
+        if !year_val.is_empty() {
+            params.push(("year", year_val.to_string()));
+        }
         if !ob.is_empty() {
             params.push(("ob", ob.to_string()));
         }
-    }
-    if safe_page > 1 {
-        params.push(("page", safe_page.to_string()));
-    }
-
-    let mut url = reqwest::Url::parse(&format!("{}/type-{}/", NUNUYY_BASE, slug))
-        .map_err(|e| e.to_string())?;
-    if !params.is_empty() {
-        let mut qp = url.query_pairs_mut();
-        for (k, v) in &params {
-            qp.append_pair(k, v);
+        if safe_page > 1 {
+            params.push(("page", safe_page.to_string()));
         }
-    }
 
+        let mut u = reqwest::Url::parse(&format!("{}/type-{}/", NUNUYY_BASE, slug))
+            .map_err(|e| e.to_string())?;
+        if !params.is_empty() {
+            let mut qp = u.query_pairs_mut();
+            for (k, v) in &params {
+                qp.append_pair(k, v);
+            }
+        }
+        Ok(u)
+    };
+
+    let primary_year = if explicit_year.is_empty() {
+        default_year.as_str()
+    } else {
+        explicit_year
+    };
     let client = http_client()?;
     let res = client
-        .get(url)
+        .get(build_url(primary_year)?)
         .headers(nunuyy_headers(None))
         .send()
         .await
@@ -3686,7 +3729,21 @@ pub async fn fetch_nunuyy_category(
         return Err(format!("Nunuyy category HTTP {}", res.status()));
     }
     let body = res.text().await.map_err(|e| e.to_string())?;
-    Ok(parse_nunuyy_category_html(&body, safe_page))
+    let mut parsed = parse_nunuyy_category_html(&body, safe_page);
+    if !default_year.is_empty() && parsed.items.is_empty() {
+        let fallback_res = client
+            .get(build_url("")?)
+            .headers(nunuyy_headers(None))
+            .send()
+            .await
+            .map_err(|e| format!("Nunuyy category error: {}", e))?;
+        if fallback_res.status().is_success() {
+            if let Ok(fallback_body) = fallback_res.text().await {
+                parsed = parse_nunuyy_category_html(&fallback_body, safe_page);
+            }
+        }
+    }
+    Ok(parsed)
 }
 
 #[tauri::command]
@@ -3986,6 +4043,7 @@ mod tests {
         let mixed_year_html = r#"
         <div class="lists-content">
           <ul>
+            <li><a href="/vod/203073913.html"><div class="countrie"><span>2030</span></div></a><h2><a>执行外传</a></h2></li>
             <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝</a></h2><footer><span class="rate">9.8</span></footer></li>
             <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2><footer><span class="rate">8.8</span></footer></li>
             <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2><footer><span class="rate">8.4</span></footer></li>
@@ -3994,6 +4052,6 @@ mod tests {
         </div>"#;
         let sorted_cat = parse_nunuyy_category_html(mixed_year_html, 1);
         let ids: Vec<&str> = sorted_cat.items.iter().map(|i| i.id.as_str()).collect();
-        assert_eq!(ids, vec!["202620546", "202627840", "201957352", "200713126"]);
+        assert_eq!(ids, vec!["202620546", "202627840", "201957352", "200713126", "203073913"]);
     }
 }

@@ -181,12 +181,29 @@ class NunuyyService {
             return extractLeadingYear(item.actors) ?: extractLeadingYear(item.id) ?: 0
         }
 
-        fun sortItemsNewestFirst(items: List<NunuyyVodItem>): List<NunuyyVodItem> {
+        fun sortItemsNewestFirst(
+            items: List<NunuyyVodItem>,
+            currentYear: Int = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+        ): List<NunuyyVodItem> {
             if (items.size <= 1) return items
             return items.withIndex()
-                .sortedWith(compareByDescending<IndexedValue<NunuyyVodItem>> {
-                    extractItemYear(it.value)
-                }.thenBy { it.index })
+                .sortedWith(
+                    compareByDescending<IndexedValue<NunuyyVodItem>> {
+                        val yr = extractItemYear(it.value)
+                        when {
+                            yr in 1..currentYear -> 2
+                            yr > currentYear -> 1
+                            else -> 0
+                        }
+                    }.thenByDescending {
+                        val yr = extractItemYear(it.value)
+                        when {
+                            yr in 1..currentYear -> yr
+                            yr > currentYear -> -yr
+                            else -> 0
+                        }
+                    }.thenBy { it.index }
+                )
                 .map { it.value }
         }
 
@@ -441,9 +458,19 @@ class NunuyyService {
         page: Int = 1,
         filter: NunuyyFilterState = NunuyyFilterState()
     ): NunuyyPageResult {
-        val (code, body) = HttpClientProvider.getString(categoryUrl(typeSlug, page, filter), defaultHeaders)
+        val useCurrentYearDefault = filter.year.trim().isEmpty() && filter.sortBy.trim().isEmpty()
+        val curYearStr = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR).toString()
+        val primaryFilter = if (useCurrentYearDefault) filter.copy(year = curYearStr) else filter
+        val (code, body) = HttpClientProvider.getString(categoryUrl(typeSlug, page, primaryFilter), defaultHeaders)
         if (code != 200) throw HttpStatusException(code, "Nunuyy category HTTP $code")
-        return parseCategoryHtml(body, page)
+        var parsed = parseCategoryHtml(body, page)
+        if (useCurrentYearDefault && parsed.items.isEmpty()) {
+            val (fbCode, fbBody) = HttpClientProvider.getString(categoryUrl(typeSlug, page, filter), defaultHeaders)
+            if (fbCode == 200) {
+                parsed = parseCategoryHtml(fbBody, page)
+            }
+        }
+        return parsed
     }
 
     suspend fun search(query: String, page: Int = 1): NunuyyPageResult {

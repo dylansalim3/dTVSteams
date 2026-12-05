@@ -140,11 +140,25 @@ function extractItemYearNum(item) {
   return idMatch ? Number(idMatch[0]) : 0;
 }
 
-export function sortNunuyyItemsNewestFirst(items) {
+function yearPriorityKey(yr, currentYear) {
+  if (yr > 0 && yr <= currentYear) return [2, yr];
+  if (yr > currentYear) return [1, -yr];
+  return [0, 0];
+}
+
+export function sortNunuyyItemsNewestFirst(items, currentYear = new Date().getFullYear()) {
   if (!Array.isArray(items) || items.length <= 1) return items || [];
   return items
-    .map((item, index) => ({ item, index, yr: extractItemYearNum(item) }))
-    .sort((a, b) => (b.yr !== a.yr ? b.yr - a.yr : a.index - b.index))
+    .map((item, index) => ({
+      item,
+      index,
+      key: yearPriorityKey(extractItemYearNum(item), currentYear),
+    }))
+    .sort((a, b) => {
+      if (b.key[0] !== a.key[0]) return b.key[0] - a.key[0];
+      if (b.key[1] !== a.key[1]) return b.key[1] - a.key[1];
+      return a.index - b.index;
+    })
     .map((entry) => entry.item);
 }
 
@@ -630,17 +644,26 @@ export async function onRequestGet({ request }) {
       const year = (reqUrl.searchParams.get("year") || "").trim();
       const ob = mapSortParam(reqUrl.searchParams.get("by") || "");
 
-      const qp = new URLSearchParams();
-      if (genre) qp.set("genre", genre);
-      if (country) qp.set("country", country);
-      if (year) qp.set("year", year);
-      if (ob) qp.set("ob", ob);
-      if (page > 1) qp.set("page", String(page));
+      const buildCatUrl = (yearVal) => {
+        const qp = new URLSearchParams();
+        if (genre) qp.set("genre", genre);
+        if (country) qp.set("country", country);
+        if (yearVal) qp.set("year", yearVal);
+        if (ob) qp.set("ob", ob);
+        if (page > 1) qp.set("page", String(page));
+        const qs = qp.toString();
+        return `${NUNUYY_BASE}/type-${typeSlug}/${qs ? `?${qs}` : ""}`;
+      };
 
-      const qs = qp.toString();
-      const targetUrl = `${NUNUYY_BASE}/type-${typeSlug}/${qs ? `?${qs}` : ""}`;
-      const html = await fetchNunuyyHtml(targetUrl);
-      const result = parseNunuyyCategoryHtml(html, page);
+      const defaultYear = !year && !ob ? String(new Date().getFullYear()) : "";
+      const primaryYear = year || defaultYear;
+      let result = parseNunuyyCategoryHtml(
+        await fetchNunuyyHtml(buildCatUrl(primaryYear)),
+        page,
+      );
+      if (defaultYear && result.items.length === 0) {
+        result = parseNunuyyCategoryHtml(await fetchNunuyyHtml(buildCatUrl("")), page);
+      }
       return new Response(JSON.stringify({ ok: true, ...result }), {
         status: 200,
         headers: JSON_CORS_HEADERS,

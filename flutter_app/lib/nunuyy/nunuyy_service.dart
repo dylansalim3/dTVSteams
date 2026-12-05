@@ -103,12 +103,28 @@ class NunuyyService {
     int page = 1,
     NunuyyFilterState? filter,
   }) async {
-    final url = categoryUrl(typeSlug, page: page, filter: filter);
+    final safePage = page < 1 ? 1 : page;
+    final f = filter ?? const NunuyyFilterState();
+    final useCurrentYearDefault =
+        f.year.trim().isEmpty && f.sortBy.trim().isEmpty;
+    final primaryFilter = useCurrentYearDefault
+        ? f.copyWith(year: DateTime.now().year.toString())
+        : f;
+    final url = categoryUrl(typeSlug, page: safePage, filter: primaryFilter);
     final res = await _client.get(Uri.parse(url), headers: defaultHeaders);
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw Exception('Nunuyy category HTTP ${res.statusCode}');
     }
-    return parseCategoryHtml(res.body, currentPage: page < 1 ? 1 : page);
+    var parsed = parseCategoryHtml(res.body, currentPage: safePage);
+    if (useCurrentYearDefault && parsed.items.isEmpty) {
+      final fallbackUrl = categoryUrl(typeSlug, page: safePage, filter: f);
+      final fallbackRes =
+          await _client.get(Uri.parse(fallbackUrl), headers: defaultHeaders);
+      if (fallbackRes.statusCode >= 200 && fallbackRes.statusCode < 300) {
+        parsed = parseCategoryHtml(fallbackRes.body, currentPage: safePage);
+      }
+    }
+    return parsed;
   }
 
   Future<NunuyyPageResult> search(String query, {int page = 1}) async {
@@ -245,13 +261,25 @@ class NunuyyService {
     return 0;
   }
 
-  static List<NunuyyVodItem> sortItemsNewestFirst(List<NunuyyVodItem> items) {
+  static List<NunuyyVodItem> sortItemsNewestFirst(
+    List<NunuyyVodItem> items, {
+    int? currentYear,
+  }) {
     if (items.length <= 1) return items;
+    final cur = currentYear ?? DateTime.now().year;
+    (int, int) keyFor(NunuyyVodItem item) {
+      final yr = _extractItemYear(item.year, item.id);
+      if (yr > 0 && yr <= cur) return (2, yr);
+      if (yr > cur) return (1, -yr);
+      return (0, 0);
+    }
+
     final indexed = items.asMap().entries.toList();
     indexed.sort((a, b) {
-      final yB = _extractItemYear(b.value.year, b.value.id);
-      final yA = _extractItemYear(a.value.year, a.value.id);
-      if (yB != yA) return yB.compareTo(yA);
+      final kA = keyFor(a.value);
+      final kB = keyFor(b.value);
+      if (kB.$1 != kA.$1) return kB.$1.compareTo(kA.$1);
+      if (kB.$2 != kA.$2) return kB.$2.compareTo(kA.$2);
       return a.key.compareTo(b.key);
     });
     return indexed.map((e) => e.value).toList();

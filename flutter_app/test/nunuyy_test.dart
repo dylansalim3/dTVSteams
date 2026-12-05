@@ -138,6 +138,7 @@ void main() {
       const mixedYearHtml = '''
         <div class="lists-content">
           <ul>
+            <li><a href="/vod/203073913.html"><div class="countrie"><span>2030</span></div></a><h2><a>执行外传</a></h2></li>
             <li><a href="/vod/200713126.html"><div class="countrie"><span>2007</span></div></a><h2><a>大明王朝</a></h2></li>
             <li><a href="/vod/202620546.html"><div class="countrie"><span>2026</span></div></a><h2><a>太平年</a></h2></li>
             <li><a href="/vod/202627840.html"><div class="countrie"><span>2026</span></div></a><h2><a>生命树</a></h2></li>
@@ -146,7 +147,7 @@ void main() {
         </div>
       ''';
       final sorted = NunuyyService.parseCategoryHtml(mixedYearHtml, currentPage: 1);
-      expect(sorted.items.map((e) => e.id).toList(), ['202620546', '202627840', '201957352', '200713126']);
+      expect(sorted.items.map((e) => e.id).toList(), ['202620546', '202627840', '201957352', '200713126', '203073913']);
     });
 
     test('parses detail excluding ep_slug=other and decodes play JSON', () {
