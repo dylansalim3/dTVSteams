@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.23.0](https://github.com/dylansalim3/dTVSteams/compare/v1.22.0...v1.23.0) (2026-12-05)
+
+
+### Features
+
+* **player:** aspect ratio and screen lock open selectable pickers ([274aead](https://github.com/dylansalim3/dTVSteams/commit/274aeadba85a882c292912bac8a26967e3954e83))
+
+
+### Bug Fixes
+
+* **downloads:** improve download UX, pause/resume, HLS progress & modal state ([32596bb](https://github.com/dylansalim3/dTVSteams/commit/32596bbb489c0649905a7c00f5273e07095a526b))
+* **player:** show full show name in navbar channel selector ([e33c7ad](https://github.com/dylansalim3/dTVSteams/commit/e33c7adff6fa1efda35a15d8ff644265a6168f74))
+
 ## [1.22.0](https://github.com/dylansalim3/dTVSteams/compare/v1.21.0...v1.22.0) (2026-12-05)
 
 
