@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.31.1](https://github.com/dylansalim3/dTVSteams/compare/v1.31.0...v1.31.1) (2026-12-05)
+
+
+### Bug Fixes
+
+* **tv:** preserve D-pad focus and update download progress in-place ([9f25260](https://github.com/dylansalim3/dTVSteams/commit/9f252601bea9a8fb719bb286e3a8e87008cf3be0))
+
 ## [1.31.0](https://github.com/dylansalim3/dTVSteams/compare/v1.30.0...v1.31.0) (2026-12-05)
 
 
