@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  RiAddCircleLine,
   RiAndroidLine,
   RiAppleLine,
   RiArrowLeftLine,
@@ -9,8 +10,10 @@ import {
   RiDownloadLine,
   RiErrorWarningLine,
   RiExternalLinkLine,
+  RiGlobalLine,
   RiInformationLine,
   RiRefreshLine,
+  RiShareForwardLine,
   RiShieldCheckLine,
   RiSmartphoneLine,
   RiTv2Line,
@@ -28,7 +31,24 @@ import { cx } from "@/utils/cx";
 import { useIsDesktopViewport } from "./mediaLibrary.js";
 import { formatBytesCompact } from "./platform.js";
 
-export type PlatformSetupTab = "ios" | "android" | "desktop";
+export type PlatformSetupTab = "ios" | "android" | "desktop" | "web";
+
+/** Platform tab that matches the visitor's device (never `web`). */
+function detectDevicePlatform(): Exclude<PlatformSetupTab, "web"> {
+  if (typeof navigator === "undefined") return "ios";
+  const ua = navigator.userAgent || "";
+  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || "";
+  if (/iPhone|iPad|iPod/i.test(ua) || (platform === "macOS" && navigator.maxTouchPoints > 1)) {
+    return "ios";
+  }
+  if (/Android/i.test(ua)) {
+    return "android";
+  }
+  if (/Windows|Macintosh|Linux/i.test(ua)) {
+    return "desktop";
+  }
+  return "ios";
+}
 
 interface GithubReleaseAsset {
   name: string;
@@ -51,22 +71,6 @@ interface ResolvedReleaseAssets {
 const GITHUB_REPO = "dylansalim3/dTVSteams";
 const RELEASES_LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
-
-function detectDefaultPlatformTab(): PlatformSetupTab {
-  if (typeof navigator === "undefined") return "ios";
-  const ua = navigator.userAgent || "";
-  const platform = (navigator as Navigator & { userAgentData?: { platform?: string } }).userAgentData?.platform || "";
-  if (/iPhone|iPad|iPod/i.test(ua) || (platform === "macOS" && navigator.maxTouchPoints > 1)) {
-    return "ios";
-  }
-  if (/Android/i.test(ua)) {
-    return "android";
-  }
-  if (/Windows|Macintosh|Linux/i.test(ua)) {
-    return "desktop";
-  }
-  return "ios";
-}
 
 function classifyReleaseAssets(data: {
   tag_name?: string;
@@ -134,6 +138,14 @@ export interface AppDownloadPageProps {
   onBack: () => void;
   initialTab?: PlatformSetupTab;
   onTabChange?: (tab: PlatformSetupTab) => void;
+  /** True when already running as an installed standalone PWA. */
+  isInstalledApp?: boolean;
+  /** True when the browser can fire the native PWA install prompt (one tap). */
+  canPromptInstall?: boolean;
+  /** True on iOS Safari, which has no programmatic install (Share → Add to Home Screen). */
+  isIosManualInstall?: boolean;
+  /** Triggers the native PWA install prompt. Resolves true if the user accepted. */
+  onPromptInstall?: () => Promise<boolean>;
 }
 
 const InlineCode: React.FC<{ children: React.ReactNode }> = ({ children }) => (
@@ -146,11 +158,16 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
   onBack,
   initialTab,
   onTabChange,
+  isInstalledApp = false,
+  canPromptInstall = false,
+  isIosManualInstall = false,
+  onPromptInstall,
 }) => {
   const isDesktop = useIsDesktopViewport();
   const [activeTab, setActiveTab] = useState<PlatformSetupTab>(
-    () => initialTab ?? detectDefaultPlatformTab(),
+    () => initialTab ?? detectDevicePlatform(),
   );
+  const [installNotice, setInstallNotice] = useState<string | null>(null);
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
@@ -209,6 +226,12 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
   useEffect(() => {
     void loadLatestRelease();
   }, []);
+
+  const handleWebInstall = async () => {
+    if (!onPromptInstall) return;
+    const accepted = await onPromptInstall();
+    setInstallNotice(accepted ? "已開始安裝 dTVSteams 網頁 App" : null);
+  };
 
   const iosIpaDownloadUrl =
     release.iosUnsignedIpa?.browser_download_url ||
@@ -334,6 +357,14 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
               <RiComputerLine className="size-4 shrink-0" aria-hidden="true" />
               <span className="truncate">
                 桌面版<span className="hidden sm:inline"> (Win / Mac / Linux)</span>
+              </span>
+            </span>
+          </SegmentedControlItem>
+          <SegmentedControlItem id="web" className="min-w-0 flex-1 px-2 sm:px-2.5">
+            <span className="inline-flex min-w-0 items-center justify-center gap-1.5">
+              <RiGlobalLine className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">
+                網頁版<span className="hidden sm:inline"> (免安裝)</span>
               </span>
             </span>
           </SegmentedControlItem>
@@ -843,6 +874,156 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
               </div>
             </div>
           </section>
+        </div>
+      ) : null}
+
+      {/* Web Tab — one-tap PWA install where supported, otherwise manual steps */}
+      {activeTab === "web" ? (
+        <div className="flex flex-col gap-4">
+          <section className="rounded-3xl border border-accent-500/45 bg-background-secondary-default p-4 shadow-card sm:p-5">
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl border border-accent-500/40 bg-accent-500/15 text-[var(--color-accent-foreground)]">
+                  <RiGlobalLine className="size-6" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-title-3-semibold text-text-primary">
+                      dTVSteams 網頁 App
+                    </h2>
+                    <Chip variant="caption" color="lime">
+                      免安裝檔・免簽章
+                    </Chip>
+                  </div>
+                  <p className="mt-1 text-body-2-regular text-text-secondary">
+                    直接使用瀏覽器觀看，或加入主畫面後像 App 一樣全螢幕開啟。不必下載 APK / IPA，也不會遇到 7 天重簽問題。
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex w-full shrink-0 flex-col items-stretch gap-2 sm:w-auto">
+                {isInstalledApp ? (
+                  <Button variant="primary" size="small" onClick={onBack} className="w-full sm:w-auto">
+                    已在 App 模式，立即觀看
+                  </Button>
+                ) : canPromptInstall ? (
+                  <Button
+                    variant="primary"
+                    size="small"
+                    leadingIcon={RiDownloadCloud2Line}
+                    onClick={() => void handleWebInstall()}
+                    className="w-full sm:w-auto"
+                  >
+                    一鍵安裝網頁 App
+                  </Button>
+                ) : (
+                  <Button variant="secondary" size="small" onClick={onBack} className="w-full sm:w-auto">
+                    立即在瀏覽器觀看
+                  </Button>
+                )}
+                {installNotice ? (
+                  <div
+                    role="status"
+                    className="flex items-center gap-1.5 text-caption-1-regular text-text-secondary"
+                  >
+                    <RiCheckLine className="size-4 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                    <span>{installNotice}</span>
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          </section>
+
+          {isInstalledApp ? (
+            <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-4 text-caption-1-regular text-text-secondary">
+              您正在使用已安裝的網頁 App，可直接從主畫面或桌面捷徑開啟，享有全螢幕與離線瀏覽。
+            </div>
+          ) : canPromptInstall ? (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+                <div className="flex items-center gap-2 text-body-2-medium font-semibold text-text-primary">
+                  <RiShieldCheckLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                  <span>一鍵安裝（本裝置支援）</span>
+                </div>
+                <p className="mt-2 text-caption-1-regular text-text-secondary">
+                  點上方「一鍵安裝網頁 App」，瀏覽器會跳出安裝提示，確認後即加入桌面或主畫面。之後可像原生 App 一樣全螢幕開啟。
+                </p>
+              </div>
+              <div className="rounded-2xl border border-separator-border bg-background-secondary-default p-3.5">
+                <div className="flex items-center gap-2 text-body-2-medium font-semibold text-text-primary">
+                  <RiGlobalLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                  <span>網頁 App 的優點</span>
+                </div>
+                <ul className="mt-2 space-y-1 text-caption-1-regular text-text-secondary">
+                  <li className="flex items-start gap-1.5">
+                    <RiCheckLine className="mt-0.5 size-4 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                    <span>免簽章、免重簽，版本自動更新</span>
+                  </li>
+                  <li className="flex items-start gap-1.5">
+                    <RiCheckLine className="mt-0.5 size-4 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                    <span>支援 4 大影視來源與跨平台觀看</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          ) : isIosManualInstall ? (
+            <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+              <div className="flex items-center gap-2">
+                <RiAppleLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                <h3 className="text-headline-medium text-text-primary">
+                  iPhone / iPad 需手動加入主畫面
+                </h3>
+              </div>
+              <p className="mt-1 text-caption-1-regular text-text-secondary">
+                Safari 無法一鍵安裝，請依下列步驟加入主畫面，即可像 App 一樣使用（免每 7 天重簽）。
+              </p>
+              <ol className="mt-3 space-y-2.5">
+                <li className="flex items-start gap-2.5 rounded-xl border border-separator-border bg-background-primary-default p-3 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-background-tertiary-default text-caption-1-semibold text-text-primary">
+                    1
+                  </span>
+                  <span className="flex-1">
+                    使用 <b>Safari</b> 開啟本網站（請勿使用 App 內建瀏覽器）。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-xl border border-separator-border bg-background-primary-default p-3 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-background-tertiary-default text-caption-1-semibold text-text-primary">
+                    2
+                  </span>
+                  <span className="flex-1">
+                    點擊底部工具列的 <b>分享</b> 按鈕{" "}
+                    <RiShareForwardLine className="inline size-4 align-text-bottom" aria-hidden="true" />
+                    。
+                  </span>
+                </li>
+                <li className="flex items-start gap-2.5 rounded-xl border border-separator-border bg-background-primary-default p-3 text-body-2-regular text-text-primary">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-background-tertiary-default text-caption-1-semibold text-text-primary">
+                    3
+                  </span>
+                  <span className="flex-1">
+                    往下捲動並選擇{" "}
+                    <b>
+                      加入主畫面{" "}
+                      <RiAddCircleLine className="inline size-4 align-text-bottom" aria-hidden="true" />
+                    </b>
+                    ，再點右上角「新增」即可。
+                  </span>
+                </li>
+              </ol>
+            </section>
+          ) : (
+            <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-4 sm:p-5">
+              <div className="flex items-center gap-2">
+                <RiInformationLine className="size-5 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                <h3 className="text-headline-medium text-text-primary">
+                  此瀏覽器不支援一鍵安裝
+                </h3>
+              </div>
+              <p className="mt-1 text-caption-1-regular text-text-secondary">
+                請改用 Chrome 或 Edge（Android / 桌面）開啟本網站即可一鍵安裝；iPhone / iPad 請使用 Safari 的「分享 → 加入主畫面」。您也可以直接點上方「立即在瀏覽器觀看」。
+              </p>
+            </section>
+          )}
         </div>
       ) : null}
     </main>
