@@ -1931,11 +1931,10 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     render(<App />);
 
-    // 全局搜索 button is visible and enabled by default
-    const globalBtn = screen.getByRole("button", { name: /全局搜索/ });
-    expect(globalBtn.getAttribute("aria-pressed")).toBe("true");
+    // Top search bar should NOT render the standalone 全局搜索 button
+    expect(screen.queryByRole("button", { name: /全局搜索/ })).toBeNull();
 
-    // Clicking/focusing the search field reveals the on/off switch and slower-speed indication
+    // Clicking/focusing the search field reveals the on/off switch (enabled by default) and slower-speed indication
     const searchInput = screen.getByRole("searchbox");
     fireEvent.focus(searchInput);
     const switchBtn = screen.getByRole("switch", { name: "切換全局搜索" });

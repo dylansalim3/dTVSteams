@@ -41,7 +41,6 @@ import {
   writeGlobalSearchEnabled,
 } from "./globalSearch.js";
 import {
-  GlobalSearchButton,
   GlobalSearchResultsSection,
   GlobalSearchSwitchRow,
 } from "./GlobalSearchControls.js";
@@ -559,7 +558,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
     readGlobalSearchEnabled(),
   );
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
-  const searchBarContainerRef = useRef<HTMLDivElement | null>(null);
   const globalSearchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -2387,7 +2385,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         <>
           {/* Search + Recent History + Global Search Switch */}
           <div
-            ref={searchBarContainerRef}
             className="flex flex-col gap-2"
             onFocus={() => setIsSearchFocused(true)}
             onKeyDown={(e) => {
@@ -2396,8 +2393,8 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               }
             }}
           >
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="min-w-[180px] flex-1">
+            <div className="flex items-center gap-2">
+              <div className="min-w-0 flex-1">
                 <SearchField
                   aria-label={`搜尋${portalName}影片、演員或導演`}
                   placeholder={`搜尋${portalName}影劇、港劇、演員...`}
@@ -2419,22 +2416,6 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               >
                 搜尋
               </Button>
-              <GlobalSearchButton
-                enabled={isGlobalSearchEnabled}
-                onClick={() => {
-                  if (!isGlobalSearchEnabled) {
-                    handleToggleGlobalSearch(true);
-                  }
-                  const clean = searchInput.trim() || activeSearchQuery.trim();
-                  if (clean) {
-                    handleExecuteSearch(clean);
-                  } else {
-                    setIsSearchFocused(true);
-                    const inputEl = searchBarContainerRef.current?.querySelector("input");
-                    inputEl?.focus();
-                  }
-                }}
-              />
             </div>
 
             {isSearchFocused ? (

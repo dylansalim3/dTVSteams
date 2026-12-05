@@ -88,7 +88,6 @@ import {
   writeGlobalSearchEnabled,
 } from "./globalSearch.js";
 import {
-  GlobalSearchButton,
   GlobalSearchResultsSection,
   GlobalSearchSwitchRow,
 } from "./GlobalSearchControls.js";
@@ -490,7 +489,6 @@ function AppRouterInner() {
     readGlobalSearchEnabled(),
   );
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
-  const tvSearchBoxRef = useRef<HTMLDivElement | null>(null);
   const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -2249,7 +2247,6 @@ function AppRouterInner() {
             <>
               {/* BoardUI SearchField + Global Search + Search History & Hot Tags + Year/Sort Filters (Flutter parity) */}
               <div
-                ref={tvSearchBoxRef}
                 className="flex flex-col gap-2"
                 onFocus={() => setIsSearchPanelOpen(true)}
                 onKeyDown={(e) => {
@@ -2259,37 +2256,16 @@ function AppRouterInner() {
                   }
                 }}
               >
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="min-w-[180px] flex-1">
-                    <SearchField
-                      aria-label="搜尋集數、日期或地點"
-                      placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
-                      shape="rounded"
-                      size="medium"
-                      value={searchQuery}
-                      onChange={(val) => {
-                        navigateTvState({ q: val, page: 1 }, { replace: true });
-                      }}
-                    />
-                  </div>
-                  <GlobalSearchButton
-                    enabled={isGlobalSearchEnabled}
-                    onClick={() => {
-                      if (!isGlobalSearchEnabled) {
-                        handleToggleTvGlobalSearch(true);
-                      }
-                      const clean = searchQuery.trim();
-                      if (clean) {
-                        recordSearchHistory(clean);
-                        setIsSearchPanelOpen(false);
-                      } else {
-                        setIsSearchPanelOpen(true);
-                        const inputEl = tvSearchBoxRef.current?.querySelector("input");
-                        inputEl?.focus();
-                      }
-                    }}
-                  />
-                </div>
+                <SearchField
+                  aria-label="搜尋集數、日期或地點"
+                  placeholder="搜尋集數、日期 (如 2026-11-08) 或地點 (台北、宜蘭)..."
+                  shape="rounded"
+                  size="medium"
+                  value={searchQuery}
+                  onChange={(val) => {
+                    navigateTvState({ q: val, page: 1 }, { replace: true });
+                  }}
+                />
 
                 {isSearchPanelOpen ? (
                   <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-secondary-default p-3 shadow-card">

@@ -5,43 +5,6 @@ import { Spinner } from "@/components/base/spinner/spinner";
 import { cx } from "@/utils/cx";
 import { GlobalSearchResultItem, GlobalSearchSourceGroup, GlobalSearchSourceId } from "./globalSearch.js";
 
-interface GlobalSearchButtonProps {
-  enabled: boolean;
-  onClick: () => void;
-}
-
-export const GlobalSearchButton: React.FC<GlobalSearchButtonProps> = ({
-  enabled,
-  onClick,
-}) => (
-  <button
-    type="button"
-    aria-pressed={enabled}
-    title="全局搜索（搜尋全部片源，速度較慢）"
-    onClick={onClick}
-    className={cx(
-      "inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-2lg border px-2.5 text-caption-1-semibold transition-colors",
-      "outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-      enabled
-        ? "border-accent-500/60 bg-accent-500/15 text-[var(--color-accent-foreground)] hover:bg-accent-500/20"
-        : "border-separator-border bg-background-secondary-default text-text-secondary hover:border-border-button-hover hover:text-text-primary",
-    )}
-  >
-    <RiGlobalLine className="size-4 shrink-0" aria-hidden="true" />
-    <span>全局搜索</span>
-    <span
-      className={cx(
-        "rounded-full px-1.5 py-0.5 text-[10px] font-bold leading-none",
-        enabled
-          ? "bg-accent-500 text-[var(--color-text-on-accent)]"
-          : "bg-background-tertiary-default text-text-tertiary",
-      )}
-    >
-      {enabled ? "開" : "關"}
-    </span>
-  </button>
-);
-
 interface GlobalSearchSwitchRowProps {
   enabled: boolean;
   onToggle: (next: boolean) => void;
