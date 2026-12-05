@@ -582,6 +582,27 @@ export function collectUnifiedHistory(
   return result;
 }
 
+/**
+ * Collapses history entries to one row per (source show item): every watched
+ * part of the same episodeId is merged into its most-recent record. Different
+ * sources stay separate (so the source badge remains meaningful). Output is
+ * sorted by latest watch time, newest first.
+ */
+export function latestHistoryPerShowGrouped(
+  history: UnifiedHistoryEntry[],
+): UnifiedHistoryEntry[] {
+  const sorted = [...history].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const seen = new Set<string>();
+  const result: UnifiedHistoryEntry[] = [];
+  for (const rec of sorted) {
+    const key = `${rec.source}::${rec.episodeId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(rec);
+  }
+  return result;
+}
+
 export interface DownloadedShowGroup {
   episodeId: string;
   source: MediaSourceKind;

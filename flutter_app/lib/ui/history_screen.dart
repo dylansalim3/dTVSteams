@@ -259,9 +259,6 @@ class HistoryBody extends StatefulWidget {
 
 class _HistoryBodyState extends State<HistoryBody> {
   final PlaybackHistoryManager _historyManager = PlaybackHistoryManager();
-  final Map<MediaSourceKind, bool> _expandedSources = {
-    for (final source in MediaSourceKind.values) source: true,
-  };
 
   @override
   void initState() {
@@ -302,7 +299,7 @@ class _HistoryBodyState extends State<HistoryBody> {
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final records = _historyManager.allRecordsSorted
+    final records = _historyManager.latestPerShowGrouped
         .where((r) => HistoryBody.matchesShowFilter(r, widget.showIdFilter))
         .toList();
     return records.isEmpty ? _buildEmptyState() : _buildHistoryList(records);
@@ -381,43 +378,21 @@ class _HistoryBodyState extends State<HistoryBody> {
   }
 
   Widget _buildHistoryList(List<PlaybackRecord> records) {
-    final groupedBySource = <MediaSourceKind, List<PlaybackRecord>>{
-      for (final source in MediaSourceKind.values) source: <PlaybackRecord>[],
-    };
-    for (final rec in records) {
-      final source = detectMediaSource(
-        showId: rec.episode?.showId ?? '',
-        episodeId: rec.episodeId,
-        showName: rec.effectiveShowName,
-        url: rec.episode?.url ?? '',
-      );
-      groupedBySource[source]!.add(rec);
-    }
-    for (final source in MediaSourceKind.values) {
-      groupedBySource[source]!.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
-    }
-
-    final activeSources = MediaSourceKind.values
-        .where((source) => groupedBySource[source]!.isNotEmpty)
-        .toList();
-
+    // Already one row per show item (grouped per source) and sorted newest
+    // first by [PlaybackHistoryManager.latestPerShowGrouped]; each row carries
+    // a source badge via MediaLibraryRow.sourceLabel.
     return ListView.builder(
       padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: activeSources.length,
-      itemBuilder: (context, sectionIndex) {
-        final source = activeSources[sectionIndex];
-        final bucket = groupedBySource[source]!;
-        return MediaSourceSection(
-          source: source,
-          itemCount: bucket.length,
-          expanded: _expandedSources[source] ?? true,
-          onToggle: () => setState(() {
-            _expandedSources[source] = !(_expandedSources[source] ?? true);
-          }),
-          children: [
-            for (final record in bucket) _buildHistoryCard(record, source),
-          ],
+      itemCount: records.length,
+      itemBuilder: (context, index) {
+        final record = records[index];
+        final source = detectMediaSource(
+          showId: record.episode?.showId ?? '',
+          episodeId: record.episodeId,
+          showName: record.effectiveShowName,
+          url: record.episode?.url ?? '',
         );
+        return _buildHistoryCard(record, source);
       },
     );
   }
@@ -480,10 +455,8 @@ class _HistoryBodyState extends State<HistoryBody> {
       },
       child: MediaLibraryRow(
         title: displayTitle,
-        sourceLabel: null,
-        sourceShowId: source == MediaSourceKind.tv && detectedShowId.isNotEmpty
-            ? detectedShowId
-            : null,
+        sourceLabel: source != MediaSourceKind.tv ? source.label : null,
+        sourceShowId: detectedShowId.isNotEmpty ? detectedShowId : null,
         metaTrailing: _formatRelativeDate(record.updatedAt),
         subtitle:
             '${record.partLabel} | ${record.positionFormatted} / ${record.durationFormatted} ($progressPct%)',

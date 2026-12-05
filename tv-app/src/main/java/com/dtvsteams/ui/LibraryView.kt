@@ -118,7 +118,7 @@ class LibraryView(
         var focusTarget: View? = null
         val tabs = listOf(
             "♥ 我的收藏 (${FavoritesManager.count()})",
-            "🕒 觀看紀錄 (${PlaybackHistoryManager.allRecordsSorted().size})",
+            "🕒 觀看紀錄 (${PlaybackHistoryManager.latestPerShowGrouped().size})",
             "⬇ 離線下載 (${DownloadManager.completedCount()})"
         )
         tabs.forEachIndexed { idx, label ->
@@ -631,34 +631,32 @@ class LibraryView(
         })
 
         var headerFocus: View? = null
-        val grouped = records.groupBy {
-            UiHelpers.detectMediaSource(it.episode?.showId.orEmpty(), it.episodeId, it.effectiveShowName, it.episode?.url.orEmpty())
-        }
-        for (src in MediaSourceKind.entries) {
-            val list = grouped[src] ?: continue
-            val header = addCollapsibleSection(src, list.size) {
-                for (rec in list) {
-                    val ep = rec.episode ?: CatalogEpisode(
-                        id = rec.episodeId,
-                        title = rec.effectiveTitle,
-                        date = "",
-                        url = rec.episodeId,
-                        showName = rec.effectiveShowName,
-                        poster = rec.effectiveThumbnail
-                    )
-                    val pct = (rec.progress * 100).toInt()
-                    val sub = "${rec.effectiveShowName} · ${rec.partLabel} · ${rec.positionFormatted} / ${rec.durationFormatted} ($pct%)"
-                    addEpisodeRow(
-                        ep = ep,
-                        src = src,
-                        subtitle = sub,
-                        trailingBtnText = "移除",
-                        overridePartIdx = rec.partIndex,
-                        onTrailingClick = { PlaybackHistoryManager.clearRecord(rec.episodeId, rec.partLabel) }
-                    )
-                }
+        // One row per show item (merged across parts), different sources kept
+        // separate, ordered by latest watch time (newest first) — a flat list,
+        // each row badged with its source.
+        for (rec in PlaybackHistoryManager.latestPerShowGrouped()) {
+            val src = UiHelpers.detectMediaSource(rec.episode?.showId.orEmpty(), rec.episodeId, rec.effectiveShowName, rec.episode?.url.orEmpty())
+            val ep = rec.episode ?: CatalogEpisode(
+                id = rec.episodeId,
+                title = rec.effectiveTitle,
+                date = "",
+                url = rec.episodeId,
+                showName = rec.effectiveShowName,
+                poster = rec.effectiveThumbnail
+            )
+            val pct = (rec.progress * 100).toInt()
+            val sub = "${rec.partLabel} · ${rec.positionFormatted} / ${rec.durationFormatted} ($pct%)"
+            addEpisodeRow(
+                ep = ep,
+                src = src,
+                subtitle = sub,
+                trailingBtnText = "移除",
+                overridePartIdx = rec.partIndex,
+                onTrailingClick = { PlaybackHistoryManager.clearRecord(rec.episodeId, rec.partLabel) }
+            )
+            if (focusSectionSource == src && headerFocus == null) {
+                headerFocus = bodyContainer.getChildAt(bodyContainer.childCount - 1)
             }
-            if (focusSectionSource == src) headerFocus = header
         }
         return headerFocus
     }
@@ -702,9 +700,12 @@ class LibraryView(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val showLabel = ep.showName.ifEmpty { ShowChannels.getShowName(ep.showId) }
-        if (src == MediaSourceKind.TV && showLabel.isNotEmpty()) {
+        // Badge showing where the item is from: TV show name, or the portal
+        // source label for non-TV sources (so merged rows still indicate source).
+        val sourceBadge = if (src == MediaSourceKind.TV) showLabel else showLabel.ifEmpty { src.label }
+        if (sourceBadge.isNotEmpty()) {
             col.addView(TextView(activity).apply {
-                text = showLabel
+                text = sourceBadge
                 textSize = 11f
                 setTypeface(null, Typeface.BOLD)
                 setTextColor(t.accentForeground)

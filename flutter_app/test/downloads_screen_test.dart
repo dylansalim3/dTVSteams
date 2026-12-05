@@ -921,14 +921,15 @@ void main() {
         isTrue,
       );
 
-      // Switch to History tab -> collapsible 酷播 header & newest record first
+      // Switch to History tab -> flat merged list (no section headers), newest
+      // record first, each row badged with its source.
       await tester.tap(find.text('觀看紀錄').last);
       await tester.pumpAndSettle();
-      expect(find.byType(MediaSourceSection), findsOneWidget);
-      expect(find.text('酷播'), findsOneWidget);
+      expect(find.byType(MediaSourceSection), findsNothing);
       final histRows = tester.widgetList<MediaLibraryRow>(find.byType(MediaLibraryRow)).toList();
       expect(histRows.length, 2);
-      expect(histRows.every((r) => r.sourceLabel == null), isTrue);
+      // Every history row carries a source badge.
+      expect(histRows.every((r) => r.sourceLabel == '酷播'), isTrue);
       expect(histRows.first.title, '最新紀錄');
       expect(histRows.last.title, '較早紀錄');
     });

@@ -890,7 +890,7 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
     final favoritesCount = _favoritesManager.favoriteEpisodes
         .where((ep) => FavoritesBody.matchesShowFilter(ep, showScope))
         .length;
-    final historyRecords = _historyManager.allRecordsSorted
+    final historyRecords = _historyManager.latestPerShowGrouped
         .where((r) => HistoryBody.matchesShowFilter(r, showScope))
         .toList();
 

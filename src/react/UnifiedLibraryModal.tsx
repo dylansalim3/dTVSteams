@@ -38,6 +38,7 @@ import {
   formatMediaClock,
   formatRelativeHistoryDate,
   groupDownloadsByShow,
+  latestHistoryPerShowGrouped,
   stripSourcePrefixFromTitle,
   useIsDesktopViewport,
 } from "./mediaLibrary.js";
@@ -221,7 +222,18 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
     showName?: string;
     title?: string;
   }) => {
-    if (opts.source !== "tv") return null;
+    if (opts.source !== "tv") {
+      // Non-TV (portal) sources: show the source badge so merged history rows
+      // still indicate where the item came from.
+      const meta = MEDIA_SOURCE_META[opts.source];
+      if (!meta) return null;
+      return (
+        <div className="mb-0.5 inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--color-accent-foreground)]">
+          <span className="shrink-0">{meta.emoji}</span>
+          <span className="truncate">{meta.label}</span>
+        </div>
+      );
+    }
     const ch = detectShowChannel({
       id: opts.id,
       showId: opts.showId,
@@ -1176,14 +1188,12 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
   };
 
   const renderHistoryTab = () => {
-    const bySource = new Map<MediaSourceKind, UnifiedHistoryEntry[]>();
-    for (const s of MEDIA_SOURCE_ORDER) bySource.set(s, []);
-    for (const rec of history) {
-      bySource.get(rec.source)?.push(rec);
-    }
-    const nonEmpty = MEDIA_SOURCE_ORDER.filter((s) => (bySource.get(s)?.length || 0) > 0);
+    // One row per show item (merged across parts), different sources kept
+    // separate, sorted by latest watch time (newest first). The source badge is
+    // rendered per row by renderHistoryItem.
+    const merged = latestHistoryPerShowGrouped(history);
 
-    if (nonEmpty.length === 0) {
+    if (merged.length === 0) {
       return (
         <p className="py-12 text-center text-body-2-regular text-text-secondary">
           尚無觀看紀錄，開始播放後將自動儲存進度。
@@ -1216,22 +1226,15 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
           </Button>
         </div>
 
-        {nonEmpty.map((source) => {
-          const bucket = bySource.get(source)!;
-          return renderCollapsibleSection(
-            source,
-            bucket.length,
-            <div
-              className={cx(
-                isDesktop
-                  ? "grid grid-cols-2 gap-3 lg:grid-cols-3"
-                  : "flex flex-col gap-2",
-              )}
-            >
-              {bucket.map((rec) => renderHistoryItem(rec))}
-            </div>,
-          );
-        })}
+        <div
+          className={cx(
+            isDesktop
+              ? "grid grid-cols-2 gap-3 lg:grid-cols-3"
+              : "flex flex-col gap-2",
+          )}
+        >
+          {merged.map((rec) => renderHistoryItem(rec))}
+        </div>
       </div>
     );
   };
@@ -1288,7 +1291,7 @@ export const UnifiedLibraryModal: React.FC<UnifiedLibraryModalProps> = ({
               我的收藏 ({favorites.length})
             </SegmentedControlItem>
             <SegmentedControlItem id="history" className="flex-1">
-              觀看紀錄 ({history.length})
+              觀看紀錄 ({latestHistoryPerShowGrouped(history).length})
             </SegmentedControlItem>
             {desktopRuntime ? (
               <SegmentedControlItem id="downloads" className="flex-1">

@@ -140,6 +140,20 @@ object PlaybackHistoryManager {
         return map.values.toList()
     }
 
+    /**
+     * One record per show item (merged across watched parts), keeping different
+     * sources separate, ordered by latest watch time (newest first).
+     */
+    @Synchronized
+    fun latestPerShowGrouped(): List<PlaybackRecord> {
+        val seen = HashSet<String>()
+        val result = mutableListOf<PlaybackRecord>()
+        for (rec in allRecordsSorted()) {
+            if (seen.add(rec.episodeId)) result.add(rec)
+        }
+        return result
+    }
+
     @Synchronized
     fun getRecord(episodeId: String, partLabel: String): PlaybackRecord? {
         val key = buildKey(episodeId, partLabel)

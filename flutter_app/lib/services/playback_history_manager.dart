@@ -129,6 +129,20 @@ class PlaybackHistoryManager extends ChangeNotifier {
     return map.values.toList();
   }
 
+  /// One entry per (source show, episodeId): merges every watched part of the
+  /// same show item into its most-recent record, keeping different sources
+  /// separate. Sorted by latest watch time, newest first.
+  List<PlaybackRecord> get latestPerShowGrouped {
+    final seen = <String>{};
+    final result = <PlaybackRecord>[];
+    // allRecordsSorted is already newest-first, so the first record per group
+    // is the most recent one for that show item.
+    for (final rec in allRecordsSorted) {
+      if (seen.add(rec.episodeId)) result.add(rec);
+    }
+    return result;
+  }
+
   String _buildKey(String episodeId, String partLabel) {
     final normPart = partLabel.toLowerCase().replaceAll(' ', '');
     return '${episodeId.trim()}_$normPart';

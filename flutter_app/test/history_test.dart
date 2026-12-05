@@ -157,7 +157,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('電視節目'), findsOneWidget);
+      expect(find.text('電視節目'), findsNothing); // no section headers anymore
       expect(find.text('2026-11-21 苗栗關卡激鬥'), findsOneWidget);
       expect(find.text('綜藝玩很大'), findsNothing);
       expect(find.textContaining('Part 1 | 05:00 / 10:00 (50%)'), findsOneWidget);
@@ -237,9 +237,68 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('獨播庫'), findsOneWidget); // collapsible section header
+      expect(find.text('獨播庫'), findsOneWidget); // source badge on the row
       expect(find.text('繁花'), findsOneWidget);
       expect(find.text('獨播庫 繁花'), findsNothing);
+    });
+
+    testWidgets('Merges multiple watched parts of the same show into one row, newest first',
+        (WidgetTester tester) async {
+      final base = DateTime(2026, 12, 1, 12, 0);
+      // Same show item (episodeId), two parts watched at different times.
+      historyManager.addRecordForTesting(PlaybackRecord(
+        episodeId: 'dbku_151696',
+        partLabel: '第1集',
+        partIndex: 0,
+        positionMs: 60000,
+        durationMs: 600000,
+        updatedAt: base,
+        episodeTitle: '獨播庫 繁花',
+        showName: '獨播庫',
+      ));
+      historyManager.addRecordForTesting(PlaybackRecord(
+        episodeId: 'dbku_151696',
+        partLabel: '第2集',
+        partIndex: 1,
+        positionMs: 120000,
+        durationMs: 600000,
+        updatedAt: base.add(const Duration(hours: 1)),
+        episodeTitle: '獨播庫 繁花',
+        showName: '獨播庫',
+      ));
+      // A different show watched most recently.
+      historyManager.addRecordForTesting(PlaybackRecord(
+        episodeId: 'kubb_key_999',
+        partLabel: 'Part 1',
+        partIndex: 0,
+        positionMs: 30000,
+        durationMs: 600000,
+        updatedAt: base.add(const Duration(hours: 2)),
+        episodeTitle: '酷播 新劇',
+        showName: '酷播',
+      ));
+
+      await tester.pumpWidget(
+        const MaterialApp(
+          home: HistoryScreen(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // One row for the two-part show (not two), plus one for the other show.
+      expect(find.text('繁花'), findsOneWidget);
+      // The merged row shows the most-recently-watched part (第2集).
+      expect(find.textContaining('第2集'), findsOneWidget);
+      expect(find.textContaining('第1集'), findsNothing);
+
+      // Sorted by latest watch: 酷播 新劇 (base+2h) appears above 繁花 (base+1h).
+      final dramaY = tester.getTopLeft(find.text('繁花')).dy;
+      final newShowY = tester.getTopLeft(find.text('新劇')).dy;
+      expect(newShowY, lessThan(dramaY));
+
+      // Sourced badges present per row.
+      expect(find.text('獨播庫'), findsOneWidget);
+      expect(find.text('酷播'), findsOneWidget);
     });
   });
 }

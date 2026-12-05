@@ -496,7 +496,9 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));
-    expect(screen.getByText("電視節目")).toBeTruthy();
+    // No per-source section headers anymore; history is one flat, merged list
+    // with a per-row source badge.
+    expect(screen.queryByText("電視節目")).toBeNull();
     expect(screen.getByText(/昨天 \d\d:\d\d/)).toBeTruthy();
     expect(screen.getAllByText(STALE_EPISODE.title).length).toBeGreaterThanOrEqual(1);
 
