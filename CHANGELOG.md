@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.30.0](https://github.com/dylansalim3/dTVSteams/compare/v1.29.1...v1.30.0) (2026-12-05)
+
+
+### Features
+
+* add global search across apps and Wi-Fi Send to TV casting ([8619f91](https://github.com/dylansalim3/dTVSteams/commit/8619f919ff766d5ee15d118aeca3e4ab72d4279c))
+
 ## [1.29.1](https://github.com/dylansalim3/dTVSteams/compare/v1.29.0...v1.29.1) (2026-12-05)
 
 
