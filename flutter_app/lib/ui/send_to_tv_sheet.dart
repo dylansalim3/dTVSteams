@@ -37,6 +37,7 @@ class _SendToTvSheetContent extends StatefulWidget {
 
 class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   final TextEditingController _hostController = TextEditingController();
+  final TextEditingController _pairCodeController = TextEditingController();
   List<TvCastTarget> _targets = [];
   bool _isScanning = true;
   bool _isSending = false;
@@ -52,10 +53,17 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   @override
   void dispose() {
     _hostController.dispose();
+    _pairCodeController.dispose();
     super.dispose();
   }
 
   Future<void> _initTargets() async {
+    final savedCode = await widget.senderService.loadSavedPairingCode();
+    if (mounted && savedCode.isNotEmpty && _pairCodeController.text.isEmpty) {
+      setState(() {
+        _pairCodeController.text = savedCode;
+      });
+    }
     final saved = await widget.senderService.loadSavedTargets();
     if (mounted && saved.isNotEmpty) {
       setState(() {
@@ -127,6 +135,45 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
       return;
     }
     await _sendToTarget(target);
+  }
+
+  Future<void> _sendViaPairingCode() async {
+    final code = TvCastSenderService.normalizePairingCode(_pairCodeController.text);
+    if (code == null) {
+      setState(() {
+        _isError = true;
+        _statusMessage = '請輸入 4 至 8 位電視配對碼（例如 A8K2MP）';
+      });
+      return;
+    }
+    setState(() {
+      _isSending = true;
+      _statusMessage = '正在透過配對碼 $code 推播到電視...';
+      _isError = false;
+    });
+    final err = await widget.senderService.sendViaPairingCode(code, widget.payload);
+    if (!mounted) return;
+    if (err == null) {
+      setState(() {
+        _isSending = false;
+        _isError = false;
+        _statusMessage = '已透過配對碼 $code 推播到電視！';
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已透過配對碼 $code 推播：${widget.payload.title.isNotEmpty ? widget.payload.title : widget.payload.id}',
+          ),
+        ),
+      );
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _isSending = false;
+        _isError = true;
+        _statusMessage = err;
+      });
+    }
   }
 
   @override
@@ -266,7 +313,49 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                 ),
               const SizedBox(height: AppSpacing.md),
               Text(
-                '手動輸入電視接收網址或 IP',
+                '電視配對碼推播（推薦 Samsung TV / 瀏覽器）',
+                style: AppType.caption1Semibold.copyWith(color: AppColors.textSecondary),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('send_to_tv_pair_code_input'),
+                      controller: _pairCodeController,
+                      style: AppType.body2Medium,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: InputDecoration(
+                        hintText: '輸入 6 位電視配對碼（例如 A8K2MP）',
+                        hintStyle: AppType.caption1Regular.copyWith(color: AppColors.textTertiary),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                        filled: true,
+                        fillColor: AppColors.surfacePrimary,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.control),
+                          borderSide: BorderSide(color: AppColors.borderSubtle),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  ElevatedButton(
+                    key: const Key('send_to_tv_pair_send_btn'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppColors.accent,
+                      foregroundColor: AppColors.onAccent,
+                      minimumSize: const Size(76, 42),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
+                    ),
+                    onPressed: _isSending ? null : _sendViaPairingCode,
+                    child: const Text('推播'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.md),
+              Text(
+                '手動輸入同 Wi-Fi 電視接收網址或 IP',
                 style: AppType.caption1Semibold.copyWith(color: AppColors.textSecondary),
               ),
               const SizedBox(height: AppSpacing.xs),

@@ -5,14 +5,23 @@ import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/re
 import {
   SendToTvModal,
   TV_CAST_STORAGE_KEY,
+  TV_PAIR_CODE_STORAGE_KEY,
+  TvPairReceiverModal,
   buildCanonicalTvCastUrl,
   buildTvCastOpenPageUrl,
   normalizeTvCastBaseUrl,
+  normalizeTvPairCode,
 } from "../src/react/SendToTvModal.js";
+import {
+  clearMemoryCastStoreForTest,
+  onRequest as tvCastRelayOnRequest,
+// @ts-expect-error Untyped Cloudflare Pages JS module
+} from "../functions/api/tv-cast.js";
 
-describe("SendToTvModal & TV Cast helpers", () => {
+describe("SendToTvModal, TvPairReceiverModal & Cloudflare tv-cast relay", () => {
   beforeEach(() => {
     localStorage.clear();
+    clearMemoryCastStoreForTest();
     Object.defineProperty(navigator, "clipboard", {
       configurable: true,
       value: { writeText: vi.fn().mockResolvedValue(undefined) },
@@ -24,10 +33,13 @@ describe("SendToTvModal & TV Cast helpers", () => {
     vi.restoreAllMocks();
   });
 
-  it("normalizes TV IP addresses and appends default port 8788", () => {
+  it("normalizes TV IP addresses and pairing codes cleanly", () => {
     expect(normalizeTvCastBaseUrl("192.168.1.50")).toBe("http://192.168.1.50:8788");
     expect(normalizeTvCastBaseUrl("http://10.0.0.12:9090/")).toBe("http://10.0.0.12:9090");
     expect(normalizeTvCastBaseUrl("   ")).toBeNull();
+
+    expect(normalizeTvPairCode(" ab-2c9d ")).toBe("AB2C9D");
+    expect(normalizeTvPairCode("abc")).toBeNull();
   });
 
   it("builds canonical URLs for both VOD portals and TV episodes", () => {
@@ -65,8 +77,12 @@ describe("SendToTvModal & TV Cast helpers", () => {
     expect(url).toContain(`title=${encodeURIComponent("慶餘年")}`);
   });
 
-  it("allows copying canonical link, opening TV page, and posting /cast", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 });
+  it("allows sending via Pairing Code AND local Wi-Fi IP, plus copying canonical link", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, code: "A8K2MP", seq: 1 }),
+    });
     vi.stubGlobal("fetch", fetchMock);
     const onNotice = vi.fn();
 
@@ -83,12 +99,24 @@ describe("SendToTvModal & TV Cast helpers", () => {
       />,
     );
 
-    expect(screen.getByText("傳送到電視 (同 Wi-Fi 直連)")).toBeTruthy();
+    expect(screen.getByText("傳送到電視 (Send to TV)")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "複製連結" }));
     await waitFor(() => {
       expect(navigator.clipboard.writeText).toHaveBeenCalledTimes(1);
     });
+
+    const pairInput = screen.getByPlaceholderText("例如：A8K2MP");
+    fireEvent.change(pairInput, { target: { value: "a8k2mp" } });
+    fireEvent.click(screen.getByRole("button", { name: /配對碼傳送/ }));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        expect.stringContaining("/api/tv-cast"),
+        expect.objectContaining({ method: "POST" }),
+      );
+    });
+    expect(localStorage.getItem(TV_PAIR_CODE_STORAGE_KEY)).toBe("A8K2MP");
 
     const ipInput = screen.getByPlaceholderText("例如：192.168.1.50 或 192.168.1.50:8788");
     fireEvent.change(ipInput, { target: { value: "192.168.1.55" } });
@@ -105,5 +133,74 @@ describe("SendToTvModal & TV Cast helpers", () => {
     });
     expect(localStorage.getItem(TV_CAST_STORAGE_KEY)).toBe("http://192.168.1.55:8788");
     expect(onNotice).toHaveBeenCalledWith("已傳送到電視");
+  });
+
+  it("renders TvPairReceiverModal with code, toggle, and rotate callbacks", () => {
+    const onToggle = vi.fn();
+    const onRotate = vi.fn();
+    render(
+      <TvPairReceiverModal
+        open={true}
+        onClose={() => {}}
+        pairCode="K7M4XP"
+        isListening={true}
+        onToggleListening={onToggle}
+        onRotateCode={onRotate}
+      />,
+    );
+
+    expect(screen.getByText("K7M4XP")).toBeTruthy();
+    fireEvent.click(screen.getByRole("switch", { name: "切換背景接收手機推播" }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "換新配對碼" }));
+    expect(onRotate).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles register, send, poll, and ack lifecycle in functions/api/tv-cast.js", async () => {
+    const regReq = new Request("https://dtvsteams.pages.dev/api/tv-cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "register" }),
+    });
+    const regRes = await tvCastRelayOnRequest({ request: regReq, env: {} });
+    const regJson = await regRes.json();
+    expect(regJson.ok).toBe(true);
+    expect(regJson.code).toMatch(/^[A-Z0-9]{6}$/);
+
+    const sendReq = new Request("https://dtvsteams.pages.dev/api/tv-cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        action: "send",
+        code: regJson.code,
+        payload: { source: "kubb", id: "k888", title: "慶餘年" },
+      }),
+    });
+    const sendRes = await tvCastRelayOnRequest({ request: sendReq, env: {} });
+    const sendJson = await sendRes.json();
+    expect(sendJson.ok).toBe(true);
+    expect(sendJson.seq).toBeGreaterThan(0);
+
+    const pollRes = await tvCastRelayOnRequest({
+      request: new Request(`https://dtvsteams.pages.dev/api/tv-cast?code=${regJson.code}&after=0`),
+      env: {},
+    });
+    const pollJson = await pollRes.json();
+    expect(pollJson.item?.source).toBe("kubb");
+    expect(pollJson.item?.id).toBe("k888");
+
+    const ackReq = new Request("https://dtvsteams.pages.dev/api/tv-cast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "ack", code: regJson.code, seq: sendJson.seq }),
+    });
+    await tvCastRelayOnRequest({ request: ackReq, env: {} });
+
+    const afterAckRes = await tvCastRelayOnRequest({
+      request: new Request(`https://dtvsteams.pages.dev/api/tv-cast?code=${regJson.code}&after=0`),
+      env: {},
+    });
+    const afterAckJson = await afterAckRes.json();
+    expect(afterAckJson.item).toBeNull();
   });
 });

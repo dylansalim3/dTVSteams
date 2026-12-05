@@ -163,7 +163,17 @@ import {
   formatSpeedCompact,
   isTauri,
 } from "./platform.js";
-import { SendToTvModal, SendToTvPayload } from "./SendToTvModal.js";
+import {
+  SendToTvModal,
+  SendToTvPayload,
+  TV_CLOUD_RECEIVER_ENABLED_KEY,
+  TV_OWN_PAIR_CODE_STORAGE_KEY,
+  TV_PAIR_CODE_STORAGE_KEY,
+  TvPairReceiverModal,
+  detectIsTizenRuntime,
+  normalizeTvPairCode,
+  resolveTvCastRelayEndpoint,
+} from "./SendToTvModal.js";
 import {
   EpisodeItem,
   EpisodePart,
@@ -493,6 +503,157 @@ function AppRouterInner() {
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
   const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
   const [sendToTvTarget, setSendToTvTarget] = useState<SendToTvPayload | null>(null);
+  const [isTvPairModalOpen, setIsTvPairModalOpen] = useState(false);
+  const [isRotatingPairCode, setIsRotatingPairCode] = useState(false);
+  const [ownPairCode, setOwnPairCode] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(TV_OWN_PAIR_CODE_STORAGE_KEY) || "";
+    } catch {
+      return "";
+    }
+  });
+  const [isCloudReceiverEnabled, setIsCloudReceiverEnabled] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(TV_CLOUD_RECEIVER_ENABLED_KEY);
+      if (saved === "1") return true;
+      if (saved === "0") return false;
+      return detectIsTizenRuntime();
+    } catch {
+      return false;
+    }
+  });
+  const lastHandledCastSeqRef = useRef<number>(0);
+
+  // Detect Samsung Tizen session & ?cast_code=XXXXXX QR pairing link
+  useEffect(() => {
+    try {
+      const sp = new URLSearchParams(routerLocation.search);
+      if (sp.get("tizen") === "1") {
+        window.sessionStorage?.setItem("dtv_tizen_runtime", "1");
+        if (window.localStorage.getItem(TV_CLOUD_RECEIVER_ENABLED_KEY) == null) {
+          window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
+          setIsCloudReceiverEnabled(true);
+        }
+      }
+      const qrCode = normalizeTvPairCode(sp.get("cast_code") || "");
+      if (qrCode) {
+        window.localStorage.setItem(TV_PAIR_CODE_STORAGE_KEY, qrCode);
+        setStatusMessage(`已綁定電視配對碼 ${qrCode}，點擊任意影片的「傳送到電視」即可推播。`);
+        sp.delete("cast_code");
+        const nextQs = sp.toString();
+        navigate(`${routerLocation.pathname}${nextQs ? `?${nextQs}` : ""}`, {
+          replace: true,
+        });
+      }
+    } catch {
+      // Ignore query/storage errors.
+    }
+  }, [routerLocation.pathname, routerLocation.search, navigate]);
+
+  const registerCloudPairCode = async (preferredCode = "") => {
+    setIsRotatingPairCode(true);
+    try {
+      const res = await fetch(resolveTvCastRelayEndpoint(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          action: "register",
+          code: preferredCode || undefined,
+        }),
+      });
+      if (!res.ok) return;
+      const data = (await res.json()) as { ok?: boolean; code?: string };
+      const registered = normalizeTvPairCode(data?.code || "");
+      if (registered) {
+        setOwnPairCode(registered);
+        try {
+          window.localStorage.setItem(TV_OWN_PAIR_CODE_STORAGE_KEY, registered);
+        } catch {
+          // Ignore storage error.
+        }
+      }
+    } catch {
+      // Ignore network errors while offline.
+    } finally {
+      setIsRotatingPairCode(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!isCloudReceiverEnabled && !isTvPairModalOpen) return;
+    if (ownPairCode) return;
+    void registerCloudPairCode("");
+  }, [isCloudReceiverEnabled, isTvPairModalOpen, ownPairCode]);
+
+  useEffect(() => {
+    if (!isCloudReceiverEnabled || !ownPairCode) return;
+    let cancelled = false;
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(
+          `${resolveTvCastRelayEndpoint()}?code=${encodeURIComponent(ownPairCode)}&after=${lastHandledCastSeqRef.current}`,
+          { cache: "no-store" },
+        );
+        if (!res.ok || cancelled) return;
+        const data = (await res.json()) as {
+          ok?: boolean;
+          item?: {
+            source?: string;
+            id?: string;
+            title?: string;
+            showId?: string;
+            partIndex?: number;
+            groupIdx?: number;
+            epIdx?: number;
+            line?: string;
+            seq?: number;
+          } | null;
+        };
+        const item = data?.item;
+        const seq = Number(item?.seq || 0);
+        if (!item || !item.id || seq <= lastHandledCastSeqRef.current) return;
+        lastHandledCastSeqRef.current = seq;
+
+        void fetch(resolveTvCastRelayEndpoint(), {
+          method: "POST",
+          headers: { "Content-Type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ action: "ack", code: ownPairCode, seq }),
+        }).catch(() => {});
+
+        setIsTvPairModalOpen(false);
+        setIsChannelModalOpen(false);
+        setIsSearchPanelOpen(false);
+        const src = String(item.source || "").toLowerCase();
+        if (src === "tv") {
+          const chId =
+            item.showId ||
+            detectShowChannel({ id: item.id, title: item.title || item.id, url: item.id }).id;
+          setUserTriggeredPlay(true);
+          navigate(buildTvWatchPath(chId, item.id, item.partIndex || 0));
+        } else if (isPortalMode(src)) {
+          navigate(
+            buildPortalDetailPath(src, item.id, {
+              groupIdx: item.groupIdx,
+              epIdx: item.epIdx,
+              line: item.line,
+            }),
+          );
+        }
+        setStatusMessage(`已接收手機推播：${item.title || item.id}`);
+      } catch {
+        // Ignore transient network errors while polling.
+      }
+    };
+    void poll();
+    const timer = window.setInterval(() => {
+      void poll();
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [isCloudReceiverEnabled, ownPairCode, navigate]);
 
   useEffect(() => {
     const onChange = (evt: Event) => {
@@ -1115,12 +1276,13 @@ function AppRouterInner() {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" || e.keyCode === 10009 || e.keyCode === 461) {
         setIsChannelModalOpen(false);
         setDownloadTargetEp(null);
         setIsSearchPanelOpen(false);
         setConfirmDialog(null);
         setIsSleepTimerModalOpen(false);
+        setIsTvPairModalOpen(false);
         if (isLibraryModalOpen || isDesktopSettingsOpen) {
           navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
         } else if (isTheaterOpen) {
@@ -1993,6 +2155,25 @@ function AppRouterInner() {
 
               {!desktopRuntime ? (
                 <>
+                  <IconButton
+                    size="small"
+                    icon={RiTv2Line}
+                    aria-label="電視配對接收 (Samsung / 網頁電視)"
+                    title={
+                      isCloudReceiverEnabled && ownPairCode
+                        ? `電視配對中 (${ownPairCode})`
+                        : "電視配對接收 (Samsung / 網頁電視)"
+                    }
+                    onClick={() => {
+                      setIsCloudReceiverEnabled(true);
+                      try {
+                        window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
+                      } catch {
+                        // Ignore storage errors.
+                      }
+                      setIsTvPairModalOpen(true);
+                    }}
+                  />
                   {isDesktop ? (
                     <Button
                       variant="secondary"
@@ -3478,6 +3659,17 @@ function AppRouterInner() {
           sleepRemainingSeconds={sleepRemainingSeconds}
           onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
           onOpenDownloadCenter={openDownloadCenterPage}
+          tvPairCode={ownPairCode}
+          isTvCloudReceiverListening={isCloudReceiverEnabled}
+          onOpenTvPairReceiver={() => {
+            setIsCloudReceiverEnabled(true);
+            try {
+              window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
+            } catch {
+              // Ignore storage errors.
+            }
+            setIsTvPairModalOpen(true);
+          }}
         />
 
         <SendToTvModal
@@ -3485,6 +3677,26 @@ function AppRouterInner() {
           onClose={() => setSendToTvTarget(null)}
           payload={sendToTvTarget}
           onNotice={setStatusMessage}
+        />
+
+        <TvPairReceiverModal
+          open={isTvPairModalOpen}
+          onClose={() => setIsTvPairModalOpen(false)}
+          pairCode={ownPairCode}
+          isListening={isCloudReceiverEnabled}
+          isRotating={isRotatingPairCode}
+          onToggleListening={() => {
+            const next = !isCloudReceiverEnabled;
+            setIsCloudReceiverEnabled(next);
+            try {
+              window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, next ? "1" : "0");
+            } catch {
+              // Ignore storage errors.
+            }
+          }}
+          onRotateCode={() => {
+            void registerCloudPairCode("");
+          }}
         />
       </div>
     </DirectionProvider>

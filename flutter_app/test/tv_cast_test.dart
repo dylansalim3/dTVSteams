@@ -118,6 +118,40 @@ void main() {
       expect(decoded['source'], 'girigiri');
       expect(decoded['id'], 'g99');
     });
+
+    test('TvCastSenderService sendViaPairingCode posts to Cloudflare relay', () async {
+      String? relayUrl;
+      String? relayBody;
+      final mockClient = MockClient((req) async {
+        relayUrl = req.url.toString();
+        relayBody = req.body;
+        return http.Response(
+          jsonEncode({'ok': true, 'code': 'A8K2MP', 'seq': 10}),
+          200,
+          headers: const {'content-type': 'application/json; charset=utf-8'},
+        );
+      });
+
+      final sender = TvCastSenderService(httpClient: mockClient);
+      expect(TvCastSenderService.normalizePairingCode(' ab-8k2m '), 'AB8K2M');
+      expect(TvCastSenderService.normalizePairingCode('12'), isNull);
+
+      final err = await sender.sendViaPairingCode(
+        'a8k2mp',
+        const TvCastPayload(
+          source: GlobalSearchSourceId.duboku,
+          id: 'd77',
+          title: '繁花',
+        ),
+      );
+      expect(err, isNull);
+      expect(relayUrl, TvCastSenderService.cloudRelayUrl);
+      final decoded = jsonDecode(relayBody!) as Map<String, dynamic>;
+      expect(decoded['action'], 'send');
+      expect(decoded['code'], 'A8K2MP');
+      expect(decoded['payload']['source'], 'duboku');
+      expect(decoded['payload']['id'], 'd77');
+    });
   });
 
   group('TvCastReceiverService Loopback HTTP Tests', () {

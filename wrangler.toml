@@ -2,5 +2,9 @@ name = "dtvsteams"
 compatibility_date = "2026-11-15"
 pages_build_output_dir = "./dist"
 
+[[kv_namespaces]]
+binding = "DTV_CAST_KV"
+id = "73360ab21f1b459480b07ce7835c7495"
+
 # Deployment Configuration for Cloudflare Pages
 # Run 'npm run deploy' to deploy the unified web app + edge functions

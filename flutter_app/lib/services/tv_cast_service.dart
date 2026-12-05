@@ -568,6 +568,77 @@ class TvCastSenderService {
       if (ownsClient) activeClient.close();
     }
   }
+
+  static const String cloudRelayUrl = 'https://dtvsteams.pages.dev/api/tv-cast';
+  static String _memorySavedPairingCode = '';
+
+  static String? normalizePairingCode(String raw) {
+    final cleaned = raw.trim().toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+    if (cleaned.length < 4 || cleaned.length > 8) return null;
+    return cleaned;
+  }
+
+  Future<String> loadSavedPairingCode() async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/tv_cast_pairing_code.txt');
+      if (await file.exists()) {
+        final raw = (await file.readAsString()).trim();
+        final normalized = normalizePairingCode(raw);
+        if (normalized != null) {
+          _memorySavedPairingCode = normalized;
+          return normalized;
+        }
+      }
+    } catch (_) {}
+    return _memorySavedPairingCode;
+  }
+
+  Future<void> savePairingCode(String code) async {
+    final normalized = normalizePairingCode(code);
+    if (normalized == null) return;
+    _memorySavedPairingCode = normalized;
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final file = File('${dir.path}/tv_cast_pairing_code.txt');
+      await file.writeAsString(normalized);
+    } catch (_) {}
+  }
+
+  Future<String?> sendViaPairingCode(String rawCode, TvCastPayload payload) async {
+    final code = normalizePairingCode(rawCode);
+    if (code == null) {
+      return '請輸入 4 至 8 位電視配對碼（於 Samsung TV 或電視瀏覽器點「電視配對」取得）';
+    }
+    final client = httpClient;
+    final ownsClient = client == null;
+    final activeClient = client ?? http.Client();
+    try {
+      final res = await activeClient
+          .post(
+            Uri.parse(cloudRelayUrl),
+            headers: const {'Content-Type': 'application/json; charset=utf-8'},
+            body: jsonEncode({
+              'action': 'send',
+              'code': code,
+              'payload': payload.toJson(),
+            }),
+          )
+          .timeout(const Duration(seconds: 6));
+      if (res.statusCode == 200) {
+        final decoded = jsonDecode(res.body);
+        if (decoded is Map<String, dynamic> && decoded['ok'] == true) {
+          await savePairingCode(code);
+          return null;
+        }
+      }
+      return '雲端配對傳送失敗 (HTTP ${res.statusCode})';
+    } catch (e) {
+      return '無法連線配對中繼服務：$e';
+    } finally {
+      if (ownsClient) activeClient.close();
+    }
+  }
 }
 
 class TvCastReceiverService {

@@ -1622,7 +1622,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
   useEffect(() => {
     if (!selectedDetail) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if ((e.key !== "Escape" && e.keyCode !== 10009 && e.keyCode !== 461) || e.defaultPrevented) {
+        return;
+      }
       if (isBatchDownloadOpen || isDeleteSheetOpen || isFilterModalOpen || isPageJumpOpen) return;
       const target = e.target as HTMLElement | null;
       if (

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<widget xmlns="http://www.w3.org/ns/widgets"
+        xmlns:tizen="http://tizen.org/ns/widgets"
+        id="http://dtvsteams.pages.dev/tizen"
+        version="1.0.0"
+        viewmodes="maximized">
+  <tizen:application id="dtvSteams0.TVApp"
+                      package="dtvSteams0"
+                      required_version="5.0"
+                      launch_mode="single" />
+  <content src="https://dtvsteams.pages.dev/?tizen=1" />
+  <tizen:allow-navigation>https://dtvsteams.pages.dev https://*.dtvsteams.pages.dev *</tizen:allow-navigation>
+  <access origin="*" subdomains="true" />
+  <feature name="http://tizen.org/feature/screen.size.all" />
+  <tizen:privilege name="http://tizen.org/privilege/internet" />
+  <icon src="icon.png" />
+  <name>dTVSteams</name>
+  <tizen:profile name="tv" />
+  <tizen:setting screen-orientation="landscape"
+                 context-menu="disable"
+                 background-support="disable"
+                 encryption="disable"
+                 install-location="auto"
+                 hwkey-event="enable" />
+</widget>

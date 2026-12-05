@@ -15,6 +15,7 @@ import {
   RiRestartLine,
   RiSunLine,
   RiTimerLine,
+  RiTv2Line,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
 import { CloseButton } from "@/components/base/buttons/close-button";
@@ -58,6 +59,9 @@ export interface DesktopSettingsModalProps {
   sleepRemainingSeconds?: number;
   onOpenSleepTimer?: () => void;
   onOpenDownloadCenter?: () => void;
+  onOpenTvPairReceiver?: () => void;
+  tvPairCode?: string;
+  isTvCloudReceiverListening?: boolean;
   isDesktopRuntime?: boolean;
 }
 
@@ -74,6 +78,9 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   sleepRemainingSeconds = 0,
   onOpenSleepTimer,
   onOpenDownloadCenter,
+  onOpenTvPairReceiver,
+  tvPairCode = "",
+  isTvCloudReceiverListening = false,
   isDesktopRuntime = true,
 }) => {
   const [storageInfo, setStorageInfo] = useState<DesktopStorageInfo | null>(null);
@@ -407,6 +414,43 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                             : sleepTimerMode === "endOfEpisode"
                               ? "倒數中：播完整集停止"
                               : `倒數中：${formatPlayerClock(sleepRemainingSeconds)}`}
+                      </div>
+                    </div>
+                  </div>
+                  <RiArrowRightSLine className="size-4 text-text-tertiary" aria-hidden="true" />
+                </button>
+              </>
+            ) : null}
+
+            {onOpenTvPairReceiver ? (
+              <>
+                <Divider />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenTvPairReceiver();
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-start transition-colors hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <RiTv2Line
+                      className={cx(
+                        "size-4.5",
+                        isTvCloudReceiverListening
+                          ? "text-[var(--color-accent-foreground)]"
+                          : "text-text-secondary",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <div className="text-body-2-medium text-text-primary">
+                        電視配對接收（Samsung TV / 瀏覽器）
+                      </div>
+                      <div className="text-caption-1-regular tabular-nums text-text-secondary">
+                        {isTvCloudReceiverListening && tvPairCode
+                          ? `接收中 · 配對碼 ${tvPairCode}`
+                          : "產生配對碼與 QR Code 接收手機推播"}
                       </div>
                     </div>
                   </div>
