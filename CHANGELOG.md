@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.26.0](https://github.com/dylansalim3/dTVSteams/compare/v1.25.0...v1.26.0) (2026-12-05)
+
+
+### Features
+
+* **sources:** add GiriGiriLove, Kazumi, and XifanACG across Web, Desktop, Flutter, and TV ([60ae5a0](https://github.com/dylansalim3/dTVSteams/commit/60ae5a070d27ecf418d6df493beca608ab9f9a00))
+
+
+### Bug Fixes
+
+* **xiaobao:** match myui-vodlist__bd so 猜你喜欢 related items render on detail pages ([2050cb7](https://github.com/dylansalim3/dTVSteams/commit/2050cb76a276c323cb8169439ecd6c65afe14d15))
+
 ## [1.25.0](https://github.com/dylansalim3/dTVSteams/compare/v1.24.0...v1.25.0) (2026-12-05)
 
 
