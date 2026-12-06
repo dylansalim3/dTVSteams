@@ -197,7 +197,7 @@ void main() {
       expect(tester.getSize(find.byType(TripleCircleDownloadButton)), equals(const Size(44, 44)));
 
       // Every action button's painted circular background must use the smaller
-      // 36x36 visual circle (matching TripleCircleDownloadButton), not 44x44.
+      // 30x30 visual circle (matching TripleCircleDownloadButton's 30px ring).
       Size visualCircleSize(Finder actionFinder) {
         final circleFinder = find.descendant(
           of: actionFinder,
@@ -213,11 +213,11 @@ void main() {
         return tester.getSize(circleFinder);
       }
 
-      expect(visualCircleSize(find.byTooltip('播放節目')), equals(const Size(36, 36)));
-      expect(visualCircleSize(find.byTooltip('加入收藏')), equals(const Size(36, 36)));
-      expect(visualCircleSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(36, 36)));
-      expect(visualCircleSize(find.byTooltip('分享連結')), equals(const Size(36, 36)));
-      expect(visualCircleSize(find.byType(TripleCircleDownloadButton)), equals(const Size(36, 36)));
+      expect(visualCircleSize(find.byTooltip('播放節目')), equals(const Size(30, 30)));
+      expect(visualCircleSize(find.byTooltip('加入收藏')), equals(const Size(30, 30)));
+      expect(visualCircleSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(30, 30)));
+      expect(visualCircleSize(find.byTooltip('分享連結')), equals(const Size(30, 30)));
+      expect(visualCircleSize(find.byType(TripleCircleDownloadButton)), equals(const Size(30, 30)));
     });
   });
 

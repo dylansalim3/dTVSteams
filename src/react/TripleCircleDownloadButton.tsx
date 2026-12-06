@@ -49,7 +49,7 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
   const anyPaused = partStates.some((s) => s.status === "paused");
   const anyFailed = partStates.some((s) => s.status === "failed");
 
-  const radius = 16;
+  const radius = 14;
   const circumference = 2 * Math.PI * radius;
   const gap = totalParts > 1 ? 3 : 0;
   const slotLen = Math.max(4, circumference / totalParts - gap);
@@ -71,12 +71,12 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
       type="button"
       aria-label={label}
       title={`${label}（共 ${totalParts} 個分段）`}
-      className="relative flex size-10 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+      className="relative flex size-9 cursor-pointer items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
       onClick={onClick}
     >
       <span
         className={cx(
-          "relative flex size-9 items-center justify-center rounded-full bg-background-tertiary-default transition-colors",
+          "relative flex size-8 items-center justify-center rounded-full bg-background-tertiary-default transition-colors",
           allCompleted
             ? "text-[var(--color-accent-foreground)]"
             : anyFailed
@@ -86,8 +86,8 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
       >
         {(allCompleted || anyCompleted || anyActive || anyPaused || anyFailed) && (
           <svg
-            viewBox="0 0 36 36"
-            className="pointer-events-none absolute inset-0 size-9 -rotate-90"
+            viewBox="0 0 32 32"
+            className="pointer-events-none absolute inset-0 size-8 -rotate-90"
             aria-hidden="true"
           >
             {partStates.map((st, idx) => {
@@ -97,8 +97,8 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
               return (
                 <g key={idx}>
                   <circle
-                    cx="18"
-                    cy="18"
+                    cx="16"
+                    cy="16"
                     r={radius}
                     fill="none"
                     stroke={trackColor}
@@ -110,8 +110,8 @@ export const TripleCircleDownloadButton: React.FC<TripleCircleDownloadButtonProp
                   />
                   {st.progress > 0 && (
                     <circle
-                      cx="18"
-                      cy="18"
+                      cx="16"
+                      cy="16"
                       r={radius}
                       fill="none"
                       stroke="currentColor"

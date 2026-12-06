@@ -250,9 +250,9 @@ abstract final class AppDurations {
 
 /// Component-level tokens for episode and history list cards.
 abstract final class AppCardTokens {
-  static const double actionVisualSize = 36.0;
+  static const double actionVisualSize = 30.0;
   static const double actionHitSize = 44.0;
-  static const double actionIconSize = 18.0;
+  static const double actionIconSize = 16.0;
 }
 
 /// Shared Android/iOS system chrome helpers so exiting fullscreen playback

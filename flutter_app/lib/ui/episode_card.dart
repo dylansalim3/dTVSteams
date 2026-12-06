@@ -1136,7 +1136,7 @@ class YouTubeEpisodeCard extends StatelessWidget {
                               child: Icon(
                                 onDetailTapped != null ? Icons.movie_outlined : Icons.play_arrow,
                                 color: downloadedParts > 0 ? AppColors.success : AppColors.accent,
-                                size: 20,
+                                size: 17,
                               ),
                             ),
                           ),
