@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.2](https://github.com/dylansalim3/dTVSteams/compare/v1.33.1...v1.33.2) (2026-12-06)
+
+
+### Bug Fixes
+
+* **ui:** match card action button circles to smaller download size ([1c5a539](https://github.com/dylansalim3/dTVSteams/commit/1c5a5394b74bf3f87a2400328f1882339cf62339))
+
 ## [1.33.1](https://github.com/dylansalim3/dTVSteams/compare/v1.33.0...v1.33.1) (2026-12-06)
 
 
