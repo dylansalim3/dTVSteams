@@ -99,8 +99,8 @@ void main() {
     });
   });
 
-  group('YouTubeEpisodeCard Action Button Tests (Share Removed)', () {
-    testWidgets('does not render share button in download or feed view', (WidgetTester tester) async {
+  group('YouTubeEpisodeCard Action Button Tests', () {
+    testWidgets('renders share link button in download and feed view', (WidgetTester tester) async {
       final ep = CatalogEpisode(
         id: 'ep1',
         title: '【綜藝玩很大】第450集 嘉義 經典大對決',
@@ -134,8 +134,8 @@ void main() {
         ),
       );
 
-      expect(find.byTooltip('分享此集影片'), findsNothing);
-      expect(find.byIcon(Icons.share_outlined), findsNothing);
+      expect(find.byTooltip('分享連結'), findsNWidgets(2));
+      expect(find.byIcon(Icons.share_rounded), findsNWidgets(2));
       expect(find.byTooltip('刪除此集離線檔案'), findsOneWidget);
     });
 
@@ -167,15 +167,18 @@ void main() {
       final playCenter = tester.getCenter(find.byTooltip('播放節目'));
       final favCenter = tester.getCenter(find.byTooltip('加入收藏'));
       final deleteCenter = tester.getCenter(find.byTooltip('刪除此集離線檔案'));
+      final shareCenter = tester.getCenter(find.byTooltip('分享連結'));
       final downloadCenter = tester.getCenter(find.byType(TripleCircleDownloadButton));
 
       expect(favCenter.dy, equals(downloadCenter.dy));
       expect(deleteCenter.dy, equals(downloadCenter.dy));
+      expect(shareCenter.dy, equals(downloadCenter.dy));
       expect(playCenter.dy, equals(downloadCenter.dy));
 
       expect(tester.getSize(find.byTooltip('播放節目')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('加入收藏')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(44, 44)));
+      expect(tester.getSize(find.byTooltip('分享連結')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byType(TripleCircleDownloadButton)), equals(const Size(44, 44)));
     });
   });

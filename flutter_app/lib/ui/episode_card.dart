@@ -12,6 +12,7 @@ import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'player_screen.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import 'show_channel_icon.dart';
 import 'tv_focus.dart';
 
@@ -1414,6 +1415,12 @@ class YouTubeEpisodeCard extends StatelessWidget {
                 episode: episode,
                 downloadManager: downloadManager,
                 onTap: () => showDownloadSelectionSheet(context, episode, downloadManager),
+              ),
+              _buildCardActionButton(
+                icon: Icons.share_rounded,
+                color: AppColors.textSecondary,
+                tooltip: '分享連結',
+                onPressed: () => showShareDialog(context, episode),
               ),
               _buildCardActionButton(
                 icon: Icons.cast_rounded,

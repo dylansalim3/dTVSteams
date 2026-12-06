@@ -1,0 +1,33 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <activity
+            android:name=".MainActivity">
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" />
+                <data android:scheme="http" />
+                <data android:host="dtvsteams.pages.dev" />
+                <data android:path="/" />
+                <data android:pathPrefix="/shows" />
+                <data android:pathPrefix="/duboku" />
+                <data android:pathPrefix="/kubb" />
+                <data android:pathPrefix="/xiaobao" />
+                <data android:pathPrefix="/nunuyy" />
+                <data android:pathPrefix="/huarenok" />
+                <data android:pathPrefix="/kkys20" />
+                <data android:pathPrefix="/girigiri" />
+                <data android:pathPrefix="/kazumi" />
+                <data android:pathPrefix="/xifanacg" />
+                <data android:pathPrefix="/library" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="dtvsteams" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

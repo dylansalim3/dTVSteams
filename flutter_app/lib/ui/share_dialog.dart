@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import '../catalog/parser.dart';
 import '../catalog/show_channel.dart';
+import '../services/global_search_service.dart';
 import '../services/share_service.dart';
 import '../services/tv_cast_service.dart';
 import 'app_tokens.dart';
@@ -16,12 +17,14 @@ class ShareDialog extends StatefulWidget {
   final CatalogEpisode episode;
   final int partIndex;
   final String? localFilePath;
+  final TvCastPayload? castPayload;
 
   const ShareDialog({
     super.key,
     required this.episode,
     this.partIndex = 0,
     this.localFilePath,
+    this.castPayload,
   });
 
   @override
@@ -38,19 +41,23 @@ class _ShareDialogState extends State<ShareDialog> {
     super.dispose();
   }
 
-  String get shareUrl {
-    final ep = widget.episode;
-    final partNum = widget.partIndex + 1;
-    final epId = Uri.encodeComponent(ep.id);
-    if (partNum > 1) {
-      return 'https://dtvsteams.pages.dev/?ep=$epId&part=$partNum';
-    }
-    return 'https://dtvsteams.pages.dev/?ep=$epId';
-  }
+  TvCastPayload get effectivePayload =>
+      widget.castPayload ??
+      TvCastPayload.fromCatalogEpisode(
+        widget.episode,
+        partIndex: widget.partIndex,
+      );
+
+  String get shareUrl => effectivePayload.buildWebUrl();
 
   String get partLabel {
     if (widget.partIndex < widget.episode.parts.length) {
       return widget.episode.parts[widget.partIndex].label;
+    }
+    if (widget.castPayload != null &&
+        widget.castPayload!.source != GlobalSearchSourceId.tv &&
+        widget.partIndex == 0) {
+      return '';
     }
     return 'Part ${widget.partIndex + 1}';
   }
@@ -72,7 +79,8 @@ class _ShareDialogState extends State<ShareDialog> {
 
   void _shareLink() {
     final ep = widget.episode;
-    final shareTitle = '【${ep.title}】($partLabel)';
+    final suffix = partLabel.isNotEmpty ? ' ($partLabel)' : '';
+    final shareTitle = '【${ep.title}】$suffix';
     ShareService.shareText('$shareTitle\n$shareUrl', title: shareTitle);
   }
 
@@ -92,13 +100,19 @@ class _ShareDialogState extends State<ShareDialog> {
   Widget build(BuildContext context) {
     AppColors.watch(context);
     final ep = widget.episode;
-    final showId = ep.showId.isNotEmpty
-        ? ep.showId
-        : CatalogParser.detectShowId('${ep.title} ${ep.id}');
-    final showName = ep.showName.isNotEmpty
-        ? ep.showName
-        : ShowChannels.getShowName(showId);
-    final showEmoji = ShowChannels.getEmoji(showId);
+    final p = effectivePayload;
+    final isPortal = p.source != GlobalSearchSourceId.tv;
+    final showId = isPortal
+        ? p.source.id
+        : (ep.showId.isNotEmpty
+            ? ep.showId
+            : CatalogParser.detectShowId('${ep.title} ${ep.id}'));
+    final showName = isPortal
+        ? p.source.label
+        : (ep.showName.isNotEmpty
+            ? ep.showName
+            : ShowChannels.getShowName(showId));
+    final showEmoji = isPortal ? p.source.emoji : ShowChannels.getEmoji(showId);
     final hasLocalFile = widget.localFilePath != null && File(widget.localFilePath!).existsSync();
 
     return Dialog(
@@ -146,7 +160,7 @@ class _ShareDialogState extends State<ShareDialog> {
                               const SizedBox(width: 5),
                               Flexible(
                                 child: Text(
-                                  '$showName · $partLabel',
+                                  partLabel.isNotEmpty ? '$showName · $partLabel' : showName,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
@@ -196,7 +210,7 @@ class _ShareDialogState extends State<ShareDialog> {
               ),
               const SizedBox(height: AppSpacing.md - 2),
               Text(
-                '使用手機相機或平板掃描 QR Code 即刻線上開播',
+                '掃描 QR Code 或開啟連結即可在網頁播放；已安裝手機 App 將直接進入 App',
                 textAlign: TextAlign.center,
                 style: AppType.caption2Medium.copyWith(color: AppColors.textSecondary),
               ),
@@ -284,10 +298,7 @@ class _ShareDialogState extends State<ShareDialog> {
                         ),
                       ),
                       onPressed: () {
-                        final payload = TvCastPayload.fromCatalogEpisode(
-                          widget.episode,
-                          partIndex: widget.partIndex,
-                        );
+                        final payload = effectivePayload;
                         Navigator.of(context).pop();
                         showSendToTvSheet(context, payload);
                       },
@@ -346,6 +357,32 @@ void showShareDialog(
       episode: episode,
       partIndex: partIndex,
       localFilePath: localFilePath,
+    ),
+  );
+}
+
+/// Helper function to display the Share Dialog for a VOD portal / cast payload
+void showSharePayloadDialog(
+  BuildContext context,
+  TvCastPayload payload, {
+  String? localFilePath,
+}) {
+  final ep = CatalogEpisode(
+    id: payload.id,
+    title: payload.title.isNotEmpty ? payload.title : payload.source.label,
+    date: '',
+    url: payload.detailUrl.isNotEmpty ? payload.detailUrl : payload.id,
+    showId: payload.source.id,
+    showName: payload.source.label,
+    poster: payload.posterUrl,
+  );
+  showDialog(
+    context: context,
+    builder: (ctx) => ShareDialog(
+      episode: ep,
+      partIndex: payload.partIndex,
+      localFilePath: localFilePath,
+      castPayload: payload,
     ),
   );
 }

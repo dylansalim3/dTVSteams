@@ -26,6 +26,7 @@ import 'app_tokens.dart';
 import 'downloads_screen.dart';
 import 'history_screen.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import 'sleep_timer_sheet.dart';
 import 'tv_focus.dart';
 
@@ -3629,6 +3630,34 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                                 size: 22,
                                               ),
                                         onPressed: _triggerDownloadCurrentPart,
+                                      ),
+
+                                      // Share Link Button in OSD
+                                      TvFocusableIconButton(
+                                        tooltip: '分享連結',
+                                        size: 40,
+                                        icon: const Icon(Icons.share_rounded, color: Colors.white, size: 22),
+                                        onPressed: () {
+                                          if (_isExiting || !_isRouteCurrent) return;
+                                          final partLabel = (_currentPartIndex >= 0 &&
+                                                  _currentPartIndex < _currentEpisode.parts.length)
+                                              ? _currentEpisode.parts[_currentPartIndex].label
+                                              : '';
+                                          final localFile = partLabel.isNotEmpty
+                                              ? _downloadManager.getLocalFile(
+                                                  _currentEpisode.id,
+                                                  partLabel,
+                                                  showId: _currentEpisode.showId,
+                                                  title: _currentEpisode.title,
+                                                )
+                                              : null;
+                                          showShareDialog(
+                                            context,
+                                            _currentEpisode,
+                                            partIndex: _currentPartIndex,
+                                            localFilePath: localFile?.path,
+                                          );
+                                        },
                                       ),
 
                                       // Send to TV Button in OSD

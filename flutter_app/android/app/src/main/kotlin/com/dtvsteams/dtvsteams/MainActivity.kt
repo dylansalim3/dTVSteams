@@ -41,6 +41,7 @@ class MainActivity : FlutterActivity() {
     private val STORAGE_CHANNEL = "com.dtvsteams.dtvsteams/storage"
     private val SHARE_CHANNEL = "com.dtvsteams.dtvsteams/share"
     private val DOWNLOAD_CHANNEL = "com.dtvsteams.dtvsteams/background_download"
+    private val DEEPLINK_CHANNEL = "com.dtvsteams.dtvsteams/deeplink"
     private val REQUEST_CODE_PICK_DIR = 3001
     private val ACTION_PIP_CONTROL = "com.dtvsteams.dtvsteams.ACTION_PIP_CONTROL"
     private val EXTRA_CONTROL_TYPE = "control_type"
@@ -55,6 +56,8 @@ class MainActivity : FlutterActivity() {
     private var storageChannel: MethodChannel? = null
     private var shareChannel: MethodChannel? = null
     private var downloadChannel: MethodChannel? = null
+    private var deepLinkChannel: MethodChannel? = null
+    private var pendingDeepLink: String? = null
     private var pendingDirResult: MethodChannel.Result? = null
     private var autoPipEnabled: Boolean = false
     private var pipIsPlaying: Boolean = false
@@ -724,6 +727,46 @@ class MainActivity : FlutterActivity() {
             }
         }
         registerNetworkCallback()
+
+        extractDeepLink(intent)?.let { pendingDeepLink = it }
+        deepLinkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, DEEPLINK_CHANNEL)
+        deepLinkChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getInitialLink" -> {
+                    val link = pendingDeepLink
+                    pendingDeepLink = null
+                    result.success(link)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val link = extractDeepLink(intent) ?: return
+        val channel = deepLinkChannel
+        if (channel != null) {
+            runOnUiThread {
+                channel.invokeMethod("onDeepLink", link)
+            }
+        } else {
+            pendingDeepLink = link
+        }
+    }
+
+    private fun extractDeepLink(intent: Intent?): String? {
+        if (intent == null || intent.action != Intent.ACTION_VIEW) return null
+        val uri = intent.data ?: return null
+        val scheme = uri.scheme?.lowercase() ?: return null
+        if (scheme == "dtvsteams") return uri.toString()
+        if ((scheme == "https" || scheme == "http") &&
+            uri.host?.equals("dtvsteams.pages.dev", ignoreCase = true) == true
+        ) {
+            return uri.toString()
+        }
+        return null
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {

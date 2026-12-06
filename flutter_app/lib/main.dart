@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:html/parser.dart' as html_parser;
 import 'package:http/http.dart' as http;
 import 'catalog/parser.dart';
 import 'catalog/show_channel.dart';
+import 'services/deep_link_service.dart';
 import 'services/download_manager.dart';
 import 'services/favorites_manager.dart';
 import 'services/global_search_service.dart';
@@ -19,8 +21,10 @@ import 'ui/channel_switcher.dart';
 import 'ui/downloads_screen.dart';
 import 'ui/duboku_screen.dart';
 import 'ui/episode_card.dart';
+import 'ui/favorites_screen.dart';
 import 'ui/girigiri_screen.dart';
 import 'ui/global_search_widgets.dart';
+import 'ui/history_screen.dart';
 import 'ui/huarenok_screen.dart';
 import 'ui/kazumi_screen.dart';
 import 'ui/kkys20_screen.dart';
@@ -156,6 +160,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool isRefreshing = false;
   bool isLoadingPage = false;
   bool _appliedDefaultHomePage = false;
+  bool _hasHandledDeepLink = false;
   int currentPage = 1;
   CatalogEpisode? selectedEpisode;
 
@@ -207,6 +212,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _updateManager.init();
     _favoritesManager.addListener(_onDownloadUpdate);
     _favoritesManager.init();
+    DeepLinkService().init(_handleIncomingDeepLink);
     _initStartupHomePage();
     _loadCatalog();
     _checkRemoteUpdate();
@@ -218,6 +224,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     if (!mounted ||
         _appliedDefaultHomePage ||
+        _hasHandledDeepLink ||
         widget.initialEpisodes != null ||
         widget.initialChannelId != null) {
       return;
@@ -299,6 +306,7 @@ class _HomeScreenState extends State<HomeScreen> {
     _historyManager.removeListener(_onDownloadUpdate);
     _updateManager.removeListener(_onDownloadUpdate);
     _favoritesManager.removeListener(_onDownloadUpdate);
+    DeepLinkService().dispose();
     _searchController.dispose();
     _scrollController.dispose();
     super.dispose();
@@ -554,6 +562,157 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
     );
+  }
+
+  void _handleIncomingDeepLink(String rawUrl) {
+    final route = DeepLinkRoute.parseUrl(rawUrl);
+    if (route == null || !mounted) return;
+    _hasHandledDeepLink = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _navigateToDeepLink(route);
+    });
+  }
+
+  Future<void> _navigateToDeepLink(DeepLinkRoute route) async {
+    if (!mounted) return;
+    Navigator.of(context).popUntil((r) => r.isFirst);
+
+    switch (route.kind) {
+      case DeepLinkKind.tvChannel:
+        final ch = ShowChannels.all.firstWhere(
+          (c) => c.id == route.channelId,
+          orElse: () => ShowChannels.defaultChannel,
+        );
+        _switchChannel(ch);
+        final q = route.searchQuery?.trim() ?? '';
+        if (q.isNotEmpty) {
+          _searchController.text = q;
+          _submitGlobalSearch(q);
+        }
+        break;
+      case DeepLinkKind.portal:
+        final src = route.portalSource;
+        if (src == null) return;
+        final q = route.searchQuery;
+        final Widget screen = switch (src) {
+          GlobalSearchSourceId.duboku => DubokuScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.kubb => KubbScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.xiaobao => XiaobaoScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.nunuyy => NunuyyScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.huarenok => HuarenokScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.kkys20 => Kkys20Screen(initialSearchQuery: q),
+          GlobalSearchSourceId.girigiri => GirigiriScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.kazumi => KazumiScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.xifanacg => XifanacgScreen(initialSearchQuery: q),
+          GlobalSearchSourceId.tv => const SizedBox.shrink(),
+        };
+        if (src != GlobalSearchSourceId.tv) {
+          Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => screen),
+          );
+        }
+        break;
+      case DeepLinkKind.library:
+        final tab = route.libraryTab ?? 'favorites';
+        final Widget screen = switch (tab) {
+          'downloads' => const DownloadsScreen(),
+          'history' => const HistoryScreen(),
+          _ => const FavoritesScreen(),
+        };
+        Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => screen),
+        );
+        break;
+      case DeepLinkKind.payload:
+        final payload = route.payload;
+        if (payload == null) return;
+        if (payload.source != GlobalSearchSourceId.tv) {
+          openGlobalSearchResult(context, payload.toGlobalSearchItem());
+          return;
+        }
+        final resolvedEp = await _resolveTvEpisodeForDeepLink(payload);
+        if (!mounted) return;
+        final safePart = resolvedEp.parts.isEmpty
+            ? 0
+            : payload.partIndex.clamp(0, resolvedEp.parts.length - 1);
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => NativePlayerScreen(
+              episode: resolvedEp,
+              initialPartIndex: safePart,
+              playlist: [resolvedEp],
+            ),
+          ),
+        );
+        break;
+    }
+  }
+
+  Future<CatalogEpisode> _resolveTvEpisodeForDeepLink(TvCastPayload payload) async {
+    final targetId = payload.id.trim();
+    final targetUrl = payload.url.trim().isNotEmpty ? payload.url.trim() : targetId;
+
+    CatalogEpisode? matchIn(Iterable<CatalogEpisode> eps) {
+      for (final ep in eps) {
+        if (ep.id == targetId || ep.url == targetUrl || ep.id == targetUrl) {
+          return ep;
+        }
+      }
+      return null;
+    }
+
+    final fromLive = matchIn(allEpisodes);
+    if (fromLive != null) return fromLive;
+
+    for (final pages in _channelPageCache.values) {
+      for (final pageEps in pages.values) {
+        final found = matchIn(pageEps);
+        if (found != null) return found;
+      }
+    }
+
+    for (final ch in ShowChannels.all) {
+      final found = matchIn(ch.fallbackEpisodes);
+      if (found != null) return found;
+    }
+
+    try {
+      final jsonStr = await rootBundle.loadString('assets/catalog.json');
+      final data = json.decode(jsonStr) as Map<String, dynamic>;
+      final eps = (data['episodes'] as List<dynamic>)
+          .map((e) => CatalogEpisode.fromJson(e as Map<String, dynamic>));
+      final found = matchIn(eps);
+      if (found != null) return found;
+    } catch (_) {}
+
+    if (targetUrl.startsWith('http://') || targetUrl.startsWith('https://')) {
+      try {
+        final res = await http.get(
+          Uri.parse(targetUrl),
+          headers: const {
+            'User-Agent':
+                'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36',
+          },
+        ).timeout(const Duration(seconds: 6));
+        if (res.statusCode == 200) {
+          final parsedParts = CatalogParser.parseParts(res.body, targetUrl);
+          final doc = html_parser.parse(res.body);
+          final h1Title = doc.querySelector('h1')?.text.trim() ?? '';
+          final docTitle = doc.querySelector('title')?.text.trim() ?? '';
+          final resolvedTitle = h1Title.isNotEmpty
+              ? h1Title
+              : docTitle.replaceAll(RegExp(r'\s*[-|–].*$'), '').trim();
+          final fallback = payload.toCatalogEpisode();
+          return fallback.copyWith(
+            title: resolvedTitle.isNotEmpty ? resolvedTitle : fallback.title,
+            parts: parsedParts.isNotEmpty ? parsedParts : fallback.parts,
+          );
+        }
+      } catch (_) {}
+    }
+
+    return payload.toCatalogEpisode();
   }
 
   void _openDownloads() {

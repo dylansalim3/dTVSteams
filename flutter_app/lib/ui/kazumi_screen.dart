@@ -7,6 +7,7 @@ import '../services/favorites_manager.dart';
 import '../services/global_search_service.dart';
 import '../services/tv_cast_service.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
@@ -1313,6 +1314,22 @@ class _KazumiDetailScreenState extends State<KazumiDetailScreen> {
                 color: _favoritesManager.isFavorite(_episodeId) ? Colors.redAccent : AppColors.textSecondary,
               ),
               onPressed: _toggleFavorite,
+            ),
+            IconButton(
+              key: const Key('kazumi_share_btn'),
+              icon: Icon(Icons.share_rounded, color: AppColors.textSecondary),
+              tooltip: '分享連結',
+              onPressed: () => showSharePayloadDialog(
+                context,
+                TvCastPayload(
+                  source: GlobalSearchSourceId.kazumi,
+                  id: widget.item.id,
+                  title: detail.title,
+                  detailUrl: widget.item.detailUrl,
+                  posterUrl: widget.item.posterUrl,
+                  groupIndex: _selectedGroupIndex,
+                ),
+              ),
             ),
             IconButton(
               key: const Key('kazumi_send_to_tv_btn'),

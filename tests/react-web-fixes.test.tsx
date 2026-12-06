@@ -493,7 +493,11 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
     });
 
-    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
+    const shareBtns = screen.getAllByRole("button", { name: "分享集數連結" });
+    expect(shareBtns.length).toBeGreaterThanOrEqual(1);
+    fireEvent.click(shareBtns[0]);
+    expect(screen.getByRole("dialog", { name: "分享節目連結" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "關閉分享視窗" }));
 
     fireEvent.click(screen.getByRole("button", { name: "我的收藏與觀看紀錄" }));
     fireEvent.click(screen.getByRole("radio", { name: /觀看紀錄/ }));

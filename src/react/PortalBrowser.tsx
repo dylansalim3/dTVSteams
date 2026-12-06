@@ -18,6 +18,7 @@ import {
   RiHeartLine,
   RiPlayFill,
   RiRefreshLine,
+  RiShareLine,
   RiStarFill,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
@@ -32,6 +33,7 @@ import { cx } from "@/utils/cx";
 import { EpisodeItem, SHOW_CHANNELS } from "./channels.js";
 import { DeleteDownloadsModal } from "./DeleteDownloadsModal.js";
 import { SendToTvModal } from "./SendToTvModal.js";
+import { ShareLinkModal } from "./ShareLinkModal.js";
 import {
   GLOBAL_SEARCH_CHANGE_EVENT,
   GlobalSearchResultItem,
@@ -490,6 +492,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
 
   const isDesktop = useIsDesktopViewport();
   const [isSendToTvOpen, setIsSendToTvOpen] = useState(false);
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const isDuboku = mode === "duboku";
   const isKubb = mode === "kubb";
   const isXiaobao = mode === "xiaobao";
@@ -1891,6 +1894,14 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 <Button
                   variant="secondary"
                   size="small"
+                  leadingIcon={RiShareLine}
+                  onClick={() => setIsShareModalOpen(true)}
+                >
+                  分享連結
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="small"
                   leadingIcon={RiCastLine}
                   onClick={() => setIsSendToTvOpen(true)}
                 >
@@ -3134,19 +3145,34 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
       ) : null}
 
       {selectedDetail ? (
-        <SendToTvModal
-          open={isSendToTvOpen}
-          onClose={() => setIsSendToTvOpen(false)}
-          payload={{
-            source: mode,
-            id: selectedDetail.id,
-            title: selectedDetail.title,
-            posterUrl: selectedDetail.posterUrl,
-            groupIdx: selectedGroupIdx,
-            epIdx: selectedEpisodeIdx,
-          }}
-          onNotice={showToast}
-        />
+        <>
+          <ShareLinkModal
+            open={isShareModalOpen}
+            onClose={() => setIsShareModalOpen(false)}
+            target={{
+              source: mode,
+              id: selectedDetail.id,
+              title: selectedDetail.title,
+              posterUrl: selectedDetail.posterUrl,
+              groupIdx: selectedGroupIdx,
+              epIdx: selectedEpisodeIdx,
+            }}
+            onSendToTv={() => setIsSendToTvOpen(true)}
+          />
+          <SendToTvModal
+            open={isSendToTvOpen}
+            onClose={() => setIsSendToTvOpen(false)}
+            payload={{
+              source: mode,
+              id: selectedDetail.id,
+              title: selectedDetail.title,
+              posterUrl: selectedDetail.posterUrl,
+              groupIdx: selectedGroupIdx,
+              epIdx: selectedEpisodeIdx,
+            }}
+            onNotice={showToast}
+          />
+        </>
       ) : null}
 
       {statusBanner ? (

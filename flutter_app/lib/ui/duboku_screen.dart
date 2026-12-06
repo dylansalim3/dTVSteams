@@ -8,6 +8,7 @@ import '../services/favorites_manager.dart';
 import '../services/global_search_service.dart';
 import '../services/tv_cast_service.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import '../services/playback_history_manager.dart';
 import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
@@ -2277,6 +2278,22 @@ class _DubokuDetailScreenState extends State<DubokuDetailScreen> {
               ),
               tooltip: isFav ? '取消收藏' : '加入收藏',
               onPressed: _toggleFavorite,
+            ),
+            IconButton(
+              key: const Key('duboku_share_btn'),
+              icon: Icon(Icons.share_rounded, color: AppColors.textSecondary),
+              tooltip: '分享連結',
+              onPressed: () => showSharePayloadDialog(
+                context,
+                TvCastPayload(
+                  source: GlobalSearchSourceId.duboku,
+                  id: widget.item.id,
+                  title: detail.title,
+                  detailUrl: widget.item.detailUrl,
+                  posterUrl: poster,
+                  groupIndex: _selectedGroupIndex,
+                ),
+              ),
             ),
             IconButton(
               key: const Key('duboku_send_to_tv_btn'),

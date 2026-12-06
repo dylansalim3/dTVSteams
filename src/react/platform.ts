@@ -745,6 +745,30 @@ export async function desktopOpenExternalUrl(url: string): Promise<void> {
   window.open(url, "_blank", "noopener,noreferrer");
 }
 
+export async function desktopGetPendingDeepLink(): Promise<string | null> {
+  if (!isTauri()) return null;
+  try {
+    const link = await invoke<string | null>("get_pending_deep_link");
+    return link?.trim() ? link.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function desktopListenDeepLinks(
+  onUrl: (url: string) => void,
+): Promise<UnlistenFn | null> {
+  if (!isTauri()) return null;
+  try {
+    return await listen<string>("dtv-deep-link", (event) => {
+      const raw = typeof event.payload === "string" ? event.payload.trim() : "";
+      if (raw) onUrl(raw);
+    });
+  } catch {
+    return null;
+  }
+}
+
 /** Toggles desktop Always-on-Top mini-player mode via Tauri Window API. */
 export async function desktopToggleMiniMode(enable: boolean): Promise<boolean> {
   if (!isTauri()) return false;

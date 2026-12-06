@@ -31,7 +31,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(req.url);
   // Same-origin only; never intercept API, HLS proxy, or cross-origin media.
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/.well-known/")) return;
 
   // SPA navigations & core app bundles: network-first so deployments take effect immediately, falling back to cache offline.
   if (

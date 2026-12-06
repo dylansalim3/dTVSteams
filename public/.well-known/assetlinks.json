@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.dtvsteams.dtvsteams",
+      "sha256_cert_fingerprints": [
+        "C6:6D:98:36:5C:A2:66:EA:37:FE:AA:DC:1E:FB:10:E6:5C:34:21:EF:25:5C:E5:55:1E:02:84:4E:81:F6:FD:39"
+      ]
+    }
+  }
+]

@@ -8,6 +8,8 @@ import UIKit
 @objc class AppDelegate: FlutterAppDelegate, FlutterImplicitEngineDelegate {
   private var playbackChannel: FlutterMethodChannel?
   private var downloadChannel: FlutterMethodChannel?
+  private var deepLinkChannel: FlutterMethodChannel?
+  private var pendingDeepLink: String?
   private var pathMonitor: NWPathMonitor?
   private var isNetworkCurrentlyAvailable: Bool = true
   private var hasSeenNetworkLoss: Bool = false
@@ -17,7 +19,64 @@ import UIKit
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
   ) -> Bool {
+    if let url = launchOptions?[.url] as? URL {
+      captureIncomingUrl(url)
+    }
     return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  override func application(
+    _ app: UIApplication,
+    open url: URL,
+    options: [UIApplication.OpenURLOptionsKey: Any] = [:]
+  ) -> Bool {
+    if handleIncomingUrl(url) {
+      return true
+    }
+    return super.application(app, open: url, options: options)
+  }
+
+  override func application(
+    _ application: UIApplication,
+    continue userActivity: NSUserActivity,
+    restorationHandler: @escaping ([UIUserActivityRestoring]?) -> Void
+  ) -> Bool {
+    if userActivity.activityType == NSUserActivityTypeBrowsingWeb,
+       let url = userActivity.webpageURL,
+       handleIncomingUrl(url) {
+      return true
+    }
+    return super.application(application, continue: userActivity, restorationHandler: restorationHandler)
+  }
+
+  @discardableResult
+  func handleIncomingUrl(_ url: URL) -> Bool {
+    guard isSupportedDeepLink(url) else { return false }
+    let raw = url.absoluteString
+    if let channel = deepLinkChannel {
+      DispatchQueue.main.async {
+        channel.invokeMethod("onDeepLink", arguments: raw)
+      }
+    } else {
+      pendingDeepLink = raw
+    }
+    return true
+  }
+
+  func captureIncomingUrl(_ url: URL) {
+    if isSupportedDeepLink(url) {
+      pendingDeepLink = url.absoluteString
+    }
+  }
+
+  private func isSupportedDeepLink(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased() else { return false }
+    if scheme == "dtvsteams" { return true }
+    if (scheme == "https" || scheme == "http"),
+       url.host?.lowercased() == "dtvsteams.pages.dev" {
+      return true
+    }
+    return false
   }
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
@@ -146,6 +205,106 @@ import UIKit
         default:
           result(FlutterMethodNotImplemented)
         }
+      }
+    }
+
+    if let shareRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "DtvSharePlugin") {
+      let channel = FlutterMethodChannel(
+        name: "com.dtvsteams.dtvsteams/share",
+        binaryMessenger: shareRegistrar.messenger()
+      )
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else {
+          result(false)
+          return
+        }
+        switch call.method {
+        case "shareText":
+          guard let args = call.arguments as? [String: Any],
+                let text = args["text"] as? String,
+                !text.isEmpty else {
+            result(FlutterError(code: "INVALID_TEXT", message: "text is null or empty", details: nil))
+            return
+          }
+          self.presentShareSheet(items: [text], result: result)
+        case "shareFile":
+          guard let args = call.arguments as? [String: Any],
+                let filePath = args["filePath"] as? String,
+                FileManager.default.fileExists(atPath: filePath) else {
+            result(FlutterError(code: "FILE_NOT_FOUND", message: "File does not exist", details: nil))
+            return
+          }
+          self.presentShareSheet(items: [URL(fileURLWithPath: filePath)], result: result)
+        case "shareFiles":
+          guard let args = call.arguments as? [String: Any],
+                let paths = args["filePaths"] as? [String] else {
+            result(FlutterError(code: "INVALID_PATHS", message: "filePaths is empty", details: nil))
+            return
+          }
+          let urls = paths.filter { FileManager.default.fileExists(atPath: $0) }
+            .map { URL(fileURLWithPath: $0) }
+          guard !urls.isEmpty else {
+            result(FlutterError(code: "FILES_NOT_FOUND", message: "None of the files exist", details: nil))
+            return
+          }
+          self.presentShareSheet(items: urls, result: result)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+    }
+
+    if let deepLinkRegistrar = engineBridge.pluginRegistry.registrar(forPlugin: "DtvDeepLinkPlugin") {
+      let channel = FlutterMethodChannel(
+        name: "com.dtvsteams.dtvsteams/deeplink",
+        binaryMessenger: deepLinkRegistrar.messenger()
+      )
+      deepLinkChannel = channel
+      channel.setMethodCallHandler { [weak self] call, result in
+        guard let self = self else {
+          result(nil)
+          return
+        }
+        switch call.method {
+        case "getInitialLink":
+          let link = self.pendingDeepLink
+          self.pendingDeepLink = nil
+          result(link)
+        default:
+          result(FlutterMethodNotImplemented)
+        }
+      }
+    }
+  }
+
+  private func presentShareSheet(items: [Any], result: @escaping FlutterResult) {
+    DispatchQueue.main.async {
+      let sceneWindows = UIApplication.shared.connectedScenes
+        .compactMap { $0 as? UIWindowScene }
+        .flatMap { $0.windows }
+      let rootVc = (sceneWindows.first(where: { $0.isKeyWindow }) ?? sceneWindows.first)?
+        .rootViewController
+      guard let presenter = rootVc else {
+        result(false)
+        return
+      }
+      var topVc = presenter
+      while let presented = topVc.presentedViewController {
+        topVc = presented
+      }
+      let activityVc = UIActivityViewController(activityItems: items, applicationActivities: nil)
+      if let popover = activityVc.popoverPresentationController {
+        popover.sourceView = topVc.view
+        popover.sourceRect = CGRect(
+          x: topVc.view.bounds.midX,
+          y: topVc.view.bounds.midY,
+          width: 0,
+          height: 0
+        )
+        popover.permittedArrowDirections = []
+      }
+      topVc.present(activityVc, animated: true) {
+        result(true)
       }
     }
   }

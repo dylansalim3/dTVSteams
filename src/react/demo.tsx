@@ -33,6 +33,8 @@ import {
   RiPauseFill,
   RiPlayFill,
   RiRefreshLine,
+  RiShareLine,
+  RiSmartphoneLine,
   RiSunLine,
   RiTimerLine,
   RiTv2Line,
@@ -105,6 +107,7 @@ import {
   isPortalMode,
   parsePortalRoute,
   parseTvRoute,
+  resolveAppDeepLinkPath,
   resolveLegacyEntryRedirect,
 } from "./routes.js";
 import { TripleCircleDownloadButton } from "./TripleCircleDownloadButton.js";
@@ -138,11 +141,13 @@ import {
   desktopEnqueueDownloads,
   desktopFetchChannelPage,
   desktopFetchEpisodeParts,
+  desktopGetPendingDeepLink,
   desktopGetSettings,
   desktopGetStorageInfo,
   desktopGetUserData,
   desktopImportLegacyUserData,
   desktopListDownloads,
+  desktopListenDeepLinks,
   desktopOpenDownloadsFolder,
   desktopPauseAllDownloads,
   desktopPauseDownload,
@@ -174,6 +179,11 @@ import {
   normalizeTvPairCode,
   resolveTvCastRelayEndpoint,
 } from "./SendToTvModal.js";
+import {
+  ShareLinkModal,
+  buildMobileAppDeepLink,
+  detectCanOpenInAppBanner,
+} from "./ShareLinkModal.js";
 import {
   EpisodeItem,
   EpisodePart,
@@ -503,6 +513,14 @@ function AppRouterInner() {
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
   const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
   const [sendToTvTarget, setSendToTvTarget] = useState<SendToTvPayload | null>(null);
+  const [shareTarget, setShareTarget] = useState<SendToTvPayload | null>(null);
+  const [isAppBannerDismissed, setIsAppBannerDismissed] = useState<boolean>(() => {
+    try {
+      return window.sessionStorage?.getItem("dtv_open_in_app_dismissed") === "1";
+    } catch {
+      return false;
+    }
+  });
   const [isTvPairModalOpen, setIsTvPairModalOpen] = useState(false);
   const [isRotatingPairCode, setIsRotatingPairCode] = useState(false);
   const [ownPairCode, setOwnPairCode] = useState<string>(() => {
@@ -549,6 +567,38 @@ function AppRouterInner() {
       // Ignore query/storage errors.
     }
   }, [routerLocation.pathname, routerLocation.search, navigate]);
+
+  // Desktop deep-link handling (cold-start CLI/macOS Opened + warm single-instance args)
+  useEffect(() => {
+    if (!desktopRuntime) return;
+    let active = true;
+    let unlisten: (() => void) | null = null;
+
+    const handleDeepLink = (rawUrl: string) => {
+      if (!active) return;
+      const targetPath = resolveAppDeepLinkPath(rawUrl, webSettings.defaultHomePage);
+      if (targetPath) {
+        navigate(targetPath);
+      }
+    };
+
+    void desktopGetPendingDeepLink().then((pending) => {
+      if (pending) handleDeepLink(pending);
+    });
+
+    void desktopListenDeepLinks(handleDeepLink).then((fn) => {
+      if (!active) {
+        fn?.();
+      } else {
+        unlisten = fn;
+      }
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, [desktopRuntime, navigate, webSettings.defaultHomePage]);
 
   const registerCloudPairCode = async (preferredCode = "") => {
     setIsRotatingPairCode(true);
@@ -1774,6 +1824,27 @@ function AppRouterInner() {
         />
         <button
           type="button"
+          aria-label="分享集數連結"
+          title="分享連結"
+          className="flex size-9 cursor-pointer items-center justify-center rounded-full"
+          onClick={(e) => {
+            e.stopPropagation();
+            setShareTarget({
+              source: "tv",
+              id: ep.id,
+              title: ep.title,
+              posterUrl: ep.poster,
+              showId: showMeta.id,
+              partIndex: isSelected ? safePartIndex : 0,
+            });
+          }}
+        >
+          <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
+            <RiShareLine className="size-4" aria-hidden="true" />
+          </span>
+        </button>
+        <button
+          type="button"
           aria-label="傳送到電視"
           title="傳送到電視"
           className="flex size-9 cursor-pointer items-center justify-center rounded-full"
@@ -2210,6 +2281,44 @@ function AppRouterInner() {
           </div>
         </header>
 
+        {detectCanOpenInAppBanner(desktopRuntime, detectIsTizenRuntime()) &&
+        !isAppBannerDismissed &&
+        !isDownloadCenterOpen ? (
+          <div className="border-b border-separator-border bg-background-tertiary-default/90">
+            <div className="mx-auto flex max-w-3xl items-center justify-between gap-2 px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <RiSmartphoneLine className="size-4 shrink-0 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                <span className="truncate text-caption-1-semibold text-text-primary">
+                  已安裝 dTVSteams App？
+                </span>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <a
+                  href={buildMobileAppDeepLink(routerLocation.pathname, routerLocation.search)}
+                  className="inline-flex items-center rounded-full bg-accent-500 px-3 py-1 text-caption-1-semibold text-[var(--color-text-on-accent)] transition-opacity hover:opacity-90"
+                >
+                  在 App 中開啟
+                </a>
+                <button
+                  type="button"
+                  aria-label="關閉在 App 中開啟提示"
+                  onClick={() => {
+                    setIsAppBannerDismissed(true);
+                    try {
+                      window.sessionStorage?.setItem("dtv_open_in_app_dismissed", "1");
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                  }}
+                  className="flex size-7 cursor-pointer items-center justify-center rounded-full text-foreground-icon-secondary hover:text-text-primary"
+                >
+                  <RiCloseLine className="size-4" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : null}
+
         {isDownloadCenterOpen && !desktopRuntime ? (
           <AppDownloadPage
             initialTab={appsInitialTab}
@@ -2417,6 +2526,23 @@ function AppRouterInner() {
                           </SegmentedControlItem>
                         ))}
                       </SegmentedControl>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        leadingIcon={RiShareLine}
+                        onClick={() =>
+                          setShareTarget({
+                            source: "tv",
+                            id: activeEp.id,
+                            title: activeEp.title,
+                            posterUrl: activeEp.poster,
+                            showId: detectShowChannel(activeEp).id,
+                            partIndex: safePartIndex,
+                          })
+                        }
+                      >
+                        分享連結
+                      </Button>
                       <Button
                         variant="secondary"
                         size="small"
@@ -3670,6 +3796,13 @@ function AppRouterInner() {
             }
             setIsTvPairModalOpen(true);
           }}
+        />
+
+        <ShareLinkModal
+          open={Boolean(shareTarget)}
+          onClose={() => setShareTarget(null)}
+          target={shareTarget}
+          onSendToTv={(target) => setSendToTvTarget(target)}
         />
 
         <SendToTvModal

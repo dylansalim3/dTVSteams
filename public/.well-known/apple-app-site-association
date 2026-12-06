@@ -1,0 +1,32 @@
+{
+  "applinks": {
+    "apps": [],
+    "details": [
+      {
+        "appIDs": ["com.dtvsteams.dtvsteams"],
+        "components": [
+          { "/": "/shows/*" },
+          { "/": "/duboku/*" },
+          { "/": "/duboku" },
+          { "/": "/kubb/*" },
+          { "/": "/kubb" },
+          { "/": "/xiaobao/*" },
+          { "/": "/xiaobao" },
+          { "/": "/nunuyy/*" },
+          { "/": "/nunuyy" },
+          { "/": "/huarenok/*" },
+          { "/": "/huarenok" },
+          { "/": "/kkys20/*" },
+          { "/": "/kkys20" },
+          { "/": "/girigiri/*" },
+          { "/": "/girigiri" },
+          { "/": "/kazumi/*" },
+          { "/": "/kazumi" },
+          { "/": "/xifanacg/*" },
+          { "/": "/xifanacg" },
+          { "/": "/", "?": { "ep": "?*" } }
+        ]
+      }
+    ]
+  }
+}

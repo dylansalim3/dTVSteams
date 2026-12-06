@@ -25,6 +25,7 @@ class TvCastPayload {
   final String posterUrl;
   final String showId;
   final int partIndex;
+  final int groupIndex;
   final String url;
 
   const TvCastPayload({
@@ -35,13 +36,113 @@ class TvCastPayload {
     this.posterUrl = '',
     this.showId = '',
     this.partIndex = 0,
+    this.groupIndex = 0,
     this.url = '',
   });
+
+  static const Map<String, GlobalSearchSourceId> _portalPrefixes = {
+    'dbku_': GlobalSearchSourceId.duboku,
+    'kubb_': GlobalSearchSourceId.kubb,
+    'xbtv_': GlobalSearchSourceId.xiaobao,
+    'nnvod_': GlobalSearchSourceId.nunuyy,
+    'hrok_': GlobalSearchSourceId.huarenok,
+    'kkys_': GlobalSearchSourceId.kkys20,
+    'giri_': GlobalSearchSourceId.girigiri,
+    'kzmi_': GlobalSearchSourceId.kazumi,
+    'xfan_': GlobalSearchSourceId.xifanacg,
+  };
+
+  static (GlobalSearchSourceId, String)? detectPortalFromEpisode({
+    String showId = '',
+    String episodeId = '',
+    String url = '',
+  }) {
+    final eid = episodeId.trim();
+    final lowerEid = eid.toLowerCase();
+    for (final entry in _portalPrefixes.entries) {
+      if (lowerEid.startsWith(entry.key)) {
+        return (entry.value, eid.substring(entry.key.length));
+      }
+    }
+    final sid = showId.trim().toLowerCase();
+    final portalFromShowId = switch (sid) {
+      'dbku' || 'duboku' => GlobalSearchSourceId.duboku,
+      'kubb' => GlobalSearchSourceId.kubb,
+      'xiaobao' => GlobalSearchSourceId.xiaobao,
+      'nunuyy' => GlobalSearchSourceId.nunuyy,
+      'huarenok' => GlobalSearchSourceId.huarenok,
+      'kkys20' => GlobalSearchSourceId.kkys20,
+      'girigiri' => GlobalSearchSourceId.girigiri,
+      'kazumi' => GlobalSearchSourceId.kazumi,
+      'xifanacg' => GlobalSearchSourceId.xifanacg,
+      _ => null,
+    };
+    if (portalFromShowId != null && eid.isNotEmpty) {
+      return (portalFromShowId, eid);
+    }
+    final lowerUrl = url.trim().toLowerCase();
+    if (lowerUrl.contains('dbku.tv') || lowerUrl.contains('dbkk.cc')) {
+      final raw = DubokuService.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.duboku, raw);
+    }
+    if (lowerUrl.contains('kubb.tv')) {
+      final raw = KubbService.extractVodKey(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.kubb, raw);
+    }
+    if (lowerUrl.contains('xiaobaotv.tv')) {
+      final raw = XiaobaoService.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.xiaobao, raw);
+    }
+    if (lowerUrl.contains('nunuyy')) {
+      final raw = NunuyyService.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.nunuyy, raw);
+    }
+    if (lowerUrl.contains('huarenok') || lowerUrl.contains('huavod')) {
+      final raw = HuarenokService.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.huarenok, raw);
+    }
+    if (lowerUrl.contains('kkys20') || lowerUrl.contains('kekys')) {
+      final raw = Kkys20Service.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.kkys20, raw);
+    }
+    if (lowerUrl.contains('girigiri')) {
+      final raw = GirigiriService.extractVodId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.girigiri, raw);
+    }
+    if (lowerUrl.contains('bgm.tv') || lowerUrl.contains('bangumi.tv')) {
+      final raw = KazumiService.extractSubjectId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.kazumi, raw);
+    }
+    if (lowerUrl.contains('xifanacg')) {
+      final raw = XifanacgService.extractAnimeId(url);
+      if (raw.isNotEmpty) return (GlobalSearchSourceId.xifanacg, raw);
+    }
+    return null;
+  }
 
   factory TvCastPayload.fromCatalogEpisode(
     CatalogEpisode ep, {
     int partIndex = 0,
+    int groupIndex = 0,
   }) {
+    final safePart = partIndex < 0 ? 0 : partIndex;
+    final safeGroup = groupIndex < 0 ? 0 : groupIndex;
+    final portalMatch = detectPortalFromEpisode(
+      showId: ep.showId,
+      episodeId: ep.id,
+      url: ep.url,
+    );
+    if (portalMatch != null) {
+      return TvCastPayload(
+        source: portalMatch.$1,
+        id: portalMatch.$2,
+        title: ep.title,
+        detailUrl: ep.url,
+        posterUrl: ep.poster.isNotEmpty ? ep.poster : ep.backdrop,
+        partIndex: safePart,
+        groupIndex: safeGroup,
+      );
+    }
     final detectedShowId = ep.showId.isNotEmpty
         ? ep.showId
         : CatalogParser.detectShowId('${ep.title} ${ep.id}');
@@ -53,7 +154,8 @@ class TvCastPayload {
       showId: detectedShowId.isNotEmpty
           ? detectedShowId
           : ShowChannels.defaultChannel.id,
-      partIndex: partIndex < 0 ? 0 : partIndex,
+      partIndex: safePart,
+      groupIndex: safeGroup,
       url: ep.url.isNotEmpty ? ep.url : ep.id,
     );
   }
@@ -66,6 +168,7 @@ class TvCastPayload {
         'posterUrl': posterUrl,
         'showId': showId,
         'partIndex': partIndex,
+        'groupIndex': groupIndex,
         'url': url,
       };
 
@@ -80,7 +183,11 @@ class TvCastPayload {
       }
       return 'https://dtvsteams.pages.dev/shows/${Uri.encodeComponent(targetChannel)}/watch?ep=$epVal';
     }
-    return 'https://dtvsteams.pages.dev/${source.id}/v/${Uri.encodeComponent(id)}';
+    final base = 'https://dtvsteams.pages.dev/${source.id}/v/${Uri.encodeComponent(id)}';
+    final params = <String>[];
+    if (groupIndex > 0) params.add('g=$groupIndex');
+    if (partIndex > 0) params.add('part=${partIndex + 1}');
+    return params.isEmpty ? base : '$base?${params.join('&')}';
   }
 
   GlobalSearchResultItem toGlobalSearchItem() {
@@ -142,19 +249,54 @@ class TvCastParser {
     return null;
   }
 
+  static Uri? normalizeAppUri(String rawInput) {
+    final raw = rawInput.trim();
+    if (raw.isEmpty) return null;
+    final parsed = Uri.tryParse(raw);
+    if (parsed == null) return null;
+    if (parsed.scheme.toLowerCase() == 'dtvsteams') {
+      final wrapped = parsed.queryParameters['url']?.trim() ?? '';
+      if (wrapped.isNotEmpty) {
+        return Uri.tryParse(wrapped);
+      }
+      final host = parsed.host.trim();
+      if (host.isEmpty ||
+          host.toLowerCase() == 'dtvsteams.pages.dev' ||
+          host.toLowerCase() == 'open') {
+        return Uri(
+          scheme: 'https',
+          host: 'dtvsteams.pages.dev',
+          path: parsed.path.isEmpty ? '/' : parsed.path,
+          queryParameters: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
+        );
+      }
+      // e.g. dtvsteams://duboku/v/123 -> https://dtvsteams.pages.dev/duboku/v/123
+      final normalizedPath = '/$host${parsed.path.startsWith('/') ? parsed.path : '/${parsed.path}'}';
+      return Uri(
+        scheme: 'https',
+        host: 'dtvsteams.pages.dev',
+        path: normalizedPath,
+        queryParameters: parsed.queryParameters.isEmpty ? null : parsed.queryParameters,
+      );
+    }
+    return parsed;
+  }
+
   static TvCastPayload? parseCastLink(
     String rawInput, {
     String titleOverride = '',
   }) {
     final raw = rawInput.trim();
     if (raw.isEmpty) return null;
-    final uri = Uri.tryParse(raw);
+    final uri = normalizeAppUri(raw);
     if (uri == null) return null;
 
     final path = uri.path;
     final query = uri.queryParameters;
     final parsedPart = int.tryParse(query['part'] ?? '');
     final partIndex = (parsedPart != null && parsedPart > 0) ? parsedPart - 1 : 0;
+    final parsedGroup = int.tryParse(query['g'] ?? '');
+    final groupIndex = (parsedGroup != null && parsedGroup >= 0) ? parsedGroup : 0;
 
     final portalMatch = _portalDetailRoute.firstMatch(path);
     if (portalMatch != null) {
@@ -167,6 +309,8 @@ class TvCastParser {
           source: source,
           id: id,
           title: titleOverride.isNotEmpty ? titleOverride : '${source.label} ($id)',
+          partIndex: partIndex,
+          groupIndex: groupIndex,
         );
       }
     }
@@ -189,6 +333,19 @@ class TvCastParser {
 
     final epParam = (query['ep'] ?? '').trim();
     if (epParam.isNotEmpty) {
+      final portalFromEp = TvCastPayload.detectPortalFromEpisode(
+        episodeId: epParam,
+        url: epParam,
+      );
+      if (portalFromEp != null) {
+        return TvCastPayload(
+          source: portalFromEp.$1,
+          id: portalFromEp.$2,
+          title: titleOverride.isNotEmpty ? titleOverride : '${portalFromEp.$1.label} (${portalFromEp.$2})',
+          partIndex: partIndex,
+          groupIndex: groupIndex,
+        );
+      }
       final showParam = (query['show'] ?? '').trim();
       return TvCastPayload(
         source: GlobalSearchSourceId.tv,
@@ -198,6 +355,13 @@ class TvCastParser {
         partIndex: partIndex,
         url: epParam,
       );
+    }
+
+    // Do not misclassify internal app browse/search URLs (e.g. /girigiri/search?q=...)
+    // as external provider VOD pages via substring matching below.
+    if (uri.host.toLowerCase() == 'dtvsteams.pages.dev' ||
+        raw.toLowerCase().startsWith('dtvsteams://')) {
+      return null;
     }
 
     final lower = raw.toLowerCase();
@@ -330,6 +494,8 @@ class TvCastParser {
       if (effectiveId.isEmpty) return null;
       final rawPart = decoded['partIndex'];
       final partIndex = rawPart is num ? (rawPart.toInt() < 0 ? 0 : rawPart.toInt()) : 0;
+      final rawGroup = decoded['groupIndex'];
+      final groupIndex = rawGroup is num ? (rawGroup.toInt() < 0 ? 0 : rawGroup.toInt()) : 0;
       return TvCastPayload(
         source: source,
         id: effectiveId,
@@ -338,6 +504,7 @@ class TvCastParser {
         posterUrl: (decoded['posterUrl'] ?? '').toString().trim(),
         showId: (decoded['showId'] ?? '').toString().trim(),
         partIndex: partIndex,
+        groupIndex: groupIndex,
         url: url,
       );
     } catch (_) {

@@ -307,8 +307,8 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
     expect(screen.queryByRole("button", { name: "切換為淺色模式" })).toBeNull();
     expect(screen.getByRole("button", { name: "桌面設定與主題" })).toBeTruthy();
 
-    // Share buttons are completely removed across the app
-    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
+    // Episode Card & Theater expose Share Link buttons
+    expect(screen.getAllByRole("button", { name: /分享/ }).length).toBeGreaterThanOrEqual(1);
 
     // Desktop starts cleanly on Catalog Feed without pinned inline player
     expect(screen.queryByLabelText("影片播放器")).toBeNull();
@@ -401,8 +401,8 @@ describe("Tauri Desktop Parity Mode (src/react)", () => {
       expect(videoEl?.getAttribute("src")).toContain("http://127.0.0.1:45123/local?id=");
     });
 
-    // Theater HUD has no Share button
-    expect(screen.queryByRole("button", { name: /分享/ })).toBeNull();
+    // Theater HUD exposes Share Link button
+    expect(screen.getByRole("button", { name: "分享連結" })).toBeTruthy();
 
     // Completing offline downloaded Part 2 offers one-click cleanup matching mobile SnackBar
     const completedVideoEl = container.querySelector("video")!;

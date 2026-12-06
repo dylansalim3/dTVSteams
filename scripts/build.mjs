@@ -66,6 +66,7 @@ if (fs.existsSync(distSwPath)) {
   fs.writeFileSync(distSwPath, stampedSw, "utf-8");
 }
 // Ensure Cloudflare Pages serves sw.js and core bundles with immediate revalidation
+// and serves .well-known App Links / Universal Links descriptors as JSON
 const cfHeaders = `/sw.js
   Cache-Control: no-cache, no-store, must-revalidate
 /index.html
@@ -74,10 +75,15 @@ const cfHeaders = `/sw.js
   Cache-Control: no-cache, must-revalidate
 /bundle.css
   Cache-Control: no-cache, must-revalidate
+/.well-known/apple-app-site-association
+  Content-Type: application/json
+/.well-known/assetlinks.json
+  Content-Type: application/json
 `;
 fs.writeFileSync(path.join(dist, "_headers"), cfHeaders, "utf-8");
 copyDirSync(path.join(publicDir, "media"), path.join(dist, "media"));
-console.log("✓ Hydrated dist/ with public catalog, media, favicons, and PWA assets");
+copyDirSync(path.join(publicDir, ".well-known"), path.join(dist, ".well-known"));
+console.log("✓ Hydrated dist/ with public catalog, media, favicons, .well-known, and PWA assets");
 
 // 3. Copy Cloudflare Pages Functions once into dist/functions
 const functionsDir = path.join(root, "functions");

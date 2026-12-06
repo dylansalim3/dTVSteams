@@ -330,3 +330,68 @@ export function resolveLegacyEntryRedirect(
 
   return defaultHomeToPath(defaultHomePage);
 }
+
+export function resolveAppDeepLinkPath(
+  rawInput: string,
+  defaultHomePage: DefaultHomePage | undefined = "tv",
+): string | null {
+  const raw = rawInput.trim();
+  if (!raw) return null;
+
+  let pathname = "";
+  let search = "";
+
+  if (raw.startsWith("/")) {
+    const qIdx = raw.indexOf("?");
+    pathname = qIdx >= 0 ? raw.slice(0, qIdx) : raw;
+    search = qIdx >= 0 ? raw.slice(qIdx) : "";
+  } else {
+    let parsed: URL;
+    try {
+      parsed = new URL(raw);
+    } catch {
+      return null;
+    }
+
+    const scheme = parsed.protocol.toLowerCase();
+    if (scheme === "dtvsteams:") {
+      const wrapped = parsed.searchParams.get("url")?.trim() || "";
+      if (wrapped) {
+        return resolveAppDeepLinkPath(wrapped, defaultHomePage);
+      }
+      const host = parsed.hostname.toLowerCase();
+      if (!host || host === "dtvsteams.pages.dev" || host === "open") {
+        pathname = parsed.pathname || "/";
+      } else {
+        pathname = `/${parsed.hostname}${parsed.pathname === "/" ? "" : parsed.pathname}`;
+      }
+      search = parsed.search;
+    } else if (
+      (scheme === "https:" || scheme === "http:") &&
+      parsed.hostname.toLowerCase() === "dtvsteams.pages.dev"
+    ) {
+      pathname = parsed.pathname || "/";
+      search = parsed.search;
+    } else {
+      return null;
+    }
+  }
+
+  const cleanPath = pathname.replace(/\/+$/, "") || "/";
+  if (cleanPath === "/") {
+    return resolveLegacyEntryRedirect(search, defaultHomePage);
+  }
+  if (
+    cleanPath === APPS_PATH ||
+    cleanPath.startsWith(`${APPS_PATH}/`) ||
+    cleanPath === SETTINGS_PATH ||
+    cleanPath === "/library" ||
+    cleanPath.startsWith("/library/") ||
+    parsePortalRoute(cleanPath, search) !== null ||
+    parseTvRoute(cleanPath, search) !== null
+  ) {
+    return `${cleanPath}${search}`;
+  }
+
+  return null;
+}

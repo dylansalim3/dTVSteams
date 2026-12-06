@@ -8,6 +8,7 @@ import '../services/favorites_manager.dart';
 import '../services/global_search_service.dart';
 import '../services/tv_cast_service.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import '../services/playback_history_manager.dart';
 import '../services/update_manager.dart';
 import 'about_update_dialog.dart';
@@ -1771,6 +1772,22 @@ class _HuarenokDetailScreenState extends State<HuarenokDetailScreen> {
                             color: isFav ? const Color(0xFFE53935) : AppColors.textSecondary,
                           ),
                           onPressed: _toggleFavorite,
+                        ),
+                        IconButton(
+                          key: const Key('huarenok_share_btn'),
+                          icon: Icon(Icons.share_rounded, color: AppColors.textSecondary),
+                          tooltip: '分享連結',
+                          onPressed: () => showSharePayloadDialog(
+                            context,
+                            TvCastPayload(
+                              source: GlobalSearchSourceId.huarenok,
+                              id: widget.item.id,
+                              title: detail.title,
+                              detailUrl: widget.item.detailUrl,
+                              posterUrl: widget.item.posterUrl,
+                              groupIndex: _selectedGroupIndex,
+                            ),
+                          ),
                         ),
                         IconButton(
                           key: const Key('huarenok_send_to_tv_btn'),

@@ -8,6 +8,7 @@ import '../services/favorites_manager.dart';
 import '../services/global_search_service.dart';
 import '../services/tv_cast_service.dart';
 import 'send_to_tv_sheet.dart';
+import 'share_dialog.dart';
 import '../services/playback_history_manager.dart';
 import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
@@ -2221,6 +2222,21 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
               ),
               tooltip: isFav ? '移除收藏' : '加入收藏',
               onPressed: detail == null ? null : _toggleFavorite,
+            ),
+            IconButton(
+              key: const Key('kubb_share_btn'),
+              icon: Icon(Icons.share_rounded, color: AppColors.textSecondary),
+              tooltip: '分享連結',
+              onPressed: () => showSharePayloadDialog(
+                context,
+                TvCastPayload(
+                  source: GlobalSearchSourceId.kubb,
+                  id: widget.item.key,
+                  title: detail?.title ?? widget.item.title,
+                  posterUrl: widget.item.posterUrl,
+                  groupIndex: _selectedGroupIndex,
+                ),
+              ),
             ),
             IconButton(
               key: const Key('kubb_send_to_tv_btn'),

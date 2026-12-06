@@ -7,12 +7,57 @@ pub mod settings;
 pub mod updater;
 pub mod user_data;
 
-use tauri::Manager;
+use std::sync::Mutex;
+use tauri::{Emitter, Manager};
+
+struct PendingDeepLink(Mutex<Option<String>>);
+
+fn is_supported_deep_link(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    lower.starts_with("dtvsteams://")
+        || lower.starts_with("https://dtvsteams.pages.dev")
+        || lower.starts_with("http://dtvsteams.pages.dev")
+}
+
+fn extract_deep_link_from_args<S: AsRef<str>>(args: &[S]) -> Option<String> {
+    args.iter()
+        .skip(1)
+        .map(|s| s.as_ref().trim())
+        .find(|s| is_supported_deep_link(s))
+        .map(str::to_string)
+}
+
+#[tauri::command]
+fn get_pending_deep_link(state: tauri::State<'_, PendingDeepLink>) -> Option<String> {
+    state.0.lock().ok().and_then(|mut guard| guard.take())
+}
+
+fn dispatch_deep_link(app: &tauri::AppHandle, link: String) {
+    if let Some(pending) = app.try_state::<PendingDeepLink>() {
+        if let Ok(mut guard) = pending.0.lock() {
+            *guard = Some(link.clone());
+        }
+    }
+    let _ = app.emit("dtv-deep-link", link);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(link) = extract_deep_link_from_args(&args) {
+                dispatch_deep_link(app, link);
+                return;
+            }
             if let Some(win) = app.get_webview_window("main") {
                 let _ = win.unminimize();
                 let _ = win.show();
@@ -38,6 +83,9 @@ pub fn run() {
             let user_data_state = user_data::init_user_data_state(handle);
             let media_port = media_server::start_media_server(&downloads_state);
 
+            let startup_args: Vec<String> = std::env::args().collect();
+            let initial_deep_link = extract_deep_link_from_args(&startup_args);
+            app.manage(PendingDeepLink(Mutex::new(initial_deep_link)));
             app.manage(settings_state);
             app.manage(downloads_state);
             app.manage(user_data_state);
@@ -128,14 +176,51 @@ pub fn run() {
             downloads::open_downloads_folder,
             updater::check_desktop_update,
             updater::download_and_open_installer,
-            updater::open_external_url
+            updater::open_external_url,
+            get_pending_deep_link
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|_app_handle, event| {
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                if let Some(url) = urls.iter().find(|u| is_supported_deep_link(u.as_str())) {
+                    dispatch_deep_link(app_handle, url.to_string());
+                }
+            }
+            let _ = &app_handle;
             if let tauri::RunEvent::Exit = event {
                 power::apply_keep_screen_awake(false);
                 std::process::exit(0);
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_supported_deep_links() {
+        assert!(is_supported_deep_link("dtvsteams://dtvsteams.pages.dev/duboku/v/123"));
+        assert!(is_supported_deep_link("DTVSTEAMS://shows/mr_player"));
+        assert!(is_supported_deep_link("https://dtvsteams.pages.dev/shows/mr_player/watch?ep=abc"));
+        assert!(!is_supported_deep_link("https://example.com/foo"));
+        assert!(!is_supported_deep_link("--minimized"));
+    }
+
+    #[test]
+    fn extracts_deep_link_from_cli_args() {
+        let args = vec![
+            "C:\\Program Files\\dTVSteams\\dtvsteams.exe".to_string(),
+            "--some-flag".to_string(),
+            "dtvsteams://dtvsteams.pages.dev/duboku/v/55?part=2".to_string(),
+        ];
+        assert_eq!(
+            extract_deep_link_from_args(&args).as_deref(),
+            Some("dtvsteams://dtvsteams.pages.dev/duboku/v/55?part=2")
+        );
+        let empty = vec!["dtvsteams.exe".to_string()];
+        assert_eq!(extract_deep_link_from_args(&empty), None);
+    }
 }
