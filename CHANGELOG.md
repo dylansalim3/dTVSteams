@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.1](https://github.com/dylansalim3/dTVSteams/compare/v1.34.0...v1.34.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **flutter:** render mobile channel selection 1 item per row ([9b56ba0](https://github.com/dylansalim3/dTVSteams/commit/9b56ba0cef179dcff8ff0a1516a03f126ba66fbb))
+
 ## [1.34.0](https://github.com/dylansalim3/dTVSteams/compare/v1.33.3...v1.34.0) (2026-12-06)
 
 
