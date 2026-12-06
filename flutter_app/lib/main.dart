@@ -587,7 +587,10 @@ class _HomeScreenState extends State<HomeScreen> {
               AppSpacing.lg,
               AppSpacing.md,
               AppSpacing.lg,
-              MediaQuery.of(sheetCtx).padding.bottom + AppSpacing.lg,
+              (MediaQuery.of(sheetCtx).viewPadding.bottom > MediaQuery.of(sheetCtx).padding.bottom
+                      ? MediaQuery.of(sheetCtx).viewPadding.bottom
+                      : MediaQuery.of(sheetCtx).padding.bottom) +
+                  AppSpacing.lg,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,

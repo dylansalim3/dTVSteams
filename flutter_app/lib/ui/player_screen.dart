@@ -1370,17 +1370,21 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
               _setPlaybackSpeed(targetSpeed);
             }
 
+            final mq = MediaQuery.of(ctx);
+            final systemBottom =
+                mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
+
             return Container(
               decoration: BoxDecoration(
                 color: AppColors.surfaceSecondary,
                 borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
                 border: Border(top: BorderSide(color: AppColors.borderSubtle)),
               ),
-              padding: const EdgeInsets.fromLTRB(
+              padding: EdgeInsets.fromLTRB(
                 AppSpacing.lg + 2,
                 AppSpacing.md,
                 AppSpacing.lg + 2,
-                AppSpacing.xl,
+                systemBottom + AppSpacing.xl,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,

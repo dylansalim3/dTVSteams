@@ -7,9 +7,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:dtvsteams/catalog/parser.dart';
+import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/services/global_search_service.dart';
 import 'package:dtvsteams/services/share_service.dart';
 import 'package:dtvsteams/services/tv_cast_service.dart';
+import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/episode_card.dart';
 import 'package:dtvsteams/ui/send_to_tv_sheet.dart';
 import 'package:dtvsteams/ui/share_dialog.dart';
@@ -452,6 +454,109 @@ void main() {
 
       expect(session.isConnected, isFalse);
       expect(find.byKey(const Key('youtube_mini_cast_bar')), findsNothing);
+    });
+
+    testWidgets('showCastDeviceSheet reserves bottom navigation bar viewPadding so bottom controls are not cut off',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      tester.view.padding = const FakeViewPadding(top: 84, bottom: 126);
+      tester.view.viewPadding = const FakeViewPadding(top: 84, bottom: 126);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPadding);
+      addTearDown(tester.view.resetViewPadding);
+
+      final session = TvCastSessionManager.instance;
+      final dummySender = TvCastSenderService(
+        httpClient: MockClient((_) async => http.Response('{}', 404)),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (btnContext) => Center(
+                child: IconButton(
+                  key: const Key('open_cast_nav_pad_btn'),
+                  icon: const Icon(Icons.cast_rounded),
+                  onPressed: () => showCastDeviceSheet(
+                    btnContext,
+                    senderService: dummySender,
+                    sessionManager: session,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open_cast_nav_pad_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      final screenSize = tester.getSize(find.byType(Scaffold));
+      final manualBtnRect = tester.getRect(find.byKey(const Key('send_to_tv_manual_btn')));
+      expect(manualBtnRect.bottom, lessThanOrEqualTo(screenSize.height - 48.0));
+    });
+
+    testWidgets('showChannelSwitcherSheet uses max 2 items per row on phone and 3 items per row on tablet',
+        (WidgetTester tester) async {
+      // Phone viewport (411dp wide) -> 2 columns
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 2.625;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (btnCtx) => ElevatedButton(
+                key: const Key('open_channels_btn'),
+                onPressed: () => showUnifiedChannelPicker(
+                  context: btnCtx,
+                  activeId: ShowChannels.defaultChannel.id,
+                  onSelectShow: (_) {},
+                  onSelectDuboku: () {},
+                  onSelectKubb: () {},
+                  onSelectXiaobao: () {},
+                  onSelectGirigiri: () {},
+                  onSelectKazumi: () {},
+                  onSelectXifanacg: () {},
+                ),
+                child: const Text('Channels'),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open_channels_btn')));
+      await tester.pumpAndSettle();
+
+      final phoneDuboku = tester.getRect(find.byKey(const Key('duboku_entry_button')));
+      final phoneKubb = tester.getRect(find.byKey(const Key('kubb_entry_button')));
+      final phoneXiaobao = tester.getRect(find.byKey(const Key('xiaobao_entry_button')));
+      expect(phoneDuboku.top, equals(phoneKubb.top));
+      expect(phoneXiaobao.top, greaterThan(phoneDuboku.bottom));
+
+      await tester.tap(find.byTooltip('關閉'));
+      await tester.pumpAndSettle();
+
+      // Tablet viewport (800dp wide) -> 3 columns
+      tester.view.physicalSize = const Size(1600, 2400);
+      tester.view.devicePixelRatio = 2.0;
+
+      await tester.tap(find.byKey(const Key('open_channels_btn')));
+      await tester.pumpAndSettle();
+
+      final tabletDuboku = tester.getRect(find.byKey(const Key('duboku_entry_button')));
+      final tabletKubb = tester.getRect(find.byKey(const Key('kubb_entry_button')));
+      final tabletXiaobao = tester.getRect(find.byKey(const Key('xiaobao_entry_button')));
+      expect(tabletDuboku.top, equals(tabletKubb.top));
+      expect(tabletXiaobao.top, equals(tabletDuboku.top));
     });
   });
 }

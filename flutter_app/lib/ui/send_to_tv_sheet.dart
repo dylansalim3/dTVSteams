@@ -342,21 +342,31 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   @override
   Widget build(BuildContext context) {
     AppColors.watch(context);
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final mq = MediaQuery.of(context);
+    final bottomInset = mq.viewInsets.bottom;
+    final systemBottomPadding =
+        mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
+    final maxSheetHeight = (mq.size.height - mq.viewPadding.top) * 0.85;
     final payload = widget.payload;
     final webUrl = payload?.buildWebUrl() ?? 'https://dtvsteams.pages.dev/';
     final session = widget.sessionManager;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
-      child: Container(
-        decoration: BoxDecoration(
-          color: AppColors.surfaceSecondary,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
-          border: Border(top: BorderSide(color: AppColors.borderSubtle)),
-        ),
-        padding: const EdgeInsets.fromLTRB(AppSpacing.lg + 2, AppSpacing.md, AppSpacing.lg + 2, AppSpacing.xl),
-        child: SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxSheetHeight),
+        child: Container(
+          decoration: BoxDecoration(
+            color: AppColors.surfaceSecondary,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+            border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg + 2,
+            AppSpacing.md,
+            AppSpacing.lg + 2,
+            systemBottomPadding + AppSpacing.xl,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -405,7 +415,14 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                   ),
                 ],
               ),
-              if (session.isConnected) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (session.isConnected) ...[
                 const SizedBox(height: AppSpacing.md),
                 Container(
                   key: const Key('cast_connected_session_card'),
@@ -766,6 +783,10 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                   ],
                 ),
               ],
+                    ],
+                  ),
+                ),
+              ),
             ],
           ),
         ),
@@ -896,7 +917,11 @@ class YouTubeMiniCastBar extends StatelessWidget {
             AppSpacing.lg,
             AppSpacing.sm + 2,
             AppSpacing.sm,
-            MediaQuery.of(context).padding.bottom + AppSpacing.sm + 2,
+            (MediaQuery.of(context).viewPadding.bottom > MediaQuery.of(context).padding.bottom
+                    ? MediaQuery.of(context).viewPadding.bottom
+                    : MediaQuery.of(context).padding.bottom) +
+                AppSpacing.sm +
+                2,
           ),
           child: Row(
             children: [

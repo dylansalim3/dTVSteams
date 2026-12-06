@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../catalog/show_channel.dart';
+import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 import 'episode_card.dart';
 import 'show_channel_icon.dart';
@@ -140,10 +141,12 @@ Future<void> showUnifiedChannelPicker({
     useSafeArea: true,
     builder: (ctx) {
       AppColors.watch(ctx);
-      final bottomInset = MediaQuery.of(ctx).padding.bottom;
+      final mq = MediaQuery.of(ctx);
+      final systemBottomPadding =
+          mq.viewPadding.bottom > mq.padding.bottom ? mq.viewPadding.bottom : mq.padding.bottom;
       return ConstrainedBox(
         constraints: BoxConstraints(
-          maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+          maxHeight: (mq.size.height - mq.viewPadding.top) * 0.85,
         ),
         child: Container(
           decoration: BoxDecoration(
@@ -153,14 +156,14 @@ Future<void> showUnifiedChannelPicker({
           ),
           child: SafeArea(
             top: true,
-            bottom: true,
+            bottom: false,
             minimum: const EdgeInsets.only(top: AppSpacing.sm),
             child: Padding(
               padding: EdgeInsets.fromLTRB(
                 AppSpacing.lg + 4,
                 AppSpacing.sm,
                 AppSpacing.lg + 4,
-                (bottomInset + AppSpacing.xl) / 2,
+                systemBottomPadding + AppSpacing.lg,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -215,18 +218,18 @@ Future<void> showUnifiedChannelPicker({
                       ),
                     ],
                   ),
+                  const SizedBox(height: AppSpacing.xs + 2),
+                  Text(
+                    '選擇您想觀賞的綜藝節目或影劇專區，各頻道具備獨立清單與快取',
+                    style: AppType.bodyRegular.copyWith(fontSize: 13),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
                   Flexible(
                     child: SingleChildScrollView(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const SizedBox(height: AppSpacing.xs + 2),
-                          Text(
-                            '選擇您想觀賞的綜藝節目或影劇專區，各頻道具備獨立清單與快取',
-                            style: AppType.bodyRegular.copyWith(fontSize: 13),
-                          ),
-                          const SizedBox(height: AppSpacing.sm),
                           Padding(
                             padding: const EdgeInsets.only(bottom: AppSpacing.xs),
                             child: Text(
@@ -363,7 +366,7 @@ Future<void> showUnifiedChannelPicker({
                                 (const Key('xifanacg_entry_button'), 'xifanacg', '🍜', '稀飯動漫', 'XifanACG · 新番舊番劇場版', onSelectXifanacg),
                             ];
 
-                            final cols = MediaQuery.of(ctx).size.width >= 390 ? 3 : 2;
+                            final cols = (DeviceProfile().isTvDevice || mq.size.width >= 600) ? 3 : 2;
                             List<Widget> buildRows(List<(Key, String, String, String, String, VoidCallback)> portals) {
                               final rows = <Widget>[];
                               for (var i = 0; i < portals.length; i += cols) {
@@ -388,6 +391,10 @@ Future<void> showUnifiedChannelPicker({
                                               },
                                             ),
                                           ),
+                                        ],
+                                        for (var pad = chunk.length; pad < cols; pad++) ...[
+                                          const SizedBox(width: AppSpacing.sm),
+                                          const Expanded(child: SizedBox.shrink()),
                                         ],
                                       ],
                                     ),
