@@ -1802,7 +1802,7 @@ class _Kkys20DetailScreenState extends State<Kkys20DetailScreen> {
                           key: const Key('kkys20_send_to_tv_btn'),
                           icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
                           tooltip: '傳送到電視',
-                          onPressed: () => showSendToTvSheet(
+                          onPressed: () => castOrShowSendToTvSheet(
                             context,
                             TvCastPayload(
                               source: GlobalSearchSourceId.kkys20,

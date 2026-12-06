@@ -1,6 +1,7 @@
 package com.dtvsteams
 
 import com.dtvsteams.services.GlobalSearchSourceId
+import com.dtvsteams.services.TvCastControlCommand
 import com.dtvsteams.services.TvCastParser
 import com.dtvsteams.services.TvCastPayload
 import com.dtvsteams.services.TvCastReceiver
@@ -152,5 +153,38 @@ class TvCastReceiverTest {
         assertEquals(GlobalSearchSourceId.DUBOKU, captured?.source)
         assertEquals("777", captured?.id)
         assertEquals("繁花", captured?.title)
+    }
+
+    @Test
+    fun liveHttpServer_handlesRemotePlaybackControlCommands() {
+        val capturedCmd = AtomicReference<TvCastControlCommand?>()
+        val latch = CountDownLatch(1)
+        val srv = TvCastReceiver(
+            deviceNameProvider = { "Test Android TV" },
+            onCastReceived = {},
+            onControlReceived = { cmd ->
+                capturedCmd.set(cmd)
+                latch.countDown()
+            }
+        )
+        receiver = srv
+        srv.start(preferredHttpPort = 0, discoveryPort = 0)
+
+        val ctrlConn = (URL("http://127.0.0.1:${srv.port}/cast").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = 2000
+            readTimeout = 2000
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        ctrlConn.outputStream.use { os ->
+            os.write("""{"type":"control","command":"seekBy","deltaSec":10}""".toByteArray(Charsets.UTF_8))
+        }
+        assertEquals(200, ctrlConn.responseCode)
+        val body = ctrlConn.inputStream.bufferedReader().use { it.readText() }
+        assertTrue(body.contains(""""type":"control""""))
+        assertTrue(latch.await(3, TimeUnit.SECONDS))
+        assertEquals("seekBy", capturedCmd.get()?.command)
+        assertEquals(10, capturedCmd.get()?.deltaSec)
     }
 }

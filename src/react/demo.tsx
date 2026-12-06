@@ -169,15 +169,20 @@ import {
   isTauri,
 } from "./platform.js";
 import {
+  MiniCastBar,
   SendToTvModal,
   SendToTvPayload,
   TV_CLOUD_RECEIVER_ENABLED_KEY,
   TV_OWN_PAIR_CODE_STORAGE_KEY,
   TV_PAIR_CODE_STORAGE_KEY,
   TvPairReceiverModal,
+  castPayloadToActiveTvSession,
   detectIsTizenRuntime,
   normalizeTvPairCode,
   resolveTvCastRelayEndpoint,
+  saveActiveTvCastSession,
+  sendRemoteCommandToActiveTvSession,
+  useActiveTvCastSession,
 } from "./SendToTvModal.js";
 import {
   ShareLinkModal,
@@ -513,7 +518,23 @@ function AppRouterInner() {
   const [globalSearchGroups, setGlobalSearchGroups] = useState<GlobalSearchSourceGroup[]>([]);
   const tvGlobalSearchAbortRef = useRef<AbortController | null>(null);
   const [sendToTvTarget, setSendToTvTarget] = useState<SendToTvPayload | null>(null);
+  const [isCastConnectModalOpen, setIsCastConnectModalOpen] = useState(false);
+  const activeCastSession = useActiveTvCastSession();
   const [shareTarget, setShareTarget] = useState<SendToTvPayload | null>(null);
+
+  const handleCastOrOpenModal = async (target: SendToTvPayload) => {
+    if (!activeCastSession) {
+      setSendToTvTarget(target);
+      return;
+    }
+    const res = await castPayloadToActiveTvSession(target, activeCastSession);
+    if (res.ok) {
+      setStatusMessage(`已投放到 ${activeCastSession.label}：${target.title}`);
+      return;
+    }
+    setStatusMessage(res.error || "投放失敗，請重新選擇電視裝置");
+    setSendToTvTarget(target);
+  };
   const [isAppBannerDismissed, setIsAppBannerDismissed] = useState<boolean>(() => {
     try {
       return window.sessionStorage?.getItem("dtv_open_in_app_dismissed") === "1";
@@ -649,6 +670,9 @@ function AppRouterInner() {
         const data = (await res.json()) as {
           ok?: boolean;
           item?: {
+            type?: string;
+            command?: string;
+            deltaSec?: number;
             source?: string;
             id?: string;
             title?: string;
@@ -662,7 +686,7 @@ function AppRouterInner() {
         };
         const item = data?.item;
         const seq = Number(item?.seq || 0);
-        if (!item || !item.id || seq <= lastHandledCastSeqRef.current) return;
+        if (!item || (!item.id && item.type !== "control") || seq <= lastHandledCastSeqRef.current) return;
         lastHandledCastSeqRef.current = seq;
 
         void fetch(resolveTvCastRelayEndpoint(), {
@@ -671,6 +695,30 @@ function AppRouterInner() {
           body: JSON.stringify({ action: "ack", code: ownPairCode, seq }),
         }).catch(() => {});
 
+        if (item.type === "control" || String(item.source || "").toLowerCase() === "control") {
+          const cmd = String(item.command || item.id || "").trim();
+          const videoEl = document.querySelector("video");
+          if (videoEl) {
+            if (cmd === "pause") {
+              videoEl.pause();
+            } else if (cmd === "play") {
+              void videoEl.play().catch(() => {});
+            } else if (cmd === "togglePlay") {
+              if (videoEl.paused) void videoEl.play().catch(() => {});
+              else videoEl.pause();
+            } else if (cmd === "seekBy") {
+              const delta = Number(item.deltaSec || 0) || 0;
+              videoEl.currentTime = Math.max(0, videoEl.currentTime + delta);
+            } else if (cmd === "stop") {
+              videoEl.pause();
+            }
+          }
+          return;
+        }
+
+        const itemId = String(item.id || "").trim();
+        if (!itemId) return;
+
         setIsTvPairModalOpen(false);
         setIsChannelModalOpen(false);
         setIsSearchPanelOpen(false);
@@ -678,19 +726,19 @@ function AppRouterInner() {
         if (src === "tv") {
           const chId =
             item.showId ||
-            detectShowChannel({ id: item.id, title: item.title || item.id, url: item.id }).id;
+            detectShowChannel({ id: itemId, title: item.title || itemId, url: itemId }).id;
           setUserTriggeredPlay(true);
-          navigate(buildTvWatchPath(chId, item.id, item.partIndex || 0));
+          navigate(buildTvWatchPath(chId, itemId, item.partIndex || 0));
         } else if (isPortalMode(src)) {
           navigate(
-            buildPortalDetailPath(src, item.id, {
+            buildPortalDetailPath(src, itemId, {
               groupIdx: item.groupIdx,
               epIdx: item.epIdx,
               line: item.line,
             }),
           );
         }
-        setStatusMessage(`已接收手機推播：${item.title || item.id}`);
+        setStatusMessage(`已接收手機推播：${item.title || itemId}`);
       } catch {
         // Ignore transient network errors while polling.
       }
@@ -1814,14 +1862,6 @@ function AppRouterInner() {
           </span>
         </button>
 
-        <TripleCircleDownloadButton
-          episode={ep}
-          downloads={desktopRuntime ? desktopDownloads : []}
-          onClick={(e) => {
-            e.stopPropagation();
-            setDownloadTargetEp(ep);
-          }}
-        />
         <button
           type="button"
           aria-label="分享集數連結"
@@ -1843,27 +1883,14 @@ function AppRouterInner() {
             <RiShareLine className="size-4" aria-hidden="true" />
           </span>
         </button>
-        <button
-          type="button"
-          aria-label="傳送到電視"
-          title="傳送到電視"
-          className="flex size-9 cursor-pointer items-center justify-center rounded-full"
+        <TripleCircleDownloadButton
+          episode={ep}
+          downloads={desktopRuntime ? desktopDownloads : []}
           onClick={(e) => {
             e.stopPropagation();
-            setSendToTvTarget({
-              source: "tv",
-              id: ep.id,
-              title: ep.title,
-              posterUrl: ep.poster,
-              showId: showMeta.id,
-              partIndex: isSelected ? safePartIndex : 0,
-            });
+            setDownloadTargetEp(ep);
           }}
-        >
-          <span className="flex size-8 items-center justify-center rounded-full bg-background-tertiary-default text-foreground-icon-secondary hover:text-text-primary">
-            <RiCastLine className="size-4" aria-hidden="true" />
-          </span>
-        </button>
+        />
       </div>
     );
 
@@ -2224,6 +2251,27 @@ function AppRouterInner() {
                 onClick={openSettingsPage}
               />
 
+              <IconButton
+                size="small"
+                icon={RiCastLine}
+                aria-label={
+                  activeCastSession
+                    ? `已連線至 ${activeCastSession.label}（點擊管理或中斷投放）`
+                    : "投放到電視"
+                }
+                title={
+                  activeCastSession
+                    ? `已連線至 ${activeCastSession.label}`
+                    : "投放到電視 (Cast)"
+                }
+                className={
+                  activeCastSession
+                    ? "text-[var(--color-accent-foreground)]"
+                    : undefined
+                }
+                onClick={() => setIsCastConnectModalOpen(true)}
+              />
+
               {!desktopRuntime ? (
                 <>
                   <IconButton
@@ -2544,21 +2592,21 @@ function AppRouterInner() {
                         分享連結
                       </Button>
                       <Button
-                        variant="secondary"
+                        variant={activeCastSession ? "primary" : "secondary"}
                         size="small"
                         leadingIcon={RiCastLine}
-                        onClick={() =>
-                          setSendToTvTarget({
+                        onClick={() => {
+                          void handleCastOrOpenModal({
                             source: "tv",
                             id: activeEp.id,
                             title: activeEp.title,
                             posterUrl: activeEp.poster,
                             showId: detectShowChannel(activeEp).id,
                             partIndex: safePartIndex,
-                          })
-                        }
+                          });
+                        }}
                       >
-                        傳送到電視
+                        {activeCastSession ? `投放到 ${activeCastSession.label}` : "傳送到電視"}
                       </Button>
                     </div>
                   </div>
@@ -3802,14 +3850,39 @@ function AppRouterInner() {
           open={Boolean(shareTarget)}
           onClose={() => setShareTarget(null)}
           target={shareTarget}
-          onSendToTv={(target) => setSendToTvTarget(target)}
+          onSendToTv={(target) => {
+            void handleCastOrOpenModal(target);
+          }}
         />
 
         <SendToTvModal
-          open={Boolean(sendToTvTarget)}
-          onClose={() => setSendToTvTarget(null)}
+          open={Boolean(sendToTvTarget) || isCastConnectModalOpen}
+          onClose={() => {
+            setSendToTvTarget(null);
+            setIsCastConnectModalOpen(false);
+          }}
           payload={sendToTvTarget}
           onNotice={setStatusMessage}
+        />
+
+        <MiniCastBar
+          session={activeCastSession}
+          onManage={() => setIsCastConnectModalOpen(true)}
+          onTogglePlayPause={
+            activeCastSession
+              ? () => {
+                  void sendRemoteCommandToActiveTvSession("togglePlay", activeCastSession).then(
+                    (res) => {
+                      if (!res.ok) setStatusMessage(res.error || "電視遙控失敗");
+                    },
+                  );
+                }
+              : undefined
+          }
+          onDisconnect={() => {
+            saveActiveTvCastSession(null);
+            setStatusMessage("已中斷電視投放連線");
+          }}
         />
 
         <TvPairReceiverModal

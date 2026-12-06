@@ -185,21 +185,43 @@ void main() {
       expect(find.text('綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家'), findsOneWidget);
       expect(find.text('1.0x'), findsOneWidget);
 
-      // 6.2 Cycle playback speeds: 1.0x -> 1.25x -> 1.5x -> 2.0x -> 1.0x
-      await tester.tap(find.text('1.0x'));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('1.25x'), findsOneWidget);
+      // 6.2 Open discrete playback speed slider (0.5x, 0.75x, 1.0x, 1.25x, 1.5x, 1.75x, 2.0x)
+      await tester.tap(find.byKey(const Key('player_speed_chip_btn')));
+      await tester.pumpAndSettle();
 
-      await tester.tap(find.text('1.25x'));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('1.5x'), findsOneWidget);
+      final sliderFinder = find.byKey(const Key('playback_speed_slider'));
+      expect(sliderFinder, findsOneWidget);
+      final slider = tester.widget<Slider>(sliderFinder);
+      expect(slider.divisions, equals(6));
+      expect(slider.min, equals(0.0));
+      expect(slider.max, equals(6.0));
 
-      await tester.tap(find.text('1.5x'));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('2.0x'), findsOneWidget);
+      // Decrease to 0.75x and 0.5x
+      await tester.tap(find.byKey(const Key('playback_speed_decrease_btn')));
+      await tester.pump();
+      expect(find.byKey(const Key('playback_speed_sheet_value')), findsOneWidget);
+      expect(tester.widget<Text>(find.byKey(const Key('playback_speed_sheet_value'))).data, equals('0.75x'));
 
-      await tester.tap(find.text('2.0x'));
-      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byKey(const Key('playback_speed_decrease_btn')));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('playback_speed_sheet_value'))).data, equals('0.5x'));
+
+      // Tap discrete stage label 1.75x, then + button to 2.0x, then reset to 1.0x
+      await tester.tap(find.text('1.75x'));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('playback_speed_sheet_value'))).data, equals('1.75x'));
+
+      await tester.tap(find.byKey(const Key('playback_speed_increase_btn')));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('playback_speed_sheet_value'))).data, equals('2.0x'));
+
+      await tester.tap(find.byKey(const Key('playback_speed_reset_btn')));
+      await tester.pump();
+      expect(tester.widget<Text>(find.byKey(const Key('playback_speed_sheet_value'))).data, equals('1.0x'));
+
+      // Close speed sheet
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
       expect(find.text('1.0x'), findsOneWidget);
 
       // 6.3 Verify Parts navigation chips inside player OSD

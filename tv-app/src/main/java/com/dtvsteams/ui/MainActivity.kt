@@ -1,6 +1,7 @@
 package com.dtvsteams.ui
 
 import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -60,6 +61,15 @@ class MainActivity : AppCompatActivity() {
         tvCastReceiver = TvCastReceiver(
             onCastReceived = { payload ->
                 runOnUiThread { handleIncomingTvCast(payload) }
+            },
+            onControlReceived = { cmd ->
+                runOnUiThread {
+                    sendBroadcast(Intent(PlayerActivity.ACTION_TV_CAST_CONTROL).apply {
+                        setPackage(packageName)
+                        putExtra(PlayerActivity.EXTRA_CAST_COMMAND, cmd.command)
+                        putExtra(PlayerActivity.EXTRA_CAST_DELTA_SEC, cmd.deltaSec)
+                    })
+                }
             }
         ).also { it.start() }
 

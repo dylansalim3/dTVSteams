@@ -1771,7 +1771,7 @@ class _GirigiriDetailScreenState extends State<GirigiriDetailScreen> {
                           key: const Key('girigiri_send_to_tv_btn'),
                           icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
                           tooltip: '傳送到電視',
-                          onPressed: () => showSendToTvSheet(
+                          onPressed: () => castOrShowSendToTvSheet(
                             context,
                             TvCastPayload(
                               source: GlobalSearchSourceId.girigiri,

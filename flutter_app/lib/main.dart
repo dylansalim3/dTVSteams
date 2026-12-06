@@ -31,6 +31,7 @@ import 'ui/kkys20_screen.dart';
 import 'ui/kubb_screen.dart';
 import 'ui/nunuyy_screen.dart';
 import 'ui/player_screen.dart';
+import 'ui/send_to_tv_sheet.dart';
 import 'ui/xiaobao_screen.dart';
 import 'ui/xifanacg_screen.dart';
 
@@ -539,6 +540,18 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Future<void> loadMoreEpisodes() => goToPage(currentPage + 1);
 
+  void _pushLocalPlayer(CatalogEpisode ep, int targetPartIndex) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => NativePlayerScreen(
+          episode: ep,
+          initialPartIndex: targetPartIndex,
+          playlist: displayEpisodes,
+        ),
+      ),
+    );
+  }
+
   void _openPlayer(CatalogEpisode ep, int partIndex) {
     int targetPartIndex = partIndex;
     if (partIndex == 0 && ep.parts.length > 1) {
@@ -553,15 +566,73 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     }
 
-    Navigator.of(context).push(
-      MaterialPageRoute(
-        builder: (_) => NativePlayerScreen(
-          episode: ep,
-          initialPartIndex: targetPartIndex,
-          playlist: displayEpisodes,
-        ),
-      ),
-    );
+    final castSession = TvCastSessionManager.instance;
+    if (!DeviceProfile().isTvDevice && castSession.isConnected) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        useSafeArea: true,
+        builder: (sheetCtx) {
+          AppColors.watch(sheetCtx);
+          final label = ep.parts.length > targetPartIndex
+              ? '${ep.title} (${ep.parts[targetPartIndex].label})'
+              : ep.title;
+          return Container(
+            decoration: BoxDecoration(
+              color: AppColors.surfaceSecondary,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+              border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+            ),
+            padding: EdgeInsets.fromLTRB(
+              AppSpacing.lg,
+              AppSpacing.md,
+              AppSpacing.lg,
+              MediaQuery.of(sheetCtx).padding.bottom + AppSpacing.lg,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppType.body2Medium.copyWith(color: AppColors.textPrimary),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                ListTile(
+                  key: const Key('cast_prompt_play_on_tv'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.cast_connected_rounded, color: AppColors.accentForeground),
+                  title: Text('在「${castSession.connectedLabel}」上播放', style: AppType.body2Medium),
+                  subtitle: Text('立即投放到已連線的電視', style: AppType.caption1Regular.copyWith(color: AppColors.textSecondary)),
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    castOrShowSendToTvSheet(
+                      context,
+                      TvCastPayload.fromCatalogEpisode(ep, partIndex: targetPartIndex),
+                    );
+                  },
+                ),
+                ListTile(
+                  key: const Key('cast_prompt_play_locally'),
+                  contentPadding: EdgeInsets.zero,
+                  leading: Icon(Icons.play_circle_outline_rounded, color: AppColors.textPrimary),
+                  title: Text('在手機播放', style: AppType.body2Medium),
+                  onTap: () {
+                    Navigator.of(sheetCtx).pop();
+                    _pushLocalPlayer(ep, targetPartIndex);
+                  },
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      return;
+    }
+
+    _pushLocalPlayer(ep, targetPartIndex);
   }
 
   void _handleIncomingDeepLink(String rawUrl) {
@@ -962,10 +1033,37 @@ class _HomeScreenState extends State<HomeScreen> {
                           isMedium: isMedium,
                         ),
 
-                        // Action Buttons: Downloads (Library), Settings
+                        // Action Buttons: Cast (YouTube-style), Downloads (Library), Settings
                         Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            if (!DeviceProfile().isTvDevice) ...[
+                              ListenableBuilder(
+                                listenable: TvCastSessionManager.instance,
+                                builder: (context, _) {
+                                  final castSession = TvCastSessionManager.instance;
+                                  final isConnected = castSession.isConnected;
+                                  return TvFocusableIconButton(
+                                    key: const Key('header_cast_button'),
+                                    size: btnConstraints.minWidth,
+                                    tooltip: isConnected
+                                        ? '已連線至 ${castSession.connectedLabel}'
+                                        : '投放到電視',
+                                    icon: Icon(
+                                      isConnected
+                                          ? Icons.cast_connected_rounded
+                                          : Icons.cast_rounded,
+                                      size: 20,
+                                      color: isConnected
+                                          ? AppColors.accentForeground
+                                          : AppColors.textSecondary,
+                                    ),
+                                    onPressed: () => showCastDeviceSheet(context),
+                                  );
+                                },
+                              ),
+                              const SizedBox(width: 4),
+                            ],
                             TvFocusableIconButton(
                               size: btnConstraints.minWidth,
                               tooltip: '下載庫',
@@ -1503,6 +1601,14 @@ class _HomeScreenState extends State<HomeScreen> {
       ),
       ),
       ),
+        bottomNavigationBar: DeviceProfile().isTvDevice
+            ? null
+            : ListenableBuilder(
+                listenable: TvCastSessionManager.instance,
+                builder: (context, _) => YouTubeMiniCastBar(
+                  onTap: () => showCastDeviceSheet(context),
+                ),
+              ),
     ),
     );
   }

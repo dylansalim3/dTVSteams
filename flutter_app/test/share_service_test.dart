@@ -1,11 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:dtvsteams/catalog/parser.dart';
+import 'package:dtvsteams/services/global_search_service.dart';
 import 'package:dtvsteams/services/share_service.dart';
+import 'package:dtvsteams/services/tv_cast_service.dart';
 import 'package:dtvsteams/ui/episode_card.dart';
+import 'package:dtvsteams/ui/send_to_tv_sheet.dart';
 import 'package:dtvsteams/ui/share_dialog.dart';
 
 void main() {
@@ -164,6 +170,8 @@ void main() {
         ),
       );
 
+      expect(find.byTooltip('傳送到電視'), findsNothing);
+
       final playCenter = tester.getCenter(find.byTooltip('播放節目'));
       final favCenter = tester.getCenter(find.byTooltip('加入收藏'));
       final deleteCenter = tester.getCenter(find.byTooltip('刪除此集離線檔案'));
@@ -175,11 +183,39 @@ void main() {
       expect(shareCenter.dy, equals(downloadCenter.dy));
       expect(playCenter.dy, equals(downloadCenter.dy));
 
+      // Download button is the last (rightmost) button in the action bar.
+      expect(downloadCenter.dx, greaterThan(shareCenter.dx));
+      expect(shareCenter.dx, greaterThan(deleteCenter.dx));
+      expect(deleteCenter.dx, greaterThan(favCenter.dx));
+
       expect(tester.getSize(find.byTooltip('播放節目')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('加入收藏')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byTooltip('分享連結')), equals(const Size(44, 44)));
       expect(tester.getSize(find.byType(TripleCircleDownloadButton)), equals(const Size(44, 44)));
+
+      // Every action button's painted circular background must use the smaller
+      // 36x36 visual circle (matching TripleCircleDownloadButton), not 44x44.
+      Size visualCircleSize(Finder actionFinder) {
+        final circleFinder = find.descendant(
+          of: actionFinder,
+          matching: find.byWidgetPredicate((widget) {
+            if (widget is! Container) return false;
+            final deco = widget.decoration;
+            return deco is BoxDecoration &&
+                deco.shape == BoxShape.circle &&
+                deco.color != null;
+          }),
+        );
+        expect(circleFinder, findsOneWidget);
+        return tester.getSize(circleFinder);
+      }
+
+      expect(visualCircleSize(find.byTooltip('播放節目')), equals(const Size(36, 36)));
+      expect(visualCircleSize(find.byTooltip('加入收藏')), equals(const Size(36, 36)));
+      expect(visualCircleSize(find.byTooltip('刪除此集離線檔案')), equals(const Size(36, 36)));
+      expect(visualCircleSize(find.byTooltip('分享連結')), equals(const Size(36, 36)));
+      expect(visualCircleSize(find.byType(TripleCircleDownloadButton)), equals(const Size(36, 36)));
     });
   });
 
@@ -265,6 +301,157 @@ void main() {
       await tester.pump();
 
       expect(log.any((call) => call.method == 'shareFile'), isTrue);
+    });
+  });
+
+  group('YouTube-style Cast Session Tests', () {
+    tearDown(() {
+      TvCastSessionManager.instance.disconnect();
+    });
+
+    test('TvCastSessionManager connects, casts to connected device, and disconnects', () async {
+      final requests = <Map<String, dynamic>>[];
+      final sender = TvCastSenderService(
+        httpClient: MockClient((req) async {
+          requests.add(jsonDecode(req.body) as Map<String, dynamic>);
+          return http.Response(jsonEncode({'ok': true}), 200);
+        }),
+      );
+
+      final session = TvCastSessionManager.instance;
+      expect(session.isConnected, isFalse);
+
+      await session.connectToTarget(
+        const TvCastTarget(host: '192.168.1.88', name: '客廳 Samsung TV'),
+        sender: sender,
+      );
+      expect(session.isConnected, isTrue);
+      expect(session.connectedLabel, '客廳 Samsung TV');
+
+      final err = await session.castPayload(
+        const TvCastPayload(
+          source: GlobalSearchSourceId.duboku,
+          id: 'v999',
+          title: '繁花',
+        ),
+        sender: sender,
+      );
+      expect(err, isNull);
+      expect(requests, hasLength(1));
+      expect(session.lastCastPayload?.title, '繁花');
+      expect(session.isRemotePaused, isFalse);
+
+      // Remote playback control commands (pause -> play -> seekBy -> stop)
+      expect(await session.sendRemoteCommand('togglePlay', sender: sender), isNull);
+      expect(session.isRemotePaused, isTrue);
+      expect(requests.last['command'], 'pause');
+
+      expect(await session.sendRemoteCommand('togglePlay', sender: sender), isNull);
+      expect(session.isRemotePaused, isFalse);
+      expect(requests.last['command'], 'play');
+
+      expect(await session.sendRemoteCommand('seekBy', deltaSec: 10, sender: sender), isNull);
+      expect(requests.last['command'], 'seekBy');
+      expect(requests.last['deltaSec'], 10);
+
+      expect(await session.sendRemoteCommand('stop', sender: sender), isNull);
+      expect(session.lastCastPayload, isNull);
+
+      // DLNA Smart TV SOAP AVTransport cast verification
+      final dlnaSoapActions = <String>[];
+      final dlnaSender = TvCastSenderService(
+        httpClient: MockClient((req) async {
+          dlnaSoapActions.add(req.headers['SOAPACTION'] ?? '');
+          return http.Response('<s:Envelope/>', 200);
+        }),
+      );
+      const dlnaTarget = TvCastTarget(
+        host: '192.168.1.99',
+        port: 49152,
+        name: 'Sony Bravia DLNA',
+        kind: TvCastTargetKind.dlna,
+        controlUrl: 'http://192.168.1.99:49152/AVTransport/control',
+      );
+      expect(
+        await dlnaSender.sendToTv(
+          dlnaTarget,
+          const TvCastPayload(
+            source: GlobalSearchSourceId.duboku,
+            id: 'v999',
+            title: '繁花',
+            resolvedMediaUrl: 'https://cdn.example.com/stream.m3u8',
+          ),
+        ),
+        isNull,
+      );
+      expect(dlnaSoapActions.any((s) => s.contains('SetAVTransportURI')), isTrue);
+      expect(dlnaSoapActions.any((s) => s.contains('#Play')), isTrue);
+
+      session.disconnect();
+      expect(session.isConnected, isFalse);
+      expect(session.lastCastPayload, isNull);
+    });
+
+    testWidgets('showCastDeviceSheet connects pairing code without media and YouTubeMiniCastBar renders & disconnects',
+        (WidgetTester tester) async {
+      final session = TvCastSessionManager.instance;
+      final dummySender = TvCastSenderService(
+        httpClient: MockClient((_) async => http.Response('{}', 404)),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ListenableBuilder(
+            listenable: session,
+            builder: (context, _) => Scaffold(
+              body: Builder(
+                builder: (btnContext) => Center(
+                  child: IconButton(
+                    key: const Key('open_cast_sheet_btn'),
+                    icon: const Icon(Icons.cast_rounded),
+                    onPressed: () => showCastDeviceSheet(
+                      btnContext,
+                      senderService: dummySender,
+                      sessionManager: session,
+                    ),
+                  ),
+                ),
+              ),
+              bottomNavigationBar: YouTubeMiniCastBar(
+                sessionManager: session,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+
+      expect(find.byKey(const Key('youtube_mini_cast_bar')), findsNothing);
+
+      await tester.tap(find.byKey(const Key('open_cast_sheet_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(find.text('投放到電視 (Cast)'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('send_to_tv_pair_code_input')));
+      await tester.enterText(find.byKey(const Key('send_to_tv_pair_code_input')), 'k8m2xp');
+      await tester.pump();
+      await tester.ensureVisible(find.byKey(const Key('send_to_tv_pair_send_btn')));
+      await tester.tap(find.byKey(const Key('send_to_tv_pair_send_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      expect(session.isConnected, isTrue);
+      expect(session.connectedPairingCode, 'K8M2XP');
+      expect(find.byKey(const Key('youtube_mini_cast_bar')), findsOneWidget);
+      expect(find.textContaining('已連線至 電視配對 K8M2XP'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('mini_cast_disconnect_btn')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 200));
+
+      expect(session.isConnected, isFalse);
+      expect(find.byKey(const Key('youtube_mini_cast_bar')), findsNothing);
     });
   });
 }

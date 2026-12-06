@@ -42,6 +42,7 @@ class MainActivity : FlutterActivity() {
     private val SHARE_CHANNEL = "com.dtvsteams.dtvsteams/share"
     private val DOWNLOAD_CHANNEL = "com.dtvsteams.dtvsteams/background_download"
     private val DEEPLINK_CHANNEL = "com.dtvsteams.dtvsteams/deeplink"
+    private val CAST_CHANNEL = "com.dtvsteams.dtvsteams/cast"
     private val REQUEST_CODE_PICK_DIR = 3001
     private val ACTION_PIP_CONTROL = "com.dtvsteams.dtvsteams.ACTION_PIP_CONTROL"
     private val EXTRA_CONTROL_TYPE = "control_type"
@@ -57,6 +58,7 @@ class MainActivity : FlutterActivity() {
     private var shareChannel: MethodChannel? = null
     private var downloadChannel: MethodChannel? = null
     private var deepLinkChannel: MethodChannel? = null
+    private var castChannel: MethodChannel? = null
     private var pendingDeepLink: String? = null
     private var pendingDirResult: MethodChannel.Result? = null
     private var autoPipEnabled: Boolean = false
@@ -736,6 +738,22 @@ class MainActivity : FlutterActivity() {
                     val link = pendingDeepLink
                     pendingDeepLink = null
                     result.success(link)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        castChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CAST_CHANNEL)
+        castChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "openSystemCastSettings" -> {
+                    val launched = runCatching {
+                        startActivity(Intent(Settings.ACTION_CAST_SETTINGS).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        })
+                        true
+                    }.getOrDefault(false)
+                    result.success(launched)
                 }
                 else -> result.notImplemented()
             }

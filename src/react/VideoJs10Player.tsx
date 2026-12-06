@@ -1,8 +1,9 @@
-import React, { useEffect, useRef, useState, useCallback } from "react";
+import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import Hls from "hls.js";
 import "@videojs/react/video/skin.css";
 import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
 import {
+  RiAddLine,
   RiAlarmLine,
   RiArrowLeftLine,
   RiAspectRatioLine,
@@ -23,6 +24,7 @@ import {
   RiRewindLine,
   RiSpeedLine,
   RiSpeedUpLine,
+  RiSubtractLine,
   RiTimerLine,
   RiVolumeMuteLine,
   RiVolumeUpLine,
@@ -35,7 +37,7 @@ import { cx } from "@/utils/cx";
 import { isAndroidDevice, isIosDevice } from "./download.js";
 import { desktopSetKeepScreenAwake, desktopToggleMiniMode, isTauri } from "./platform.js";
 
-const PLAYBACK_SPEEDS = [1.0, 1.25, 1.5, 2.0] as const;
+const PLAYBACK_SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
 
 export function format12HourClock(date: Date = new Date()): string {
   const hours = date.getHours();
@@ -250,6 +252,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
   // Flutter PlayerScreen parity states (Slice 2 + Slice 3)
   const [playbackSpeed, setPlaybackSpeed] = useState<number>(1.0);
+  const [showSpeedSlider, setShowSpeedSlider] = useState<boolean>(false);
   const [aspectModeIdx, setAspectModeIdx] = useState<number>(0);
   const [isLongPress2x, setIsLongPress2x] = useState<boolean>(false);
   const [seekFeedback, setSeekFeedback] = useState<{ forward: boolean; seconds: number } | null>(null);
@@ -959,15 +962,26 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
     }
   }, [isScreenLocked]);
 
-  const handleCyclePlaybackSpeed = useCallback(() => {
-    setPlaybackSpeed((prev) => {
-      const curIdx = PLAYBACK_SPEEDS.indexOf(prev as (typeof PLAYBACK_SPEEDS)[number]);
-      const next = PLAYBACK_SPEEDS[(curIdx + 1) % PLAYBACK_SPEEDS.length];
-      if (videoRef.current) {
-        videoRef.current.playbackRate = next;
+  const currentSpeedIdx = useMemo(() => {
+    let bestIdx = 2; // 1.0x default
+    let bestDiff = Infinity;
+    PLAYBACK_SPEEDS.forEach((s, idx) => {
+      const diff = Math.abs(s - playbackSpeed);
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        bestIdx = idx;
       }
-      return next;
     });
+    return bestIdx;
+  }, [playbackSpeed]);
+
+  const applyDiscretePlaybackSpeed = useCallback((idx: number) => {
+    const clamped = Math.max(0, Math.min(PLAYBACK_SPEEDS.length - 1, Math.round(idx)));
+    const next = PLAYBACK_SPEEDS[clamped];
+    setPlaybackSpeed(next);
+    if (videoRef.current) {
+      videoRef.current.playbackRate = next;
+    }
   }, []);
 
   const handleCycleAspectRatio = useCallback(() => {
@@ -1839,22 +1853,116 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             <RiSpeedLine className="size-3.5" aria-hidden="true" />
           </button>
 
-          <button
-            type="button"
-            aria-label="調整播放倍速"
-            disabled={isScreenLocked}
-            title="切換播放倍速 (1x / 1.25x / 1.5x / 2x)"
-            onClick={handleCyclePlaybackSpeed}
-            className={cx(
-              "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-              playbackSpeed !== 1.0
-                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
-              isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
-            )}
-          >
-            <span>{playbackSpeed}x</span>
-          </button>
+          <div className="relative">
+            <button
+              type="button"
+              aria-label="調整播放倍速"
+              aria-expanded={showSpeedSlider}
+              disabled={isScreenLocked}
+              title="調整播放倍速 (0.5x – 2x)"
+              onClick={() => setShowSpeedSlider((prev) => !prev)}
+              className={cx(
+                "inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-caption-1-semibold tabular-nums transition-colors focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                playbackSpeed !== 1.0 || showSpeedSlider
+                  ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                  : "border-separator-border bg-background-primary-default text-text-primary hover:border-border-button-hover",
+                isScreenLocked ? "cursor-not-allowed opacity-50" : "cursor-pointer",
+              )}
+            >
+              <span>{playbackSpeed}x</span>
+            </button>
+
+            {showSpeedSlider && !isScreenLocked ? (
+              <div
+                role="dialog"
+                aria-label="播放倍速滑桿"
+                className="absolute bottom-full start-0 z-30 mb-2 w-72 rounded-2xl border border-border-button-default bg-background-secondary-default p-3 text-text-primary shadow-xl sm:w-80"
+              >
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="text-caption-1-semibold text-text-primary">播放倍速</span>
+                    <span className="rounded-full bg-accent-500/15 px-2 py-0.5 text-caption-1-semibold tabular-nums text-[var(--color-accent-foreground)]">
+                      {playbackSpeed}x
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1">
+                    {playbackSpeed !== 1.0 ? (
+                      <button
+                        type="button"
+                        onClick={() => applyDiscretePlaybackSpeed(2)}
+                        className="cursor-pointer rounded-md border border-separator-border px-1.5 py-0.5 text-caption-1-medium text-text-secondary hover:border-border-button-hover hover:text-text-primary"
+                      >
+                        重設 1x
+                      </button>
+                    ) : null}
+                    <CloseButton
+                      size="xs"
+                      aria-label="關閉倍速調整"
+                      onClick={() => setShowSpeedSlider(false)}
+                    />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    aria-label="減慢倍速"
+                    disabled={currentSpeedIdx <= 0}
+                    onClick={() => applyDiscretePlaybackSpeed(currentSpeedIdx - 1)}
+                    className={cx(
+                      "flex size-7 shrink-0 items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-primary transition-colors",
+                      currentSpeedIdx <= 0
+                        ? "cursor-not-allowed opacity-40"
+                        : "cursor-pointer hover:border-border-button-hover",
+                    )}
+                  >
+                    <RiSubtractLine className="size-3.5" aria-hidden="true" />
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={PLAYBACK_SPEEDS.length - 1}
+                    step={1}
+                    value={currentSpeedIdx}
+                    aria-label="播放倍速滑桿"
+                    aria-valuetext={`${playbackSpeed}x`}
+                    onChange={(e) => applyDiscretePlaybackSpeed(Number(e.target.value))}
+                    className="h-2 flex-1 cursor-pointer accent-accent-500"
+                  />
+                  <button
+                    type="button"
+                    aria-label="加快倍速"
+                    disabled={currentSpeedIdx >= PLAYBACK_SPEEDS.length - 1}
+                    onClick={() => applyDiscretePlaybackSpeed(currentSpeedIdx + 1)}
+                    className={cx(
+                      "flex size-7 shrink-0 items-center justify-center rounded-lg border border-separator-border bg-background-primary-default text-text-primary transition-colors",
+                      currentSpeedIdx >= PLAYBACK_SPEEDS.length - 1
+                        ? "cursor-not-allowed opacity-40"
+                        : "cursor-pointer hover:border-border-button-hover",
+                    )}
+                  >
+                    <RiAddLine className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-1">
+                  {PLAYBACK_SPEEDS.map((s, idx) => (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => applyDiscretePlaybackSpeed(idx)}
+                      className={cx(
+                        "cursor-pointer rounded-md px-1 py-0.5 text-[11px] font-semibold tabular-nums transition-colors",
+                        idx === currentSpeedIdx
+                          ? "bg-accent-500 text-[var(--color-text-on-accent)]"
+                          : "text-text-secondary hover:text-text-primary",
+                      )}
+                    >
+                      {s}x
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
 
           <button
             type="button"

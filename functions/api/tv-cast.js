@@ -93,6 +93,21 @@ function normalizeIncomingPayload(body) {
       ? body.payload
       : body;
   if (!candidate || typeof candidate !== "object") return null;
+
+  const type = String(candidate.type || "").trim().toLowerCase();
+  if (type === "control") {
+    const command = String(candidate.command || "").trim();
+    if (!command) return null;
+    const deltaSec = Number(candidate.deltaSec || 0) || 0;
+    return {
+      type: "control",
+      source: "control",
+      id: command,
+      command,
+      deltaSec,
+    };
+  }
+
   const source = String(candidate.source || "").trim().toLowerCase();
   const id = String(candidate.id || "").trim();
   const link = String(candidate.link || candidate.url || "").trim();

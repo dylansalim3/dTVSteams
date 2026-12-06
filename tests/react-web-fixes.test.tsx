@@ -312,18 +312,46 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     });
     Object.defineProperty(videoEl, "duration", { value: 1800, configurable: true });
 
-    // Playback speed cycle: 1x -> 1.25x -> 1.5x -> 2x -> 1x
+    // Discrete playback speed slider (0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0)
     const speedBtn = screen.getByRole("button", { name: "調整播放倍速" });
     expect(speedBtn.textContent).toBe("1x");
     fireEvent.click(speedBtn);
+
+    const speedDialog = screen.getByRole("dialog", { name: "播放倍速滑桿" });
+    expect(speedDialog).toBeTruthy();
+
+    const slider = screen.getByRole("slider", { name: "播放倍速滑桿" }) as HTMLInputElement;
+    expect(slider.min).toBe("0");
+    expect(slider.max).toBe("6");
+    expect(slider.step).toBe("1");
+    expect(slider.value).toBe("2");
+
+    // Decrease via - button: 1x -> 0.75x -> 0.5x
+    fireEvent.click(screen.getByRole("button", { name: "減慢倍速" }));
+    expect(speedBtn.textContent).toBe("0.75x");
+    expect(videoEl.playbackRate).toBe(0.75);
+    fireEvent.click(screen.getByRole("button", { name: "減慢倍速" }));
+    expect(speedBtn.textContent).toBe("0.5x");
+    expect(videoEl.playbackRate).toBe(0.5);
+
+    // Slide to stage 3 (1.25x), stage 5 (1.75x), and stage 6 (2x)
+    fireEvent.change(slider, { target: { value: "3" } });
     expect(speedBtn.textContent).toBe("1.25x");
     expect(videoEl.playbackRate).toBe(1.25);
-    fireEvent.click(speedBtn);
-    expect(speedBtn.textContent).toBe("1.5x");
-    fireEvent.click(speedBtn);
+
+    fireEvent.change(slider, { target: { value: "5" } });
+    expect(speedBtn.textContent).toBe("1.75x");
+    expect(videoEl.playbackRate).toBe(1.75);
+
+    fireEvent.click(screen.getByRole("button", { name: "加快倍速" }));
     expect(speedBtn.textContent).toBe("2x");
-    fireEvent.click(speedBtn);
+    expect(videoEl.playbackRate).toBe(2.0);
+
+    // Reset back to 1x
+    fireEvent.click(screen.getByRole("button", { name: "重設 1x" }));
     expect(speedBtn.textContent).toBe("1x");
+    expect(videoEl.playbackRate).toBe(1.0);
+    fireEvent.click(screen.getByRole("button", { name: "關閉倍速調整" }));
 
     // Aspect ratio cycle: 適中 Fit -> 填滿 Fill -> 延展 16:9
     const aspectBtn = screen.getByRole("button", { name: "切換畫面比例" });

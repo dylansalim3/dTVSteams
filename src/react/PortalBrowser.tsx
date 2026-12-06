@@ -32,7 +32,12 @@ import { Skeleton } from "@/components/base/skeleton/skeleton";
 import { cx } from "@/utils/cx";
 import { EpisodeItem, SHOW_CHANNELS } from "./channels.js";
 import { DeleteDownloadsModal } from "./DeleteDownloadsModal.js";
-import { SendToTvModal } from "./SendToTvModal.js";
+import {
+  SendToTvModal,
+  SendToTvPayload,
+  castPayloadToActiveTvSession,
+  useActiveTvCastSession,
+} from "./SendToTvModal.js";
 import { ShareLinkModal } from "./ShareLinkModal.js";
 import {
   GLOBAL_SEARCH_CHANGE_EVENT,
@@ -492,6 +497,7 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
 
   const isDesktop = useIsDesktopViewport();
   const [isSendToTvOpen, setIsSendToTvOpen] = useState(false);
+  const activeCastSession = useActiveTvCastSession();
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
   const isDuboku = mode === "duboku";
   const isKubb = mode === "kubb";
@@ -1900,12 +1906,35 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                   分享連結
                 </Button>
                 <Button
-                  variant="secondary"
+                  variant={activeCastSession ? "primary" : "secondary"}
                   size="small"
                   leadingIcon={RiCastLine}
-                  onClick={() => setIsSendToTvOpen(true)}
+                  onClick={() => {
+                    const payload: SendToTvPayload = {
+                      source: mode,
+                      id: selectedDetail.id,
+                      title: selectedDetail.title,
+                      posterUrl: selectedDetail.posterUrl,
+                      groupIdx: selectedGroupIdx,
+                      epIdx: selectedEpisodeIdx,
+                    };
+                    if (!activeCastSession) {
+                      setIsSendToTvOpen(true);
+                      return;
+                    }
+                    void castPayloadToActiveTvSession(payload, activeCastSession).then(
+                      (res) => {
+                        if (res.ok) {
+                          showToast(`已投放到 ${activeCastSession.label}`);
+                        } else {
+                          showToast(res.error || "投放失敗");
+                          setIsSendToTvOpen(true);
+                        }
+                      },
+                    );
+                  }}
                 >
-                  傳送到電視
+                  {activeCastSession ? `投放到 ${activeCastSession.label}` : "傳送到電視"}
                 </Button>
                 {desktopRuntime ? (
                   <>
@@ -3157,7 +3186,20 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               groupIdx: selectedGroupIdx,
               epIdx: selectedEpisodeIdx,
             }}
-            onSendToTv={() => setIsSendToTvOpen(true)}
+            onSendToTv={(target) => {
+              if (!activeCastSession) {
+                setIsSendToTvOpen(true);
+                return;
+              }
+              void castPayloadToActiveTvSession(target, activeCastSession).then((res) => {
+                if (res.ok) {
+                  showToast(`已投放到 ${activeCastSession.label}`);
+                } else {
+                  showToast(res.error || "投放失敗");
+                  setIsSendToTvOpen(true);
+                }
+              });
+            }}
           />
           <SendToTvModal
             open={isSendToTvOpen}

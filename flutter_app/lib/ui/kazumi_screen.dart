@@ -1335,7 +1335,7 @@ class _KazumiDetailScreenState extends State<KazumiDetailScreen> {
               key: const Key('kazumi_send_to_tv_btn'),
               icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
               tooltip: '傳送到電視',
-              onPressed: () => showSendToTvSheet(
+              onPressed: () => castOrShowSendToTvSheet(
                 context,
                 TvCastPayload(
                   source: GlobalSearchSourceId.kazumi,

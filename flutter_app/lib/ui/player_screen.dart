@@ -94,12 +94,13 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   late CatalogEpisode _currentEpisode;
   late int _currentPartIndex;
   VideoPlayerController? _controller;
+  String? _resolvedStreamUrl;
   bool _isLoading = true;
   String? _errorMessage;
   bool _showOsd = true;
   Timer? _osdTimer;
   double _playbackSpeed = 1.0;
-  final List<double> _availableSpeeds = [1.0, 1.25, 1.5, 2.0];
+  static const List<double> _availableSpeeds = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
   bool _isAutoAdvancing = false;
 
   // Auto-play next part/episode countdown state
@@ -337,6 +338,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _currentPartIndex = widget.initialPartIndex;
     _pipManager.isInPipMode.addListener(_onPipUpdate);
     _pipManager.onPipAction = _handlePipAction;
+    if (DeviceProfile().isTvDevice) {
+      TvCastReceiverService().setOnControlReceived(_handleRemoteCastControl);
+    }
     _pipManager.setPlaybackState(false);
     _syncAutoPip(force: true);
     _playbackBridge.onMediaAction = _handleMediaAction;
@@ -976,6 +980,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       if (mounted) {
         setState(() {
           _controller = controller;
+          _resolvedStreamUrl = null;
           _isLoading = false;
           _isAutoAdvancing = false;
         });
@@ -1208,6 +1213,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       if (mounted) {
         setState(() {
           _controller = controller;
+          _resolvedStreamUrl = uri.toString();
           _isLoading = false;
           _isAutoAdvancing = false;
         });
@@ -1334,13 +1340,149 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _initPlayerForPart(newIndex, forceLiveResolve: true);
   }
 
-  void _cyclePlaybackSpeed() {
-    final curIdx = _availableSpeeds.indexOf(_playbackSpeed);
-    final nextIdx = (curIdx + 1) % _availableSpeeds.length;
-    final nextSpeed = _availableSpeeds[nextIdx];
-    setState(() => _playbackSpeed = nextSpeed);
-    _controller?.setPlaybackSpeed(nextSpeed);
+  void _setPlaybackSpeed(double nextSpeed) {
+    final snapped = _availableSpeeds.reduce(
+      (a, b) => (a - nextSpeed).abs() <= (b - nextSpeed).abs() ? a : b,
+    );
+    setState(() => _playbackSpeed = snapped);
+    _safeSetPlaybackSpeed(_controller, snapped);
     _resetOsdTimer();
+  }
+
+  void _showPlaybackSpeedSlider() {
+    _osdTimer?.cancel();
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      useSafeArea: true,
+      builder: (sheetCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final currentIdx = _availableSpeeds
+                .indexWhere((s) => (s - _playbackSpeed).abs() < 0.01)
+                .clamp(0, _availableSpeeds.length - 1);
+            final currentSpeed = _availableSpeeds[currentIdx];
+
+            void selectIndex(int idx) {
+              final clamped = idx.clamp(0, _availableSpeeds.length - 1);
+              final targetSpeed = _availableSpeeds[clamped];
+              setSheetState(() {});
+              _setPlaybackSpeed(targetSpeed);
+            }
+
+            return Container(
+              decoration: BoxDecoration(
+                color: AppColors.surfaceSecondary,
+                borderRadius: const BorderRadius.vertical(top: Radius.circular(AppRadius.modal)),
+                border: Border(top: BorderSide(color: AppColors.borderSubtle)),
+              ),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.lg + 2,
+                AppSpacing.md,
+                AppSpacing.lg + 2,
+                AppSpacing.xl,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.speed_rounded, color: AppColors.accentForeground, size: 20),
+                      const SizedBox(width: AppSpacing.sm),
+                      Text('播放倍速', style: AppType.title3Semibold),
+                      const SizedBox(width: AppSpacing.sm),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: AppColors.accentSoft,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text(
+                          '${currentSpeed}x',
+                          key: const Key('playback_speed_sheet_value'),
+                          style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                        ),
+                      ),
+                      const Spacer(),
+                      TextButton(
+                        key: const Key('playback_speed_reset_btn'),
+                        onPressed: currentSpeed == 1.0
+                            ? null
+                            : () => selectIndex(_availableSpeeds.indexOf(1.0)),
+                        child: const Text('重設 1.0x'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    children: [
+                      IconButton(
+                        key: const Key('playback_speed_decrease_btn'),
+                        tooltip: '減慢倍速',
+                        onPressed: currentIdx > 0 ? () => selectIndex(currentIdx - 1) : null,
+                        icon: const Icon(Icons.remove_circle_outline_rounded),
+                      ),
+                      Expanded(
+                        child: SliderTheme(
+                          data: SliderTheme.of(ctx).copyWith(
+                            activeTrackColor: AppColors.accent,
+                            inactiveTrackColor: AppColors.borderSubtle,
+                            thumbColor: AppColors.accentForeground,
+                            overlayColor: AppColors.accent.withValues(alpha: 0.16),
+                            valueIndicatorColor: AppColors.accent,
+                          ),
+                          child: Slider(
+                            key: const Key('playback_speed_slider'),
+                            value: currentIdx.toDouble(),
+                            min: 0,
+                            max: (_availableSpeeds.length - 1).toDouble(),
+                            divisions: _availableSpeeds.length - 1,
+                            label: '${currentSpeed}x',
+                            onChanged: (val) => selectIndex(val.round()),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        key: const Key('playback_speed_increase_btn'),
+                        tooltip: '加快倍速',
+                        onPressed: currentIdx < _availableSpeeds.length - 1
+                            ? () => selectIndex(currentIdx + 1)
+                            : null,
+                        icon: const Icon(Icons.add_circle_outline_rounded),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: List.generate(_availableSpeeds.length, (i) {
+                      final s = _availableSpeeds[i];
+                      final isSelected = i == currentIdx;
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(AppRadius.sm),
+                        onTap: () => selectIndex(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                          child: Text(
+                            '${s}x',
+                            style: AppType.caption1Semibold.copyWith(
+                              color: isSelected ? AppColors.accentForeground : AppColors.textSecondary,
+                            ),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      if (mounted) _resetOsdTimer();
+    });
   }
 
   void _applyScaleMode(VideoScaleMode mode) {
@@ -1521,9 +1663,50 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
   }
 
+  void _handleRemoteCastControl(String command, int deltaSec) {
+    if (!mounted || _isExiting) return;
+    final c = _controller;
+    switch (command) {
+      case 'play':
+        if (c != null && c.value.isInitialized && !c.value.isPlaying) {
+          c.play();
+          _syncPlaybackState(playingOverride: true);
+        }
+        break;
+      case 'pause':
+        if (c != null && c.value.isInitialized && c.value.isPlaying) {
+          c.pause();
+          _syncPlaybackState(playingOverride: false);
+        }
+        break;
+      case 'togglePlay':
+        if (c != null && c.value.isInitialized) {
+          if (c.value.isPlaying) {
+            c.pause();
+            _syncPlaybackState(playingOverride: false);
+          } else {
+            c.play();
+            _syncPlaybackState(playingOverride: true);
+          }
+        }
+        break;
+      case 'seekBy':
+        if (deltaSec != 0) {
+          _seekRelative(deltaSec, fromPip: true);
+        }
+        break;
+      case 'stop':
+        _exitPlayerFromRemote();
+        break;
+    }
+  }
+
   @override
   void dispose() {
     _isExiting = true;
+    if (DeviceProfile().isTvDevice) {
+      TvCastReceiverService().setOnControlReceived(null);
+    }
     _autoPipActive = false;
     appRouteObserver.unsubscribe(this);
     AppSystemUi.restoreNormalChrome();
@@ -3660,19 +3843,58 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                         },
                                       ),
 
-                                      // Send to TV Button in OSD
-                                      TvFocusableIconButton(
-                                        tooltip: '傳送到電視',
-                                        size: 40,
-                                        icon: const Icon(Icons.cast_rounded, color: Colors.white, size: 22),
-                                        onPressed: () {
-                                          if (_isExiting || !_isRouteCurrent) return;
-                                          showSendToTvSheet(
-                                            context,
-                                            TvCastPayload.fromCatalogEpisode(
-                                              _currentEpisode,
-                                              partIndex: _currentPartIndex,
+                                      // Send to TV / YouTube-style Cast Button in OSD
+                                      ListenableBuilder(
+                                        listenable: TvCastSessionManager.instance,
+                                        builder: (context, _) {
+                                          final castSession = TvCastSessionManager.instance;
+                                          final isConnected = castSession.isConnected;
+                                          final rawPayload = TvCastPayload.fromCatalogEpisode(
+                                            _currentEpisode,
+                                            partIndex: _currentPartIndex,
+                                          );
+                                          final payload = TvCastPayload(
+                                            source: rawPayload.source,
+                                            id: rawPayload.id,
+                                            title: rawPayload.title,
+                                            detailUrl: rawPayload.detailUrl,
+                                            posterUrl: rawPayload.posterUrl,
+                                            showId: rawPayload.showId,
+                                            partIndex: rawPayload.partIndex,
+                                            groupIndex: rawPayload.groupIndex,
+                                            url: rawPayload.url,
+                                            resolvedMediaUrl: _resolvedStreamUrl ?? _controller?.dataSource ?? '',
+                                          );
+                                          return TvFocusableIconButton(
+                                            tooltip: isConnected
+                                                ? '已連線至 ${castSession.connectedLabel} (點擊投放或切換)'
+                                                : '投放到電視',
+                                            size: 40,
+                                            icon: Icon(
+                                              isConnected
+                                                  ? Icons.cast_connected_rounded
+                                                  : Icons.cast_rounded,
+                                              color: isConnected
+                                                  ? AppColors.accentForeground
+                                                  : Colors.white,
+                                              size: 22,
                                             ),
+                                            onPressed: () {
+                                              if (_isExiting || !_isRouteCurrent) return;
+                                              final lastCast = castSession.lastCastPayload;
+                                              final alreadyCastSameItem = isConnected &&
+                                                  lastCast != null &&
+                                                  lastCast.id == payload.id &&
+                                                  lastCast.partIndex == payload.partIndex;
+                                              if (isConnected && !alreadyCastSameItem) {
+                                                castOrShowSendToTvSheet(context, payload);
+                                              } else {
+                                                showCastDeviceSheet(
+                                                  context,
+                                                  currentPayload: payload,
+                                                );
+                                              }
+                                            },
                                           );
                                         },
                                       ),
@@ -3700,17 +3922,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
                                       const SizedBox(width: 4),
 
-                                      // Speed Toggle Chip
+                                      // Speed Slider Button
                                       TvFocusableButton(
+                                        key: const Key('player_speed_chip_btn'),
                                         focusScale: 1.06,
                                         borderRadius: BorderRadius.circular(14),
-                                        onPressed: _cyclePlaybackSpeed,
+                                        onPressed: _showPlaybackSpeedSlider,
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                           decoration: BoxDecoration(
-                                            color: Colors.white.withValues(alpha: 0.15),
+                                            color: _playbackSpeed != 1.0
+                                                ? _playerAccent.withValues(alpha: 0.35)
+                                                : Colors.white.withValues(alpha: 0.15),
                                             borderRadius: BorderRadius.circular(14),
-                                            border: Border.all(color: Colors.white24),
+                                            border: Border.all(
+                                              color: _playbackSpeed != 1.0 ? _playerAccentOnDark : Colors.white24,
+                                            ),
                                           ),
                                           child: Text(
                                             '${_playbackSpeed}x',

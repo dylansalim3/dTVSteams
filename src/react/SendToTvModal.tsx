@@ -2,11 +2,15 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   RiCastLine,
   RiCheckLine,
+  RiCloseLine,
   RiExternalLinkLine,
   RiFileCopyLine,
+  RiPauseFill,
+  RiPlayFill,
   RiQrCodeLine,
   RiRefreshLine,
   RiSendPlane2Line,
+  RiStopCircleLine,
   RiTv2Line,
 } from "@remixicon/react";
 import { Button } from "@/components/base/buttons/button";
@@ -27,7 +31,257 @@ export const TV_CAST_STORAGE_KEY = "dtv_tv_cast_url";
 export const TV_PAIR_CODE_STORAGE_KEY = "dtv_tv_cast_pair_code";
 export const TV_OWN_PAIR_CODE_STORAGE_KEY = "dtv_tv_own_pair_code";
 export const TV_CLOUD_RECEIVER_ENABLED_KEY = "dtv_tv_cloud_receiver_enabled";
+export const TV_CAST_SESSION_STORAGE_KEY = "dtv_tv_cast_session";
 export const TV_CAST_DEFAULT_ORIGIN = "https://dtvsteams.pages.dev";
+
+export interface ActiveTvCastSession {
+  mode: "pair" | "lan";
+  code?: string;
+  baseUrl?: string;
+  label: string;
+  lastTitle?: string;
+  remotePaused?: boolean;
+}
+
+const sessionListeners = new Set<() => void>();
+
+export function loadActiveTvCastSession(): ActiveTvCastSession | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(TV_CAST_SESSION_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<ActiveTvCastSession> | null;
+    if (!parsed || (parsed.mode !== "pair" && parsed.mode !== "lan")) return null;
+    if (parsed.mode === "pair") {
+      const code = normalizeTvPairCode(parsed.code || "");
+      if (!code) return null;
+      return {
+        mode: "pair",
+        code,
+        label: parsed.label?.trim() || `電視配對 ${code}`,
+        lastTitle: parsed.lastTitle?.trim() || undefined,
+        remotePaused: Boolean(parsed.remotePaused),
+      };
+    }
+    const baseUrl = normalizeTvCastBaseUrl(parsed.baseUrl || "");
+    if (!baseUrl) return null;
+    return {
+      mode: "lan",
+      baseUrl,
+      label: parsed.label?.trim() || baseUrl.replace(/^https?:\/\//, ""),
+      lastTitle: parsed.lastTitle?.trim() || undefined,
+      remotePaused: Boolean(parsed.remotePaused),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function saveActiveTvCastSession(session: ActiveTvCastSession | null): void {
+  if (typeof window !== "undefined") {
+    try {
+      if (session) {
+        window.localStorage.setItem(TV_CAST_SESSION_STORAGE_KEY, JSON.stringify(session));
+      } else {
+        window.localStorage.removeItem(TV_CAST_SESSION_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+  for (const listener of sessionListeners) {
+    listener();
+  }
+}
+
+export function useActiveTvCastSession(): ActiveTvCastSession | null {
+  const [session, setSession] = useState<ActiveTvCastSession | null>(() =>
+    loadActiveTvCastSession(),
+  );
+
+  useEffect(() => {
+    const sync = () => setSession(loadActiveTvCastSession());
+    sessionListeners.add(sync);
+    if (typeof window !== "undefined") {
+      window.addEventListener("storage", sync);
+    }
+    return () => {
+      sessionListeners.delete(sync);
+      if (typeof window !== "undefined") {
+        window.removeEventListener("storage", sync);
+      }
+    };
+  }, []);
+
+  return session;
+}
+
+function buildTvCastBody(payload: SendToTvPayload, canonicalUrl: string) {
+  return {
+    source: payload.source,
+    id: payload.id,
+    title: payload.title,
+    detailUrl: payload.detailUrl || "",
+    posterUrl: payload.posterUrl || "",
+    showId: payload.showId || "",
+    partIndex: payload.partIndex ?? 0,
+    groupIdx: payload.groupIdx ?? 0,
+    epIdx: payload.epIdx ?? 0,
+    line: payload.line || "",
+    url: canonicalUrl,
+  };
+}
+
+export async function castPayloadToActiveTvSession(
+  payload: SendToTvPayload,
+  session: ActiveTvCastSession,
+): Promise<{ ok: boolean; error?: string }> {
+  const runtimeOrigin =
+    typeof window !== "undefined" &&
+    window.location.origin &&
+    window.location.origin.startsWith("http")
+      ? window.location.origin
+      : TV_CAST_DEFAULT_ORIGIN;
+  const canonicalUrl = buildCanonicalTvCastUrl(payload, runtimeOrigin);
+  const body = buildTvCastBody(payload, canonicalUrl);
+
+  if (session.mode === "pair" && session.code) {
+    try {
+      const res = await fetch(resolveTvCastRelayEndpoint(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          action: "send",
+          code: session.code,
+          payload: body,
+        }),
+      });
+      if (!res.ok) {
+        return { ok: false, error: `雲端配對傳送失敗（HTTP ${res.status}）。` };
+      }
+      saveActiveTvCastSession({ ...session, lastTitle: payload.title });
+      return { ok: true };
+    } catch {
+      return { ok: false, error: "無法連線雲端配對中繼服務，請確認網路連線。" };
+    }
+  }
+
+  if (session.mode === "lan" && session.baseUrl) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 4000);
+      const res = await fetch(`${session.baseUrl}/cast`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) {
+        return { ok: false, error: `電視端回應錯誤（HTTP ${res.status}）。` };
+      }
+      saveActiveTvCastSession({ ...session, lastTitle: payload.title, remotePaused: false });
+      return { ok: true };
+    } catch {
+      return {
+        ok: false,
+        error: `無法連線至 ${session.baseUrl}，請確認手機/電腦與電視在同一個 Wi-Fi。`,
+      };
+    }
+  }
+
+  return { ok: false, error: "尚未連線任何電視裝置。" };
+}
+
+export type TvCastRemoteCommand = "togglePlay" | "play" | "pause" | "seekBy" | "stop";
+
+export async function sendRemoteCommandToActiveTvSession(
+  command: TvCastRemoteCommand,
+  session: ActiveTvCastSession,
+  deltaSec = 0,
+): Promise<{ ok: boolean; effectiveCommand?: TvCastRemoteCommand; error?: string }> {
+  const effectiveCommand: TvCastRemoteCommand =
+    command === "togglePlay" ? (session.remotePaused ? "play" : "pause") : command;
+
+  const controlBody = {
+    type: "control",
+    source: "control",
+    id: effectiveCommand,
+    command: effectiveCommand,
+    ...(deltaSec ? { deltaSec } : {}),
+  };
+
+  if (session.mode === "pair" && session.code) {
+    try {
+      const res = await fetch(resolveTvCastRelayEndpoint(), {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({
+          action: "send",
+          code: session.code,
+          payload: controlBody,
+        }),
+      });
+      if (!res.ok) return { ok: false, error: `雲端遙控失敗（HTTP ${res.status}）。` };
+    } catch {
+      return { ok: false, error: "無法連線雲端配對中繼服務。" };
+    }
+  } else if (session.mode === "lan" && session.baseUrl) {
+    try {
+      const controller = new AbortController();
+      const timer = window.setTimeout(() => controller.abort(), 3500);
+      const res = await fetch(`${session.baseUrl}/cast`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify(controlBody),
+        signal: controller.signal,
+      });
+      window.clearTimeout(timer);
+      if (!res.ok) return { ok: false, error: `電視遙控失敗（HTTP ${res.status}）。` };
+    } catch {
+      return { ok: false, error: `無法傳送遙控指令至 ${session.baseUrl}。` };
+    }
+  } else {
+    return { ok: false, error: "尚未連線任何電視裝置。" };
+  }
+
+  if (effectiveCommand === "pause") {
+    saveActiveTvCastSession({ ...session, remotePaused: true });
+  } else if (effectiveCommand === "play") {
+    saveActiveTvCastSession({ ...session, remotePaused: false });
+  } else if (effectiveCommand === "stop") {
+    saveActiveTvCastSession({ ...session, lastTitle: undefined, remotePaused: false });
+  }
+  return { ok: true, effectiveCommand };
+}
+
+export async function promptBrowserNativeCast(): Promise<{ ok: boolean; message: string }> {
+  if (typeof document === "undefined") {
+    return { ok: false, message: "目前環境不支援瀏覽器原生投放。" };
+  }
+  const video = document.querySelector("video") as
+    | (HTMLVideoElement & {
+        remote?: { prompt?: () => Promise<void> };
+        webkitShowPlaybackTargetPicker?: () => void;
+      })
+    | null;
+  if (!video) {
+    return { ok: false, message: "請先開啟播放中的影片，再使用瀏覽器 Chromecast / AirPlay 投放。" };
+  }
+  try {
+    if (typeof video.webkitShowPlaybackTargetPicker === "function") {
+      video.webkitShowPlaybackTargetPicker();
+      return { ok: true, message: "已開啟 AirPlay 裝置選單。" };
+    }
+    if (video.remote && typeof video.remote.prompt === "function") {
+      await video.remote.prompt();
+      return { ok: true, message: "已開啟瀏覽器投放選單。" };
+    }
+  } catch (err) {
+    return { ok: false, message: `瀏覽器原生投放未啟用或被取消：${String(err)}` };
+  }
+  return { ok: false, message: "目前瀏覽器不支援 Remote Playback API，建議使用配對碼或區網 IP 投放。" };
+}
 
 export interface SendToTvPayload {
   source: PortalMode | "tv";
@@ -170,6 +424,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
   const [sending, setSending] = useState(false);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
+  const activeSession = useActiveTvCastSession();
 
   useEffect(() => {
     if (!open) return;
@@ -223,7 +478,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
   const isHttpsPage =
     typeof window !== "undefined" && window.location.protocol === "https:";
 
-  if (!open || !payload) return null;
+  if (!open) return null;
 
   const persistTargetUrl = (baseUrl: string) => {
     try {
@@ -242,6 +497,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
   };
 
   const handleCopyLink = async () => {
+    if (!canonicalUrl) return;
     try {
       if (navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(canonicalUrl);
@@ -256,6 +512,24 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
     }
   };
 
+  const handleCastToActiveSession = async () => {
+    if (!payload || !activeSession) return;
+    setSending(true);
+    setStatusText(null);
+    setStatusIsError(false);
+    const res = await castPayloadToActiveTvSession(payload, activeSession);
+    setSending(false);
+    if (res.ok) {
+      setStatusIsError(false);
+      setStatusText(`已投放到 ${activeSession.label}！`);
+      onNotice?.(`已投放到 ${activeSession.label}`);
+      onClose();
+      return;
+    }
+    setStatusIsError(true);
+    setStatusText(res.error || "投放失敗。");
+  };
+
   const handlePairingSend = async () => {
     if (!normalizedPairCode) {
       setStatusIsError(true);
@@ -263,6 +537,22 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
       return;
     }
     persistPairCode(normalizedPairCode);
+    const nextSession: ActiveTvCastSession = {
+      mode: "pair",
+      code: normalizedPairCode,
+      label: `電視配對 ${normalizedPairCode}`,
+      lastTitle: payload?.title || activeSession?.lastTitle,
+    };
+
+    if (!payload) {
+      saveActiveTvCastSession(nextSession);
+      setStatusIsError(false);
+      setStatusText(`已連線至電視配對碼 ${normalizedPairCode}，點擊播放時即可投放。`);
+      onNotice?.(`已連線至電視配對碼 ${normalizedPairCode}`);
+      onClose();
+      return;
+    }
+
     setPairSending(true);
     setStatusText(null);
     setStatusIsError(false);
@@ -273,19 +563,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
         body: JSON.stringify({
           action: "send",
           code: normalizedPairCode,
-          payload: {
-            source: payload.source,
-            id: payload.id,
-            title: payload.title,
-            detailUrl: payload.detailUrl || "",
-            posterUrl: payload.posterUrl || "",
-            showId: payload.showId || "",
-            partIndex: payload.partIndex ?? 0,
-            groupIdx: payload.groupIdx ?? 0,
-            epIdx: payload.epIdx ?? 0,
-            line: payload.line || "",
-            url: canonicalUrl,
-          },
+          payload: buildTvCastBody(payload, canonicalUrl),
         }),
       });
       if (!res.ok) {
@@ -293,6 +571,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
         setStatusText(`雲端配對傳送失敗（HTTP ${res.status}）。`);
         return;
       }
+      saveActiveTvCastSession(nextSession);
       setStatusIsError(false);
       setStatusText(`已透過配對碼 ${normalizedPairCode} 送出！電視端即將自動開啟播放。`);
       onNotice?.(`已透過配對碼 ${normalizedPairCode} 傳送到電視`);
@@ -311,6 +590,22 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
       return;
     }
     persistTargetUrl(normalizedBaseUrl);
+    const nextSession: ActiveTvCastSession = {
+      mode: "lan",
+      baseUrl: normalizedBaseUrl,
+      label: normalizedBaseUrl.replace(/^https?:\/\//, ""),
+      lastTitle: payload?.title || activeSession?.lastTitle,
+    };
+
+    if (!payload) {
+      saveActiveTvCastSession(nextSession);
+      setStatusIsError(false);
+      setStatusText(`已連線至電視 ${nextSession.label}，點擊播放時即可投放。`);
+      onNotice?.(`已連線至電視 ${nextSession.label}`);
+      onClose();
+      return;
+    }
+
     setSending(true);
     setStatusText(null);
     setStatusIsError(false);
@@ -320,19 +615,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
       const res = await fetch(`${normalizedBaseUrl}/cast`, {
         method: "POST",
         headers: { "Content-Type": "application/json; charset=utf-8" },
-        body: JSON.stringify({
-          source: payload.source,
-          id: payload.id,
-          title: payload.title,
-          detailUrl: payload.detailUrl || "",
-          posterUrl: payload.posterUrl || "",
-          showId: payload.showId || "",
-          partIndex: payload.partIndex ?? 0,
-          groupIdx: payload.groupIdx ?? 0,
-          epIdx: payload.epIdx ?? 0,
-          line: payload.line || "",
-          url: canonicalUrl,
-        }),
+        body: JSON.stringify(buildTvCastBody(payload, canonicalUrl)),
         signal: controller.signal,
       });
       window.clearTimeout(timer);
@@ -341,6 +624,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
         setStatusText(`電視端回應錯誤（HTTP ${res.status}）。`);
         return;
       }
+      saveActiveTvCastSession(nextSession);
       setStatusIsError(false);
       setStatusText(`已成功傳送至 ${normalizedBaseUrl}，電視即將開始開啟影片。`);
       onNotice?.("已傳送到電視");
@@ -360,7 +644,7 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
     <dialog
       open
       aria-modal="true"
-      aria-label="傳送到電視"
+      aria-label={payload ? "傳送到電視" : "投放到電視"}
       className="fixed inset-0 z-[65] m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
       onClick={onClose}
     >
@@ -375,10 +659,14 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
             </div>
             <div className="min-w-0 flex-1">
               <h2 className="line-clamp-1 text-title-3-semibold text-text-primary">
-                傳送到電視 (Send to TV)
+                {payload ? "傳送到電視 (Send to TV)" : "投放到電視 (Cast)"}
               </h2>
               <p className="line-clamp-1 text-caption-1-medium text-text-secondary">
-                {payload.title}
+                {payload
+                  ? payload.title
+                  : activeSession
+                    ? `已連線至 ${activeSession.label}`
+                    : "連結電視裝置後，可一鍵將影片投放到電視播放"}
               </p>
             </div>
           </div>
@@ -388,11 +676,111 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
         <Divider />
 
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+          {activeSession ? (
+            <div className="flex flex-col gap-2.5 rounded-2xl border border-accent-500/40 bg-accent-500/10 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body-2-medium text-text-primary">
+                    已連線：{activeSession.label}
+                  </p>
+                  <p className="truncate text-caption-1-regular text-text-secondary">
+                    {activeSession.lastTitle
+                      ? `最近投放：${activeSession.lastTitle}`
+                      : activeSession.mode === "pair"
+                        ? "雲端配對投放連線中"
+                        : activeSession.baseUrl}
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    saveActiveTvCastSession(null);
+                    setStatusIsError(false);
+                    setStatusText("已中斷電視投放連線。");
+                    onNotice?.("已中斷電視連線");
+                  }}
+                >
+                  中斷連線
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    void sendRemoteCommandToActiveTvSession("seekBy", activeSession, -10).then((r) => {
+                      setStatusIsError(!r.ok);
+                      setStatusText(r.ok ? "電視倒轉 -10 秒" : r.error || "控制失敗");
+                    });
+                  }}
+                >
+                  -10s
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={activeSession.remotePaused ? RiPlayFill : RiPauseFill}
+                  onClick={() => {
+                    void sendRemoteCommandToActiveTvSession("togglePlay", activeSession).then((r) => {
+                      setStatusIsError(!r.ok);
+                      setStatusText(
+                        r.ok
+                          ? r.effectiveCommand === "pause"
+                            ? "已暫停電視播放"
+                            : "已恢復電視播放"
+                          : r.error || "控制失敗",
+                      );
+                    });
+                  }}
+                >
+                  {activeSession.remotePaused ? "播放" : "暫停"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  onClick={() => {
+                    void sendRemoteCommandToActiveTvSession("seekBy", activeSession, 10).then((r) => {
+                      setStatusIsError(!r.ok);
+                      setStatusText(r.ok ? "電視快轉 +10 秒" : r.error || "控制失敗");
+                    });
+                  }}
+                >
+                  +10s
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={RiStopCircleLine}
+                  onClick={() => {
+                    void sendRemoteCommandToActiveTvSession("stop", activeSession).then((r) => {
+                      setStatusIsError(!r.ok);
+                      setStatusText(r.ok ? "已停止電視播放" : r.error || "控制失敗");
+                    });
+                  }}
+                >
+                  停止
+                </Button>
+              </div>
+              {payload ? (
+                <Button
+                  variant="primary"
+                  size="small"
+                  leadingIcon={RiPlayFill}
+                  disabled={sending}
+                  onClick={handleCastToActiveSession}
+                >
+                  {sending ? "投放中..." : `立即投放到 ${activeSession.label}`}
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
           {/* Method 1: Cloud Pairing Code (works cleanly on Samsung Tizen & TV Browser) */}
           <div className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
             <div className="flex items-center justify-between gap-2">
               <span className="text-body-2-medium text-text-primary">
-                電視配對碼推播（推薦 Samsung TV / 電視瀏覽器）
+                電視配對碼{payload ? "推播" : "連線"}（推薦 Samsung TV / 電視瀏覽器）
               </span>
             </div>
             <div className="flex flex-wrap items-end gap-2">
@@ -413,7 +801,11 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
                 disabled={!normalizedPairCode || pairSending}
                 onClick={handlePairingSend}
               >
-                {pairSending ? "推播中..." : "配對碼傳送"}
+                {pairSending
+                  ? "處理中..."
+                  : payload
+                    ? "配對碼傳送"
+                    : "配對碼連線"}
               </Button>
             </div>
           </div>
@@ -450,30 +842,50 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
                 disabled={!normalizedBaseUrl || sending}
                 onClick={handleDirectSend}
               >
-                {sending ? "傳送中..." : "直接傳送至電視"}
+                {sending
+                  ? "處理中..."
+                  : payload
+                    ? "直接傳送至電視"
+                    : "直接連線至電視"}
               </Button>
+            </div>
+            <div className="flex justify-end pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  void promptBrowserNativeCast().then((r) => {
+                    setStatusIsError(!r.ok);
+                    setStatusText(r.message);
+                  });
+                }}
+                className="cursor-pointer text-caption-1-semibold text-[var(--color-accent-foreground)] hover:underline"
+              >
+                使用瀏覽器系統投放 (Chromecast / AirPlay)
+              </button>
             </div>
           </div>
 
           {/* Canonical link copy fallback */}
-          <div className="flex flex-col gap-1.5 rounded-2xl border border-separator-border bg-background-primary-default p-3">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-caption-1-semibold text-text-secondary">
-                影片專用傳送連結
-              </span>
-              <Button
-                variant="secondary"
-                size="xs"
-                leadingIcon={copied ? RiCheckLine : RiFileCopyLine}
-                onClick={handleCopyLink}
-              >
-                {copied ? "已複製" : "複製連結"}
-              </Button>
+          {payload ? (
+            <div className="flex flex-col gap-1.5 rounded-2xl border border-separator-border bg-background-primary-default p-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-caption-1-semibold text-text-secondary">
+                  影片專用傳送連結
+                </span>
+                <Button
+                  variant="secondary"
+                  size="xs"
+                  leadingIcon={copied ? RiCheckLine : RiFileCopyLine}
+                  onClick={handleCopyLink}
+                >
+                  {copied ? "已複製" : "複製連結"}
+                </Button>
+              </div>
+              <p className="break-all text-caption-1-regular text-text-tertiary">
+                <bdi dir="ltr">{canonicalUrl}</bdi>
+              </p>
             </div>
-            <p className="break-all text-caption-1-regular text-text-tertiary">
-              <bdi dir="ltr">{canonicalUrl}</bdi>
-            </p>
-          </div>
+          ) : null}
 
           {statusText ? (
             <p
@@ -623,5 +1035,69 @@ export const TvPairReceiverModal: React.FC<TvPairReceiverModalProps> = ({
         </div>
       </div>
     </dialog>
+  );
+};
+
+export interface MiniCastBarProps {
+  session: ActiveTvCastSession | null;
+  onManage: () => void;
+  onTogglePlayPause?: () => void;
+  onDisconnect: () => void;
+}
+
+export const MiniCastBar: React.FC<MiniCastBarProps> = ({
+  session,
+  onManage,
+  onTogglePlayPause,
+  onDisconnect,
+}) => {
+  if (!session) return null;
+  return (
+    <div
+      role="region"
+      aria-label="正在投放到電視"
+      className="fixed bottom-3 end-3 start-3 z-40 mx-auto flex max-w-2xl items-center justify-between gap-2 rounded-2xl border border-accent-500/40 bg-background-secondary-default/95 px-3.5 py-2.5 shadow-xl backdrop-blur-md"
+    >
+      <button
+        type="button"
+        onClick={onManage}
+        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-start focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+      >
+        <div className="flex size-8 shrink-0 items-center justify-center rounded-full bg-accent-500/15 text-[var(--color-accent-foreground)]">
+          <RiCastLine className="size-4" aria-hidden="true" />
+        </div>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body-2-medium text-text-primary">
+            已連線至 {session.label}
+          </p>
+          <p className="truncate text-caption-1-regular text-text-secondary">
+            {session.lastTitle
+              ? `正在投放：${session.lastTitle}`
+              : "點擊播放器或「傳送到電視」即可直接投放"}
+          </p>
+        </div>
+      </button>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onTogglePlayPause ? (
+          <Button
+            variant="secondary"
+            size="xs"
+            leadingIcon={session.remotePaused ? RiPlayFill : RiPauseFill}
+            aria-label={session.remotePaused ? "在電視繼續播放" : "暫停電視播放"}
+            onClick={onTogglePlayPause}
+          >
+            {session.remotePaused ? "播放" : "暫停"}
+          </Button>
+        ) : null}
+        <Button
+          variant="secondary"
+          size="xs"
+          leadingIcon={RiCloseLine}
+          onClick={onDisconnect}
+        >
+          中斷連線
+        </Button>
+      </div>
+    </div>
   );
 };

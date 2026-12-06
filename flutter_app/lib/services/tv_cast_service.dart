@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import '../catalog/parser.dart';
@@ -27,6 +28,7 @@ class TvCastPayload {
   final int partIndex;
   final int groupIndex;
   final String url;
+  final String resolvedMediaUrl;
 
   const TvCastPayload({
     required this.source,
@@ -38,6 +40,7 @@ class TvCastPayload {
     this.partIndex = 0,
     this.groupIndex = 0,
     this.url = '',
+    this.resolvedMediaUrl = '',
   });
 
   static const Map<String, GlobalSearchSourceId> _portalPrefixes = {
@@ -170,6 +173,7 @@ class TvCastPayload {
         'partIndex': partIndex,
         'groupIndex': groupIndex,
         'url': url,
+        if (resolvedMediaUrl.isNotEmpty) 'resolvedMediaUrl': resolvedMediaUrl,
       };
 
   String buildWebUrl() {
@@ -513,48 +517,97 @@ class TvCastParser {
   }
 }
 
+enum TvCastTargetKind {
+  dtvsteams,
+  dlna,
+}
+
 class TvCastTarget {
   final String host;
   final int port;
   final String name;
+  final TvCastTargetKind kind;
+  final String controlUrl;
 
   const TvCastTarget({
     required this.host,
     this.port = TvCastReceiverService.defaultHttpPort,
     this.name = 'dTVSteams TV',
+    this.kind = TvCastTargetKind.dtvsteams,
+    this.controlUrl = '',
   });
 
-  String get displayAddress => '$host:$port';
+  String get displayAddress =>
+      kind == TvCastTargetKind.dlna ? 'DLNA · $host:$port' : '$host:$port';
   String get baseUrl => 'http://$host:$port';
 
   Map<String, dynamic> toJson() => {
         'host': host,
         'port': port,
         'name': name,
+        'kind': kind.name,
+        if (controlUrl.isNotEmpty) 'controlUrl': controlUrl,
       };
 
   factory TvCastTarget.fromJson(Map<String, dynamic> json) {
+    final kindStr = (json['kind'] ?? 'dtvsteams').toString().trim();
     return TvCastTarget(
       host: (json['host'] ?? '').toString().trim(),
       port: (json['port'] as num?)?.toInt() ?? TvCastReceiverService.defaultHttpPort,
       name: (json['name'] ?? 'dTVSteams TV').toString().trim(),
+      kind: kindStr == 'dlna' ? TvCastTargetKind.dlna : TvCastTargetKind.dtvsteams,
+      controlUrl: (json['controlUrl'] ?? '').toString().trim(),
     );
   }
 
   @override
   bool operator ==(Object other) =>
-      other is TvCastTarget && other.host == host && other.port == port;
+      other is TvCastTarget &&
+      other.host == host &&
+      other.port == port &&
+      other.kind == kind;
 
   @override
-  int get hashCode => Object.hash(host, port);
+  int get hashCode => Object.hash(host, port, kind);
 }
 
 class TvCastSenderService {
+  static const MethodChannel _systemCastChannel =
+      MethodChannel('com.dtvsteams.dtvsteams/cast');
   final http.Client? httpClient;
 
   static final List<TvCastTarget> _memorySavedTargets = [];
 
   TvCastSenderService({this.httpClient});
+
+  static Future<bool> openSystemCastSettings() async {
+    try {
+      final res = await _systemCastChannel.invokeMethod<bool>('openSystemCastSettings');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static String? _extractDirectPlayableMediaUrl(TvCastPayload payload) {
+    for (final candidate in [payload.resolvedMediaUrl, payload.url]) {
+      final clean = candidate.trim();
+      if (clean.isEmpty) continue;
+      final lower = clean.toLowerCase();
+      if (lower.startsWith('http://') || lower.startsWith('https://')) {
+        if (payload.resolvedMediaUrl.isNotEmpty && clean == payload.resolvedMediaUrl.trim()) {
+          return clean;
+        }
+        if (lower.contains('.m3u8') ||
+            lower.contains('.mp4') ||
+            lower.contains('.mkv') ||
+            lower.contains('.ts')) {
+          return clean;
+        }
+      }
+    }
+    return null;
+  }
 
   static TvCastTarget? parseManualAddress(String rawInput) {
     final trimmed = rawInput.trim();
@@ -649,9 +702,84 @@ class TvCastSenderService {
       }),
     );
 
-    if (kIsWeb) return found.values.toList(growable: false);
+    if (kIsWeb || httpClient != null) return found.values.toList(growable: false);
 
-    // 2. UDP LAN discovery broadcast
+    // 2. Run UDP LAN broadcast (dTVSteams TV) & SSDP M-SEARCH (DLNA Smart TVs) concurrently.
+    await Future.wait([
+      () async {
+        RawDatagramSocket? socket;
+        try {
+          socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
+          socket.broadcastEnabled = true;
+          final sub = socket.listen((event) {
+            if (event != RawSocketEvent.read) return;
+            final dg = socket?.receive();
+            if (dg == null) return;
+            try {
+              final msg = utf8.decode(dg.data);
+              final decoded = jsonDecode(msg);
+              if (decoded is Map<String, dynamic> &&
+                  decoded['ok'] == true &&
+                  decoded['app'] == 'dtvsteams-tv') {
+                final host = (decoded['ip'] ?? dg.address.address).toString().trim();
+                final port =
+                    (decoded['port'] as num?)?.toInt() ?? TvCastReceiverService.defaultHttpPort;
+                final name = (decoded['name'] ?? 'dTVSteams TV').toString().trim();
+                if (host.isNotEmpty) {
+                  found['$host:$port'] = TvCastTarget(host: host, port: port, name: name);
+                }
+              }
+            } catch (_) {}
+          });
+
+          final payload = utf8.encode(TvCastReceiverService.discoveryMagic);
+          final targets = <InternetAddress>{
+            InternetAddress('255.255.255.255'),
+          };
+          try {
+            final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
+            for (final iface in ifaces) {
+              for (final addr in iface.addresses) {
+                final parts = addr.address.split('.');
+                if (parts.length == 4) {
+                  targets.add(InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'));
+                }
+              }
+            }
+          } catch (_) {}
+
+          for (final targetAddr in targets) {
+            try {
+              socket.send(payload, targetAddr, TvCastReceiverService.defaultDiscoveryPort);
+            } catch (_) {}
+          }
+
+          await Future<void>.delayed(timeout);
+          await sub.cancel();
+        } catch (_) {
+        } finally {
+          socket?.close();
+        }
+      }(),
+      () async {
+        try {
+          final dlnaTargets = await discoverDlnaRenderers(timeout: timeout);
+          for (final d in dlnaTargets) {
+            found['dlna:${d.host}:${d.port}'] = d;
+          }
+        } catch (_) {}
+      }(),
+    ]);
+
+    return found.values.toList(growable: false);
+  }
+
+  Future<List<TvCastTarget>> discoverDlnaRenderers({
+    Duration timeout = const Duration(milliseconds: 900),
+  }) async {
+    if (kIsWeb) return const [];
+    final results = <TvCastTarget>[];
+    final seenLocations = <String>{};
     RawDatagramSocket? socket;
     try {
       socket = await RawDatagramSocket.bind(InternetAddress.anyIPv4, 0);
@@ -660,45 +788,25 @@ class TvCastSenderService {
         if (event != RawSocketEvent.read) return;
         final dg = socket?.receive();
         if (dg == null) return;
-        try {
-          final msg = utf8.decode(dg.data);
-          final decoded = jsonDecode(msg);
-          if (decoded is Map<String, dynamic> &&
-              decoded['ok'] == true &&
-              decoded['app'] == 'dtvsteams-tv') {
-            final host = (decoded['ip'] ?? dg.address.address).toString().trim();
-            final port =
-                (decoded['port'] as num?)?.toInt() ?? TvCastReceiverService.defaultHttpPort;
-            final name = (decoded['name'] ?? 'dTVSteams TV').toString().trim();
-            if (host.isNotEmpty) {
-              found['$host:$port'] = TvCastTarget(host: host, port: port, name: name);
-            }
-          }
-        } catch (_) {}
+        final text = utf8.decode(dg.data, allowMalformed: true);
+        final locMatch = RegExp(r'^LOCATION:\s*(.+)$', multiLine: true, caseSensitive: false)
+            .firstMatch(text);
+        final loc = locMatch?.group(1)?.trim();
+        if (loc != null && loc.startsWith('http')) {
+          seenLocations.add(loc);
+        }
       });
 
-      final payload = utf8.encode(TvCastReceiverService.discoveryMagic);
-      final targets = <InternetAddress>{
-        InternetAddress('255.255.255.255'),
-      };
-      try {
-        final ifaces = await NetworkInterface.list(type: InternetAddressType.IPv4);
-        for (final iface in ifaces) {
-          for (final addr in iface.addresses) {
-            final parts = addr.address.split('.');
-            if (parts.length == 4) {
-              targets.add(InternetAddress('${parts[0]}.${parts[1]}.${parts[2]}.255'));
-            }
-          }
-        }
-      } catch (_) {}
-
-      for (final targetAddr in targets) {
-        try {
-          socket.send(payload, targetAddr, TvCastReceiverService.defaultDiscoveryPort);
-        } catch (_) {}
-      }
-
+      const ssdpReq = 'M-SEARCH * HTTP/1.1\r\n'
+          'HOST: 239.255.255.250:1900\r\n'
+          'MAN: "ssdp:discover"\r\n'
+          'MX: 1\r\n'
+          'ST: urn:schemas-upnp-org:device:MediaRenderer:1\r\n\r\n';
+      socket.send(
+        utf8.encode(ssdpReq),
+        InternetAddress('239.255.255.250'),
+        1900,
+      );
       await Future<void>.delayed(timeout);
       await sub.cancel();
     } catch (_) {
@@ -706,10 +814,119 @@ class TvCastSenderService {
       socket?.close();
     }
 
-    return found.values.toList(growable: false);
+    if (seenLocations.isEmpty) return results;
+    final client = httpClient;
+    final ownsClient = client == null;
+    final activeClient = client ?? http.Client();
+    try {
+      await Future.wait(
+        seenLocations.take(6).map((locUrl) async {
+          try {
+            final uri = Uri.tryParse(locUrl);
+            if (uri == null || uri.host.isEmpty) return;
+            final res = await activeClient
+                .get(uri)
+                .timeout(const Duration(seconds: 2));
+            if (res.statusCode != 200) return;
+            final xml = res.body;
+            if (!xml.contains('AVTransport')) return;
+            final friendlyMatch =
+                RegExp(r'<friendlyName>([^<]+)</friendlyName>', caseSensitive: false)
+                    .firstMatch(xml);
+            final avSection = RegExp(
+              r'urn:schemas-upnp-org:service:AVTransport:1[\s\S]*?<controlURL>([^<]+)</controlURL>',
+              caseSensitive: false,
+            ).firstMatch(xml);
+            final controlPath = avSection?.group(1)?.trim() ?? '';
+            if (controlPath.isEmpty) return;
+            final controlUri = uri.resolve(controlPath).toString();
+            final name = friendlyMatch?.group(1)?.trim() ?? uri.host;
+            results.add(
+              TvCastTarget(
+                host: uri.host,
+                port: uri.hasPort ? uri.port : 80,
+                name: name,
+                kind: TvCastTargetKind.dlna,
+                controlUrl: controlUri,
+              ),
+            );
+          } catch (_) {}
+        }),
+      );
+    } finally {
+      if (ownsClient) activeClient.close();
+    }
+    return results;
+  }
+
+  static String _escapeXml(String input) => input
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&apos;');
+
+  Future<String?> _sendDlnaSoap(
+    String controlUrl,
+    String action,
+    String bodyXml,
+  ) async {
+    final client = httpClient;
+    final ownsClient = client == null;
+    final activeClient = client ?? http.Client();
+    final envelope = '<?xml version="1.0" encoding="utf-8"?>'
+        '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" '
+        's:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">'
+        '<s:Body>$bodyXml</s:Body></s:Envelope>';
+    try {
+      final res = await activeClient
+          .post(
+            Uri.parse(controlUrl),
+            headers: {
+              'Content-Type': 'text/xml; charset="utf-8"',
+              'SOAPACTION': '"urn:schemas-upnp-org:service:AVTransport:1#$action"',
+            },
+            body: envelope,
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode >= 200 && res.statusCode < 300) return null;
+      return 'DLNA 電視回應錯誤 (HTTP ${res.statusCode})';
+    } catch (e) {
+      return '無法控制 DLNA 電視：$e';
+    } finally {
+      if (ownsClient) activeClient.close();
+    }
   }
 
   Future<String?> sendToTv(TvCastTarget target, TvCastPayload payload) async {
+    if (target.kind == TvCastTargetKind.dlna) {
+      final directMediaUrl = _extractDirectPlayableMediaUrl(payload);
+      if (directMediaUrl == null) {
+        return '此 DLNA 電視需使用已解析的串流網址：請先打開影片播放，再點播放器右上角 Cast 投放，或改用 dTVSteams TV / 配對碼。';
+      }
+      if (target.controlUrl.isEmpty) {
+        return 'DLNA 裝置缺少 AVTransport 控制位址';
+      }
+      final setErr = await _sendDlnaSoap(
+        target.controlUrl,
+        'SetAVTransportURI',
+        '<u:SetAVTransportURI xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">'
+            '<InstanceID>0</InstanceID>'
+            '<CurrentURI>${_escapeXml(directMediaUrl)}</CurrentURI>'
+            '<CurrentURIMetaData></CurrentURIMetaData>'
+            '</u:SetAVTransportURI>',
+      );
+      if (setErr != null) return setErr;
+      final playErr = await _sendDlnaSoap(
+        target.controlUrl,
+        'Play',
+        '<u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1">'
+            '<InstanceID>0</InstanceID><Speed>1</Speed>'
+            '</u:Play>',
+      );
+      return playErr;
+    }
+
     final client = httpClient;
     final ownsClient = client == null;
     final activeClient = client ?? http.Client();
@@ -731,6 +948,87 @@ class TvCastSenderService {
       return '電視端回應錯誤 (HTTP ${res.statusCode})';
     } catch (e) {
       return '無法連線至電視 ${target.displayAddress}：$e';
+    } finally {
+      if (ownsClient) activeClient.close();
+    }
+  }
+
+  Future<String?> sendRemoteCommand(
+    TvCastTarget target, {
+    required String command,
+    int deltaSec = 0,
+  }) async {
+    if (target.kind == TvCastTargetKind.dlna) {
+      if (target.controlUrl.isEmpty) return 'DLNA 裝置不支援遠端控制';
+      final action = switch (command) {
+        'play' => 'Play',
+        'pause' => 'Pause',
+        'stop' => 'Stop',
+        _ => null,
+      };
+      if (action == null) return 'DLNA 裝置不支援此遙控指令';
+      final inner = action == 'Play'
+          ? '<u:Play xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID><Speed>1</Speed></u:Play>'
+          : '<u:$action xmlns:u="urn:schemas-upnp-org:service:AVTransport:1"><InstanceID>0</InstanceID></u:$action>';
+      return _sendDlnaSoap(target.controlUrl, action, inner);
+    }
+
+    final client = httpClient;
+    final ownsClient = client == null;
+    final activeClient = client ?? http.Client();
+    try {
+      final res = await activeClient
+          .post(
+            Uri.parse('${target.baseUrl}/cast'),
+            headers: const {'Content-Type': 'application/json; charset=utf-8'},
+            body: jsonEncode({
+              'type': 'control',
+              'command': command,
+              if (deltaSec != 0) 'deltaSec': deltaSec,
+            }),
+          )
+          .timeout(const Duration(seconds: 4));
+      if (res.statusCode == 200) return null;
+      return '電視遙控失敗 (HTTP ${res.statusCode})';
+    } catch (e) {
+      return '無法傳送遙控指令：$e';
+    } finally {
+      if (ownsClient) activeClient.close();
+    }
+  }
+
+  Future<String?> sendRemoteCommandViaPairingCode(
+    String rawCode, {
+    required String command,
+    int deltaSec = 0,
+  }) async {
+    final code = normalizePairingCode(rawCode);
+    if (code == null) return '無效的電視配對碼';
+    final client = httpClient;
+    final ownsClient = client == null;
+    final activeClient = client ?? http.Client();
+    try {
+      final res = await activeClient
+          .post(
+            Uri.parse(cloudRelayUrl),
+            headers: const {'Content-Type': 'application/json; charset=utf-8'},
+            body: jsonEncode({
+              'action': 'send',
+              'code': code,
+              'payload': {
+                'type': 'control',
+                'source': 'control',
+                'id': command,
+                'command': command,
+                if (deltaSec != 0) 'deltaSec': deltaSec,
+              },
+            }),
+          )
+          .timeout(const Duration(seconds: 5));
+      if (res.statusCode == 200) return null;
+      return '雲端遙控失敗 (HTTP ${res.statusCode})';
+    } catch (e) {
+      return '無法傳送雲端遙控：$e';
     } finally {
       if (ownsClient) activeClient.close();
     }
@@ -808,6 +1106,146 @@ class TvCastSenderService {
   }
 }
 
+/// Global YouTube-style Cast session state tracking the currently connected TV
+/// (either a local Wi-Fi [TvCastTarget] or a 6-digit cloud pairing code).
+class TvCastSessionManager extends ChangeNotifier {
+  static final TvCastSessionManager instance = TvCastSessionManager._internal();
+  factory TvCastSessionManager() => instance;
+  TvCastSessionManager._internal();
+
+  TvCastTarget? _connectedTarget;
+  String? _connectedPairingCode;
+  TvCastPayload? _lastCastPayload;
+  bool _remotePaused = false;
+
+  TvCastTarget? get connectedTarget => _connectedTarget;
+  String? get connectedPairingCode => _connectedPairingCode;
+  TvCastPayload? get lastCastPayload => _lastCastPayload;
+  bool get isRemotePaused => _remotePaused;
+
+  bool get isConnected =>
+      _connectedTarget != null || (_connectedPairingCode?.isNotEmpty ?? false);
+
+  String get connectedLabel {
+    if (_connectedTarget != null) {
+      final n = _connectedTarget!.name.trim();
+      return n.isNotEmpty ? n : _connectedTarget!.host;
+    }
+    if (_connectedPairingCode != null && _connectedPairingCode!.isNotEmpty) {
+      return '電視配對 $_connectedPairingCode';
+    }
+    return '';
+  }
+
+  String get connectedSubtitle {
+    if (_connectedTarget != null) {
+      return _connectedTarget!.displayAddress;
+    }
+    if (_connectedPairingCode != null && _connectedPairingCode!.isNotEmpty) {
+      return '雲端配對投放連線中';
+    }
+    return '';
+  }
+
+  Future<void> connectToTarget(
+    TvCastTarget target, {
+    TvCastSenderService? sender,
+  }) async {
+    _connectedTarget = target;
+    _connectedPairingCode = null;
+    notifyListeners();
+    unawaited((sender ?? TvCastSenderService()).saveTarget(target));
+  }
+
+  Future<bool> connectToPairingCode(
+    String rawCode, {
+    TvCastSenderService? sender,
+  }) async {
+    final normalized = TvCastSenderService.normalizePairingCode(rawCode);
+    if (normalized == null) return false;
+    _connectedPairingCode = normalized;
+    _connectedTarget = null;
+    notifyListeners();
+    unawaited((sender ?? TvCastSenderService()).savePairingCode(normalized));
+    return true;
+  }
+
+  void recordLastCast(TvCastPayload payload) {
+    _lastCastPayload = payload;
+    notifyListeners();
+  }
+
+  void disconnect() {
+    if (!isConnected && _lastCastPayload == null) return;
+    _connectedTarget = null;
+    _connectedPairingCode = null;
+    _lastCastPayload = null;
+    _remotePaused = false;
+    notifyListeners();
+  }
+
+  Future<String?> castPayload(
+    TvCastPayload payload, {
+    TvCastSenderService? sender,
+  }) async {
+    final activeSender = sender ?? TvCastSenderService();
+    String? err;
+    if (_connectedTarget != null) {
+      err = await activeSender.sendToTv(_connectedTarget!, payload);
+    } else if (_connectedPairingCode != null && _connectedPairingCode!.isNotEmpty) {
+      err = await activeSender.sendViaPairingCode(_connectedPairingCode!, payload);
+    } else {
+      return '尚未連線至任何電視裝置';
+    }
+    if (err == null) {
+      _lastCastPayload = payload;
+      _remotePaused = false;
+      notifyListeners();
+    }
+    return err;
+  }
+
+  Future<String?> sendRemoteCommand(
+    String command, {
+    int deltaSec = 0,
+    TvCastSenderService? sender,
+  }) async {
+    final activeSender = sender ?? TvCastSenderService();
+    var effectiveCommand = command;
+    if (command == 'togglePlay') {
+      effectiveCommand = _remotePaused ? 'play' : 'pause';
+    }
+    String? err;
+    if (_connectedTarget != null) {
+      err = await activeSender.sendRemoteCommand(
+        _connectedTarget!,
+        command: effectiveCommand,
+        deltaSec: deltaSec,
+      );
+    } else if (_connectedPairingCode != null && _connectedPairingCode!.isNotEmpty) {
+      err = await activeSender.sendRemoteCommandViaPairingCode(
+        _connectedPairingCode!,
+        command: effectiveCommand,
+        deltaSec: deltaSec,
+      );
+    } else {
+      return '尚未連線至任何電視裝置';
+    }
+    if (err == null) {
+      if (effectiveCommand == 'pause') {
+        _remotePaused = true;
+      } else if (effectiveCommand == 'play') {
+        _remotePaused = false;
+      } else if (effectiveCommand == 'stop') {
+        _remotePaused = false;
+        _lastCastPayload = null;
+      }
+      notifyListeners();
+    }
+    return err;
+  }
+}
+
 class TvCastReceiverService {
   static const int defaultHttpPort = 8788;
   static const int defaultDiscoveryPort = 8789;
@@ -821,12 +1259,17 @@ class TvCastReceiverService {
   RawDatagramSocket? _udpSocket;
   int _port = defaultHttpPort;
   void Function(TvCastPayload payload)? _onCastReceived;
+  void Function(String command, int deltaSec)? _onControlReceived;
 
   int get port => _port;
   bool get isRunning => _httpServer != null;
 
   void setOnCastReceived(void Function(TvCastPayload payload)? handler) {
     _onCastReceived = handler;
+  }
+
+  void setOnControlReceived(void Function(String command, int deltaSec)? handler) {
+    _onControlReceived = handler;
   }
 
   Future<String?> getLocalIpv4Address() async {
@@ -947,6 +1390,22 @@ class TvCastReceiverService {
       }
       if (req.method == 'POST' && path == '/cast') {
         final body = await utf8.decoder.bind(req).join();
+        try {
+          final rawJson = jsonDecode(body);
+          if (rawJson is Map<String, dynamic> &&
+              (rawJson['type'] ?? '').toString() == 'control') {
+            final command = (rawJson['command'] ?? '').toString().trim();
+            final deltaSec = (rawJson['deltaSec'] as num?)?.toInt() ?? 0;
+            if (command.isNotEmpty) {
+              _onControlReceived?.call(command, deltaSec);
+              res.statusCode = HttpStatus.ok;
+              res.headers.contentType = ContentType.json;
+              res.write(jsonEncode({'ok': true, 'type': 'control', 'command': command}));
+              await res.close();
+              return;
+            }
+          }
+        } catch (_) {}
         final payload = TvCastParser.parseCastJson(body);
         if (payload == null) {
           res.statusCode = HttpStatus.badRequest;

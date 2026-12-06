@@ -237,9 +237,15 @@ object TvCastParser {
     }
 }
 
+data class TvCastControlCommand(
+    val command: String,
+    val deltaSec: Int = 0
+)
+
 class TvCastReceiver(
     private val deviceNameProvider: () -> String = { defaultDeviceName() },
-    private val onCastReceived: (TvCastPayload) -> Unit
+    private val onCastReceived: (TvCastPayload) -> Unit,
+    private val onControlReceived: ((TvCastControlCommand) -> Unit)? = null
 ) {
     companion object {
         const val DEFAULT_HTTP_PORT = 8788
@@ -427,18 +433,35 @@ class TvCastReceiver(
                     sendResponse(s, 200, "text/html; charset=utf-8", buildReceiverHtmlPage(deviceNameProvider()))
                 }
                 method == "POST" && path == "/cast" -> {
-                    val payload = TvCastParser.parseCastJson(body)
-                    if (payload == null) {
-                        sendResponse(s, 400, "application/json; charset=utf-8", """{"ok":false,"error":"無效的影片連結或資料格式"}""")
+                    val obj = runCatching { JSONObject(body) }.getOrNull()
+                    if (obj != null && obj.optString("type") == "control") {
+                        val command = obj.optString("command").trim()
+                        val deltaSec = obj.optInt("deltaSec", 0)
+                        if (command.isNotEmpty()) {
+                            onControlReceived?.invoke(TvCastControlCommand(command, deltaSec))
+                            val ctrlResp = JSONObject().apply {
+                                put("ok", true)
+                                put("type", "control")
+                                put("command", command)
+                            }.toString()
+                            sendResponse(s, 200, "application/json; charset=utf-8", ctrlResp)
+                        } else {
+                            sendResponse(s, 400, "application/json; charset=utf-8", """{"ok":false,"error":"缺少控制指令"}""")
+                        }
                     } else {
-                        onCastReceived(payload)
-                        val resp = JSONObject().apply {
-                            put("ok", true)
-                            put("source", payload.source.id)
-                            put("id", payload.id)
-                            put("title", payload.title)
-                        }.toString()
-                        sendResponse(s, 200, "application/json; charset=utf-8", resp)
+                        val payload = TvCastParser.parseCastJson(body)
+                        if (payload == null) {
+                            sendResponse(s, 400, "application/json; charset=utf-8", """{"ok":false,"error":"無效的影片連結或資料格式"}""")
+                        } else {
+                            onCastReceived(payload)
+                            val resp = JSONObject().apply {
+                                put("ok", true)
+                                put("source", payload.source.id)
+                                put("id", payload.id)
+                                put("title", payload.title)
+                            }.toString()
+                            sendResponse(s, 200, "application/json; charset=utf-8", resp)
+                        }
                     }
                 }
                 else -> sendResponse(s, 404, "application/json; charset=utf-8", """{"ok":false,"error":"Not found"}""")

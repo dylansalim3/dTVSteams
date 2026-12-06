@@ -2242,7 +2242,7 @@ class _KubbDetailScreenState extends State<KubbDetailScreen> {
               key: const Key('kubb_send_to_tv_btn'),
               icon: Icon(Icons.cast_rounded, color: AppColors.textSecondary),
               tooltip: '傳送到電視',
-              onPressed: () => showSendToTvSheet(
+              onPressed: () => castOrShowSendToTvSheet(
                 context,
                 TvCastPayload(
                   source: GlobalSearchSourceId.kubb,

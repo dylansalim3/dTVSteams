@@ -299,8 +299,12 @@ class _ShareDialogState extends State<ShareDialog> {
                       ),
                       onPressed: () {
                         final payload = effectivePayload;
-                        Navigator.of(context).pop();
-                        showSendToTvSheet(context, payload);
+                        final nav = Navigator.of(context);
+                        final hostContext = nav.context;
+                        nav.pop();
+                        if (hostContext.mounted) {
+                          castOrShowSendToTvSheet(hostContext, payload);
+                        }
                       },
                       icon: Icon(Icons.cast_rounded, size: 16, color: AppColors.accentForeground),
                       label: Text(

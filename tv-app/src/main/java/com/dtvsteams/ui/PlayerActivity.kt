@@ -102,6 +102,9 @@ class PlayerActivity : AppCompatActivity() {
         private const val EXTRA_RECOMMENDATIONS_JSON = "extra_recommendations_json"
         const val EXTRA_RECOMMENDED_EPISODE_JSON = "extra_recommended_episode_json"
         private const val ACTION_TV_PIP_CONTROL = "com.dtvsteams.ACTION_TV_PIP_CONTROL"
+        const val ACTION_TV_CAST_CONTROL = "com.dtvsteams.ACTION_TV_CAST_CONTROL"
+        const val EXTRA_CAST_COMMAND = "cast_command"
+        const val EXTRA_CAST_DELTA_SEC = "cast_delta_sec"
         private const val EXTRA_PIP_CONTROL_TYPE = "pip_control_type"
         private const val PIP_CONTROL_PLAY_PAUSE = 1
         private const val PIP_CONTROL_REWIND = 2
@@ -177,7 +180,7 @@ class PlayerActivity : AppCompatActivity() {
     private var isExiting = false
     private var isDraggingSeek = false
     private var playbackSpeed = 1.0f
-    private val availableSpeeds = listOf(1.0f, 1.25f, 1.5f, 2.0f)
+    private val availableSpeeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     private var scaleMode = VideoScaleMode.FIT
 
     private var skipIntroWindowActive = false
@@ -738,7 +741,7 @@ class PlayerActivity : AppCompatActivity() {
                 }
             }
         } else null
-        speedBtn = UiHelpers.makeFocusableButton(this, "1.0x", compact = true) { cycleSpeed() }.apply {
+        speedBtn = UiHelpers.makeFocusableButton(this, "1.0x", compact = true) { showSpeedSliderDialog() }.apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
                 marginStart = dp(this@PlayerActivity, 6)
             }
@@ -1428,12 +1431,91 @@ class PlayerActivity : AppCompatActivity() {
         resetOsdTimer()
     }
 
-    private fun cycleSpeed() {
-        val idx = availableSpeeds.indexOf(playbackSpeed)
-        playbackSpeed = availableSpeeds[(idx + 1) % availableSpeeds.size]
-        exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
-        speedBtn.text = "${playbackSpeed}x"
+    private fun applyPlaybackSpeed(speed: Float) {
+        val snapped = availableSpeeds.minByOrNull { kotlin.math.abs(it - speed) } ?: 1.0f
+        playbackSpeed = snapped
+        exoPlayer?.playbackParameters = PlaybackParameters(snapped)
+        speedBtn.text = "${snapped}x"
         resetOsdTimer()
+    }
+
+    private fun showSpeedSliderDialog() {
+        mainHandler.removeCallbacks(osdHideRunnable)
+        val initialIdx = availableSpeeds.indexOfFirst { kotlin.math.abs(it - playbackSpeed) < 0.01f }
+            .let { if (it < 0) availableSpeeds.indexOf(1.0f) else it }
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(this@PlayerActivity, 20), dp(this@PlayerActivity, 16), dp(this@PlayerActivity, 20), dp(this@PlayerActivity, 16))
+        }
+        val headerLabel = TextView(this).apply {
+            text = "播放倍速：${availableSpeeds[initialIdx]}x"
+            textSize = 17f
+            setTextColor(android.graphics.Color.WHITE)
+            setTypeface(null, android.graphics.Typeface.BOLD)
+        }
+        root.addView(headerLabel)
+
+        val seek = SeekBar(this).apply {
+            max = availableSpeeds.size - 1
+            progress = initialIdx
+        }
+
+        fun updateIdx(newIdx: Int) {
+            val clamped = newIdx.coerceIn(0, availableSpeeds.size - 1)
+            if (seek.progress != clamped) seek.progress = clamped
+            val speed = availableSpeeds[clamped]
+            headerLabel.text = "播放倍速：${speed}x"
+            applyPlaybackSpeed(speed)
+        }
+
+        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (fromUser) updateIdx(progress)
+            }
+            override fun onStartTrackingTouch(seekBar: SeekBar?) {}
+            override fun onStopTrackingTouch(seekBar: SeekBar?) {}
+        })
+
+        val sliderRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(this@PlayerActivity, 12), 0, dp(this@PlayerActivity, 8))
+        }
+        val decBtn = UiHelpers.makeFocusableButton(this, "－", compact = true) {
+            updateIdx(seek.progress - 1)
+        }
+        val incBtn = UiHelpers.makeFocusableButton(this, "＋", compact = true) {
+            updateIdx(seek.progress + 1)
+        }
+        sliderRow.addView(decBtn)
+        sliderRow.addView(seek, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(this@PlayerActivity, 8)
+            marginEnd = dp(this@PlayerActivity, 8)
+        })
+        sliderRow.addView(incBtn)
+        root.addView(sliderRow)
+
+        val labelsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        availableSpeeds.forEachIndexed { idx, s ->
+            val chip = UiHelpers.makeFocusableButton(this, "${s}x", compact = true) {
+                updateIdx(idx)
+            }
+            labelsRow.addView(chip, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        root.addView(labelsRow)
+
+        AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+            .setView(root)
+            .setNeutralButton("重設 1.0x") { _, _ ->
+                applyPlaybackSpeed(1.0f)
+            }
+            .setPositiveButton("確定", null)
+            .setOnDismissListener { resetOsdTimer() }
+            .show()
     }
 
     private fun cycleScaleMode() {
@@ -1504,18 +1586,36 @@ class PlayerActivity : AppCompatActivity() {
         unregisterPipActionReceiver()
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != ACTION_TV_PIP_CONTROL) return
-                when (intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, 0)) {
-                    PIP_CONTROL_REWIND -> seekRelative(-10)
-                    PIP_CONTROL_FORWARD -> seekRelative(10)
-                    PIP_CONTROL_PLAY_PAUSE -> togglePlayPause()
+                when (intent?.action) {
+                    ACTION_TV_PIP_CONTROL -> {
+                        when (intent.getIntExtra(EXTRA_PIP_CONTROL_TYPE, 0)) {
+                            PIP_CONTROL_REWIND -> seekRelative(-10)
+                            PIP_CONTROL_FORWARD -> seekRelative(10)
+                            PIP_CONTROL_PLAY_PAUSE -> togglePlayPause()
+                        }
+                    }
+                    ACTION_TV_CAST_CONTROL -> {
+                        val command = intent.getStringExtra(EXTRA_CAST_COMMAND).orEmpty()
+                        val deltaSec = intent.getIntExtra(EXTRA_CAST_DELTA_SEC, 0)
+                        when (command) {
+                            "togglePlay" -> togglePlayPause()
+                            "play" -> if (exoPlayer?.isPlaying == false) togglePlayPause()
+                            "pause" -> if (exoPlayer?.isPlaying == true) togglePlayPause()
+                            "seekBy" -> if (deltaSec != 0) seekRelative(deltaSec)
+                            "stop" -> finish()
+                        }
+                    }
                 }
             }
+        }
+        val filter = IntentFilter().apply {
+            addAction(ACTION_TV_PIP_CONTROL)
+            addAction(ACTION_TV_CAST_CONTROL)
         }
         ContextCompat.registerReceiver(
             this,
             receiver,
-            IntentFilter(ACTION_TV_PIP_CONTROL),
+            filter,
             ContextCompat.RECEIVER_NOT_EXPORTED
         )
         pipActionReceiver = receiver

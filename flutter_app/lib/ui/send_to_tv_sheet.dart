@@ -5,10 +5,12 @@ import '../services/tv_cast_service.dart';
 import 'app_tokens.dart';
 import 'tv_focus.dart';
 
-Future<void> showSendToTvSheet(
-  BuildContext context,
-  TvCastPayload payload, {
+Future<void> showCastDeviceSheet(
+  BuildContext context, {
+  TvCastPayload? currentPayload,
   TvCastSenderService? senderService,
+  TvCastSessionManager? sessionManager,
+  String? initialError,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -16,19 +18,91 @@ Future<void> showSendToTvSheet(
     isScrollControlled: true,
     useSafeArea: true,
     builder: (ctx) => _SendToTvSheetContent(
-      payload: payload,
+      payload: currentPayload,
       senderService: senderService ?? TvCastSenderService(),
+      sessionManager: sessionManager ?? TvCastSessionManager.instance,
+      initialError: initialError,
     ),
   );
 }
 
+Future<void> showSendToTvSheet(
+  BuildContext context,
+  TvCastPayload payload, {
+  TvCastSenderService? senderService,
+  TvCastSessionManager? sessionManager,
+}) {
+  return showCastDeviceSheet(
+    context,
+    currentPayload: payload,
+    senderService: senderService,
+    sessionManager: sessionManager,
+  );
+}
+
+Future<void> castOrShowSendToTvSheet(
+  BuildContext context,
+  TvCastPayload payload, {
+  TvCastSenderService? senderService,
+  TvCastSessionManager? sessionManager,
+}) async {
+  final session = sessionManager ?? TvCastSessionManager.instance;
+  final effectiveSender = senderService ?? TvCastSenderService();
+  if (!session.isConnected) {
+    return showCastDeviceSheet(
+      context,
+      currentPayload: payload,
+      senderService: effectiveSender,
+      sessionManager: session,
+    );
+  }
+
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final err = await session.castPayload(payload, sender: effectiveSender);
+  if (!context.mounted) return;
+  if (err == null) {
+    final displayTitle = payload.title.isNotEmpty ? payload.title : payload.id;
+    messenger?.removeCurrentSnackBar();
+    messenger?.showSnackBar(
+      SnackBar(
+        content: Text('已投放到 ${session.connectedLabel}：$displayTitle'),
+        action: SnackBarAction(
+          label: '切換裝置',
+          onPressed: () {
+            if (!context.mounted) return;
+            showCastDeviceSheet(
+              context,
+              currentPayload: payload,
+              senderService: effectiveSender,
+              sessionManager: session,
+            );
+          },
+        ),
+      ),
+    );
+    return;
+  }
+
+  return showCastDeviceSheet(
+    context,
+    currentPayload: payload,
+    senderService: effectiveSender,
+    sessionManager: session,
+    initialError: err,
+  );
+}
+
 class _SendToTvSheetContent extends StatefulWidget {
-  final TvCastPayload payload;
+  final TvCastPayload? payload;
   final TvCastSenderService senderService;
+  final TvCastSessionManager sessionManager;
+  final String? initialError;
 
   const _SendToTvSheetContent({
-    required this.payload,
+    this.payload,
     required this.senderService,
+    required this.sessionManager,
+    this.initialError,
   });
 
   @override
@@ -47,6 +121,10 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialError != null && widget.initialError!.isNotEmpty) {
+      _statusMessage = widget.initialError;
+      _isError = true;
+    }
     _initTargets();
   }
 
@@ -99,21 +177,35 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   }
 
   Future<void> _sendToTarget(TvCastTarget target) async {
+    final payload = widget.payload;
+    if (payload == null) {
+      await widget.sessionManager.connectToTarget(target, sender: widget.senderService);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已連結電視：${target.name}')),
+      );
+      Navigator.of(context).pop();
+      return;
+    }
+
     setState(() {
       _isSending = true;
       _statusMessage = '正在傳送至 ${target.name} (${target.displayAddress})...';
       _isError = false;
     });
-    final err = await widget.senderService.sendToTv(target, widget.payload);
+    final err = await widget.senderService.sendToTv(target, payload);
     if (!mounted) return;
     if (err == null) {
+      await widget.sessionManager.connectToTarget(target, sender: widget.senderService);
+      widget.sessionManager.recordLastCast(payload);
+      if (!mounted) return;
       setState(() {
         _isSending = false;
         _isError = false;
         _statusMessage = '已傳送到 ${target.name}！';
       });
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('已傳送到 ${target.name}：${widget.payload.title.isNotEmpty ? widget.payload.title : widget.payload.id}')),
+        SnackBar(content: Text('已傳送到 ${target.name}：${payload.title.isNotEmpty ? payload.title : payload.id}')),
       );
       Navigator.of(context).pop();
     } else {
@@ -146,14 +238,28 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
       });
       return;
     }
+    final payload = widget.payload;
+    if (payload == null) {
+      await widget.sessionManager.connectToPairingCode(code, sender: widget.senderService);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已連結電視配對碼 $code，點擊影片即可投放到電視')),
+      );
+      Navigator.of(context).pop();
+      return;
+    }
+
     setState(() {
       _isSending = true;
       _statusMessage = '正在透過配對碼 $code 推播到電視...';
       _isError = false;
     });
-    final err = await widget.senderService.sendViaPairingCode(code, widget.payload);
+    final err = await widget.senderService.sendViaPairingCode(code, payload);
     if (!mounted) return;
     if (err == null) {
+      await widget.sessionManager.connectToPairingCode(code, sender: widget.senderService);
+      widget.sessionManager.recordLastCast(payload);
+      if (!mounted) return;
       setState(() {
         _isSending = false;
         _isError = false;
@@ -162,7 +268,64 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            '已透過配對碼 $code 推播：${widget.payload.title.isNotEmpty ? widget.payload.title : widget.payload.id}',
+            '已透過配對碼 $code 推播：${payload.title.isNotEmpty ? payload.title : payload.id}',
+          ),
+        ),
+      );
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _isSending = false;
+        _isError = true;
+        _statusMessage = err;
+      });
+    }
+  }
+
+  Future<void> _sendRemoteCmd(String command, {int deltaSec = 0}) async {
+    final err = await widget.sessionManager.sendRemoteCommand(
+      command,
+      deltaSec: deltaSec,
+      sender: widget.senderService,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (err != null) {
+        _isError = true;
+        _statusMessage = err;
+      } else {
+        _isError = false;
+        _statusMessage = switch (command) {
+          'pause' => '已暫停電視播放',
+          'play' => '已恢復電視播放',
+          'togglePlay' => widget.sessionManager.isRemotePaused ? '已暫停電視播放' : '已恢復電視播放',
+          'seekBy' => deltaSec > 0 ? '電視快轉 +$deltaSec秒' : '電視倒轉 $deltaSec秒',
+          'stop' => '已停止電視播放',
+          _ => '已傳送控制指令',
+        };
+      }
+    });
+  }
+
+  Future<void> _castPayloadToCurrentSession() async {
+    final payload = widget.payload;
+    if (payload == null || !widget.sessionManager.isConnected) return;
+    setState(() {
+      _isSending = true;
+      _statusMessage = '正在投放到 ${widget.sessionManager.connectedLabel}...';
+      _isError = false;
+    });
+    final err = await widget.sessionManager.castPayload(payload, sender: widget.senderService);
+    if (!mounted) return;
+    if (err == null) {
+      setState(() {
+        _isSending = false;
+        _isError = false;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '已投放到 ${widget.sessionManager.connectedLabel}：${payload.title.isNotEmpty ? payload.title : payload.id}',
           ),
         ),
       );
@@ -180,7 +343,9 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
   Widget build(BuildContext context) {
     AppColors.watch(context);
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final webUrl = widget.payload.buildWebUrl();
+    final payload = widget.payload;
+    final webUrl = payload?.buildWebUrl() ?? 'https://dtvsteams.pages.dev/';
+    final session = widget.sessionManager;
 
     return Padding(
       padding: EdgeInsets.only(bottom: bottomInset),
@@ -206,16 +371,27 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       border: Border.all(color: AppColors.accent.withValues(alpha: 0.4)),
                     ),
-                    child: Icon(Icons.cast_rounded, color: AppColors.accentForeground, size: 20),
+                    child: Icon(
+                      session.isConnected ? Icons.cast_connected_rounded : Icons.cast_rounded,
+                      color: AppColors.accentForeground,
+                      size: 20,
+                    ),
                   ),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text('傳送到電視 (Send to TV)', style: AppType.title3Semibold),
                         Text(
-                          widget.payload.title.isNotEmpty ? widget.payload.title : widget.payload.id,
+                          payload != null ? '傳送到電視 (Send to TV)' : '投放到電視 (Cast)',
+                          style: AppType.title3Semibold,
+                        ),
+                        Text(
+                          payload != null
+                              ? (payload.title.isNotEmpty ? payload.title : payload.id)
+                              : (session.isConnected
+                                  ? '已連線至 ${session.connectedLabel}'
+                                  : '連結電視後可直接點選影片投放播放'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: AppType.caption1Regular.copyWith(color: AppColors.textSecondary),
@@ -229,6 +405,143 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                   ),
                 ],
               ),
+              if (session.isConnected) ...[
+                const SizedBox(height: AppSpacing.md),
+                Container(
+                  key: const Key('cast_connected_session_card'),
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  decoration: BoxDecoration(
+                    color: AppColors.accentSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(color: AppColors.accent.withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.cast_connected_rounded, color: AppColors.accentForeground, size: 20),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '已連線：${session.connectedLabel}',
+                                  style: AppType.body2Medium.copyWith(color: AppColors.textPrimary),
+                                ),
+                                Text(
+                                  session.lastCastPayload != null &&
+                                          session.lastCastPayload!.title.isNotEmpty
+                                      ? '最近投放：${session.lastCastPayload!.title}'
+                                      : session.connectedSubtitle,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: AppType.caption1Regular.copyWith(color: AppColors.textSecondary),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            key: const Key('cast_disconnect_btn'),
+                            onPressed: () {
+                              session.disconnect();
+                              setState(() {
+                                _statusMessage = '已中斷電視投放連線';
+                                _isError = false;
+                              });
+                            },
+                            child: Text(
+                              '中斷連線',
+                              style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton(
+                              key: const Key('cast_remote_rewind_btn'),
+                              onPressed: _isSending ? null : () => _sendRemoteCmd('seekBy', deltaSec: -10),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                minimumSize: const Size(0, 36),
+                              ),
+                              child: const Text('-10s'),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            flex: 2,
+                            child: ElevatedButton.icon(
+                              key: const Key('cast_remote_play_pause_btn'),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppColors.surfaceSecondary,
+                                foregroundColor: AppColors.textPrimary,
+                                minimumSize: const Size(0, 36),
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(AppRadius.control),
+                                ),
+                              ),
+                              onPressed: _isSending ? null : () => _sendRemoteCmd('togglePlay'),
+                              icon: Icon(
+                                session.isRemotePaused
+                                    ? Icons.play_arrow_rounded
+                                    : Icons.pause_rounded,
+                                size: 18,
+                              ),
+                              label: Text(session.isRemotePaused ? '播放' : '暫停'),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: OutlinedButton(
+                              key: const Key('cast_remote_forward_btn'),
+                              onPressed: _isSending ? null : () => _sendRemoteCmd('seekBy', deltaSec: 10),
+                              style: OutlinedButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(horizontal: 6),
+                                minimumSize: const Size(0, 36),
+                              ),
+                              child: const Text('+10s'),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          IconButton(
+                            key: const Key('cast_remote_stop_btn'),
+                            tooltip: '停止電視播放',
+                            onPressed: _isSending ? null : () => _sendRemoteCmd('stop'),
+                            icon: Icon(Icons.stop_circle_outlined, color: AppColors.textSecondary, size: 22),
+                          ),
+                        ],
+                      ),
+                      if (payload != null) ...[
+                        const SizedBox(height: AppSpacing.sm),
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            key: const Key('cast_now_to_connected_btn'),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.accent,
+                              foregroundColor: AppColors.onAccent,
+                              minimumSize: const Size(0, 40),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.control),
+                              ),
+                            ),
+                            onPressed: _isSending ? null : _castPayloadToCurrentSession,
+                            icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                            label: Text('立即投放到 ${session.connectedLabel}'),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: AppSpacing.md),
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -280,7 +593,13 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.tv_rounded, color: AppColors.accentForeground, size: 22),
+                            Icon(
+                              t.kind == TvCastTargetKind.dlna
+                                  ? Icons.connected_tv_rounded
+                                  : Icons.tv_rounded,
+                              color: AppColors.accentForeground,
+                              size: 22,
+                            ),
                             const SizedBox(width: AppSpacing.md),
                             Expanded(
                               child: Column(
@@ -301,7 +620,7 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                                 borderRadius: BorderRadius.circular(AppRadius.sm),
                               ),
                               child: Text(
-                                '傳送',
+                                payload != null ? '傳送' : '連線',
                                 style: AppType.caption1Semibold.copyWith(color: AppColors.onAccent),
                               ),
                             ),
@@ -311,6 +630,24 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                     ),
                   ),
                 ),
+              const SizedBox(height: AppSpacing.xs),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  key: const Key('cast_system_settings_btn'),
+                  onPressed: () async {
+                    final opened = await TvCastSenderService.openSystemCastSettings();
+                    if (!opened && context.mounted) {
+                      setState(() {
+                        _isError = false;
+                        _statusMessage = '請至系統設定 → 已連線裝置 / 無線投影開啟 Chromecast 或螢幕鏡像。';
+                      });
+                    }
+                  },
+                  icon: const Icon(Icons.cast_connected_rounded, size: 16),
+                  label: const Text('開啟系統無線投放 / Chromecast 設定'),
+                ),
+              ),
               const SizedBox(height: AppSpacing.md),
               Text(
                 '電視配對碼推播（推薦 Samsung TV / 瀏覽器）',
@@ -349,7 +686,7 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                     ),
                     onPressed: _isSending ? null : _sendViaPairingCode,
-                    child: const Text('推播'),
+                    child: Text(payload != null ? '推播' : '連線'),
                   ),
                 ],
               ),
@@ -391,7 +728,7 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.control)),
                     ),
                     onPressed: _isSending ? null : _sendManual,
-                    child: const Text('傳送'),
+                    child: Text(payload != null ? '傳送' : '連線'),
                   ),
                 ],
               ),
@@ -404,29 +741,31 @@ class _SendToTvSheetContentState extends State<_SendToTvSheetContent> {
                   ),
                 ),
               ],
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      webUrl,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppType.caption1Regular.copyWith(color: AppColors.textTertiary),
+              if (payload != null) ...[
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        webUrl,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppType.caption1Regular.copyWith(color: AppColors.textTertiary),
+                      ),
                     ),
-                  ),
-                  TextButton.icon(
-                    onPressed: () {
-                      Clipboard.setData(ClipboardData(text: webUrl));
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('已複製影片連結')),
-                      );
-                    },
-                    icon: const Icon(Icons.copy_rounded, size: 15),
-                    label: const Text('複製連結'),
-                  ),
-                ],
-              ),
+                    TextButton.icon(
+                      onPressed: () {
+                        Clipboard.setData(ClipboardData(text: webUrl));
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('已複製影片連結')),
+                        );
+                      },
+                      icon: const Icon(Icons.copy_rounded, size: 15),
+                      label: const Text('複製連結'),
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
         ),
@@ -520,4 +859,105 @@ Future<void> showTvCastReceiverDialog(BuildContext context) async {
       );
     },
   );
+}
+
+/// YouTube-style sticky bottom mini Cast control bar when connected to a TV.
+class YouTubeMiniCastBar extends StatelessWidget {
+  final TvCastSessionManager? sessionManager;
+  final VoidCallback onTap;
+
+  const YouTubeMiniCastBar({
+    super.key,
+    this.sessionManager,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    AppColors.watch(context);
+    final session = sessionManager ?? TvCastSessionManager.instance;
+    if (!session.isConnected) return const SizedBox.shrink();
+
+    final lastTitle = session.lastCastPayload?.title.trim() ?? '';
+    final subtitle = lastTitle.isNotEmpty
+        ? '正在投放：$lastTitle'
+        : '點選任意影片即可在電視播放';
+
+    return Material(
+      color: AppColors.surfaceSecondary,
+      child: InkWell(
+        key: const Key('youtube_mini_cast_bar'),
+        onTap: onTap,
+        child: Container(
+          decoration: BoxDecoration(
+            border: Border(top: BorderSide(color: AppColors.borderSeparator)),
+          ),
+          padding: EdgeInsets.fromLTRB(
+            AppSpacing.lg,
+            AppSpacing.sm + 2,
+            AppSpacing.sm,
+            MediaQuery.of(context).padding.bottom + AppSpacing.sm + 2,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: AppColors.accentSoft,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.cast_connected_rounded,
+                  color: AppColors.accentForeground,
+                  size: 19,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '已連線至 ${session.connectedLabel}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.body2Medium.copyWith(color: AppColors.textPrimary),
+                    ),
+                    Text(
+                      subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppType.caption1Regular.copyWith(color: AppColors.textSecondary),
+                    ),
+                  ],
+                ),
+              ),
+              IconButton(
+                key: const Key('mini_cast_play_pause_btn'),
+                tooltip: session.isRemotePaused ? '在電視繼續播放' : '暫停電視播放',
+                onPressed: () => session.sendRemoteCommand('togglePlay'),
+                icon: Icon(
+                  session.isRemotePaused
+                      ? Icons.play_arrow_rounded
+                      : Icons.pause_rounded,
+                  color: AppColors.textPrimary,
+                  size: 22,
+                ),
+              ),
+              TextButton(
+                key: const Key('mini_cast_disconnect_btn'),
+                onPressed: () => session.disconnect(),
+                child: Text(
+                  '中斷',
+                  style: AppType.caption1Semibold.copyWith(color: AppColors.accentForeground),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 }

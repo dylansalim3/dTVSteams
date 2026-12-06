@@ -3,14 +3,19 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import React from "react";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import {
+  MiniCastBar,
   SendToTvModal,
+  TV_CAST_SESSION_STORAGE_KEY,
   TV_CAST_STORAGE_KEY,
   TV_PAIR_CODE_STORAGE_KEY,
   TvPairReceiverModal,
   buildCanonicalTvCastUrl,
   buildTvCastOpenPageUrl,
+  castPayloadToActiveTvSession,
+  loadActiveTvCastSession,
   normalizeTvCastBaseUrl,
   normalizeTvPairCode,
+  sendRemoteCommandToActiveTvSession,
 } from "../src/react/SendToTvModal.js";
 import {
   clearMemoryCastStoreForTest,
@@ -202,5 +207,76 @@ describe("SendToTvModal, TvPairReceiverModal & Cloudflare tv-cast relay", () => 
     });
     const afterAckJson = await afterAckRes.json();
     expect(afterAckJson.item).toBeNull();
+  });
+
+  it("supports YouTube-style connect-only Cast session, quick 1-tap cast, and MiniCastBar disconnect", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ok: true, code: "C9T4LP", seq: 2 }),
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onNotice = vi.fn();
+    const onClose = vi.fn();
+
+    const modalRender = render(
+      <SendToTvModal
+        open={true}
+        onClose={onClose}
+        payload={null}
+        onNotice={onNotice}
+      />,
+    );
+
+    expect(screen.getByText("投放到電視 (Cast)")).toBeTruthy();
+
+    const pairInput = screen.getByPlaceholderText("例如：A8K2MP");
+    fireEvent.change(pairInput, { target: { value: "c9t4lp" } });
+    fireEvent.click(screen.getByRole("button", { name: "配對碼連線" }));
+
+    const session = loadActiveTvCastSession();
+    expect(session?.mode).toBe("pair");
+    expect(session?.code).toBe("C9T4LP");
+    expect(localStorage.getItem(TV_CAST_SESSION_STORAGE_KEY)).toContain("C9T4LP");
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    const castResult = await castPayloadToActiveTvSession(
+      { source: "duboku", id: "555", title: "玫瑰的故事" },
+      session!,
+    );
+    expect(castResult.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining("/api/tv-cast"),
+      expect.objectContaining({ method: "POST" }),
+    );
+    expect(loadActiveTvCastSession()?.lastTitle).toBe("玫瑰的故事");
+
+    // Remote playback control command over cloud relay
+    const ctrlRes = await sendRemoteCommandToActiveTvSession(
+      "togglePlay",
+      loadActiveTvCastSession()!,
+    );
+    expect(ctrlRes.ok).toBe(true);
+    expect(ctrlRes.effectiveCommand).toBe("pause");
+    expect(loadActiveTvCastSession()?.remotePaused).toBe(true);
+
+    modalRender.unmount();
+
+    const onDisconnect = vi.fn();
+    const onTogglePlayPause = vi.fn();
+    render(
+      <MiniCastBar
+        session={loadActiveTvCastSession()}
+        onManage={() => {}}
+        onTogglePlayPause={onTogglePlayPause}
+        onDisconnect={onDisconnect}
+      />,
+    );
+    expect(screen.getByText("已連線至 電視配對 C9T4LP")).toBeTruthy();
+    expect(screen.getByText("正在投放：玫瑰的故事")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "在電視繼續播放" }));
+    expect(onTogglePlayPause).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "中斷連線" }));
+    expect(onDisconnect).toHaveBeenCalledTimes(1);
   });
 });
