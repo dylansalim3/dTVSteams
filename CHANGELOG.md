@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.1](https://github.com/dylansalim3/dTVSteams/compare/v1.32.0...v1.32.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **web:** serve .well-known assetlinks and AASA via Pages middleware ([67ff371](https://github.com/dylansalim3/dTVSteams/commit/67ff371a8a6b17dae161133ef769d6e0e2a7e584))
+
 ## [1.32.0](https://github.com/dylansalim3/dTVSteams/compare/v1.31.1...v1.32.0) (2026-12-06)
 
 
