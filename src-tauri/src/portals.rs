@@ -4743,32 +4743,45 @@ pub async fn resolve_huarenok_play(path: String) -> Result<PortalPlayResult, Str
     let (mut stream_url, mt, ad_ms, lines) = extract_huarenok_player_config(&player_html, &ep)?;
 
     if stream_url.is_empty() && !mt.is_empty() {
-        let wait_ms = ad_ms.saturating_sub(1800);
+        let wait_ms = ad_ms.saturating_sub(1800).min(20_000);
         if wait_ms > 0 {
             tokio::time::sleep(std::time::Duration::from_millis(wait_ms)).await;
         }
         let client = http_client()?;
-        let res = client
-            .post(format!("{}/Player/resolveUrl", HUARENOK_PLAYER_BASE))
-            .headers(huarenok_headers(Some(&player_url)))
-            .form(&[("token", mt.as_str())])
-            .send()
-            .await
-            .map_err(|e| format!("HuarenOK resolveUrl error: {}", e))?;
-        if !res.status().is_success() {
-            return Err(format!("HuarenOK resolveUrl HTTP {}", res.status()));
+        for attempt in 0..4u32 {
+            if attempt > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            }
+            let res = client
+                .post(format!("{}/Player/resolveUrl", HUARENOK_PLAYER_BASE))
+                .headers(huarenok_headers(Some(&player_url)))
+                .form(&[("token", mt.as_str())])
+                .send()
+                .await
+                .map_err(|e| format!("HuarenOK resolveUrl error: {}", e))?;
+            if !res.status().is_success() {
+                return Err(format!("HuarenOK resolveUrl HTTP {}", res.status()));
+            }
+            let body: Value = res
+                .json()
+                .await
+                .map_err(|e| format!("HuarenOK resolveUrl JSON error: {}", e))?;
+            let resolved = body
+                .get("data")
+                .and_then(|d| d.get("url"))
+                .and_then(|u| u.as_str())
+                .map(str::trim)
+                .unwrap_or("")
+                .to_string();
+            if !resolved.is_empty() {
+                stream_url = resolved;
+                break;
+            }
+            let msg = body.get("msg").and_then(|m| m.as_str()).unwrap_or("");
+            if !msg.contains("early") {
+                break;
+            }
         }
-        let body: Value = res
-            .json()
-            .await
-            .map_err(|e| format!("HuarenOK resolveUrl JSON error: {}", e))?;
-        stream_url = body
-            .get("data")
-            .and_then(|d| d.get("url"))
-            .and_then(|u| u.as_str())
-            .map(str::trim)
-            .unwrap_or("")
-            .to_string();
     }
 
     if stream_url.is_empty() {
@@ -6622,21 +6635,61 @@ fn kazumi_filter_groups() -> Vec<PortalFilterGroup> {
     ]
 }
 
+fn bgm_cooldown_until() -> &'static Mutex<Option<std::time::Instant>> {
+    static CD: OnceLock<Mutex<Option<std::time::Instant>>> = OnceLock::new();
+    CD.get_or_init(|| Mutex::new(None))
+}
+
+fn is_bgm_in_cooldown() -> bool {
+    bgm_cooldown_until()
+        .lock()
+        .ok()
+        .and_then(|g| *g)
+        .map(|until| until > std::time::Instant::now())
+        .unwrap_or(false)
+}
+
+fn mark_bgm_unavailable() {
+    if let Ok(mut g) = bgm_cooldown_until().lock() {
+        *g = Some(std::time::Instant::now() + std::time::Duration::from_secs(60));
+    }
+}
+
 async fn bgm_get_json(path: &str) -> Result<Value, String> {
+    if is_bgm_in_cooldown() {
+        return Err("Bangumi temporarily unavailable".to_string());
+    }
     let client = http_client()?;
     let url = format!("{}{}", BGM_API_BASE, path);
     let res = client
         .get(&url)
         .headers(bgm_headers())
+        .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("Bangumi network error: {}", e))?;
+        .map_err(|e| {
+            mark_bgm_unavailable();
+            format!("Bangumi network error: {}", e)
+        })?;
     if !res.status().is_success() {
+        if res.status().as_u16() >= 500 {
+            mark_bgm_unavailable();
+        }
         return Err(format!("Bangumi HTTP {}", res.status()));
     }
-    res.json::<Value>()
-        .await
-        .map_err(|e| format!("Bangumi JSON error: {}", e))
+    let text = res.text().await.map_err(|e| {
+        mark_bgm_unavailable();
+        format!("Bangumi read error: {}", e)
+    })?;
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') && !trimmed.starts_with('[') {
+        mark_bgm_unavailable();
+        return Err("Bangumi returned non-JSON response".to_string());
+    }
+    serde_json::from_str::<Value>(trimmed).map_err(|e| {
+        mark_bgm_unavailable();
+        format!("Bangumi JSON error: {}", e)
+    })
 }
 
 async fn bgm_search_subjects(
@@ -6648,6 +6701,9 @@ async fn bgm_search_subjects(
     page: u32,
     limit: u32,
 ) -> Result<PortalPageResult, String> {
+    if is_bgm_in_cooldown() {
+        return Err("Bangumi temporarily unavailable".to_string());
+    }
     let safe_page = page.max(1);
     let offset = (safe_page - 1) * limit;
     let mut tags = Vec::new();
@@ -6680,13 +6736,32 @@ async fn bgm_search_subjects(
         .post(format!("{}/v0/search/subjects?limit={}&offset={}", BGM_API_BASE, limit, offset))
         .headers(bgm_headers())
         .json(&body)
+        .timeout(std::time::Duration::from_secs(5))
         .send()
         .await
-        .map_err(|e| format!("Bangumi search error: {}", e))?;
+        .map_err(|e| {
+            mark_bgm_unavailable();
+            format!("Bangumi search error: {}", e)
+        })?;
     if !res.status().is_success() {
+        if res.status().as_u16() >= 500 {
+            mark_bgm_unavailable();
+        }
         return Err(format!("Bangumi search HTTP {}", res.status()));
     }
-    let val: Value = res.json().await.map_err(|e| format!("Bangumi JSON error: {}", e))?;
+    let text = res.text().await.map_err(|e| {
+        mark_bgm_unavailable();
+        format!("Bangumi read error: {}", e)
+    })?;
+    let trimmed = text.trim_start();
+    if !trimmed.starts_with('{') {
+        mark_bgm_unavailable();
+        return Err("Bangumi search returned non-JSON response".to_string());
+    }
+    let val: Value = serde_json::from_str(trimmed).map_err(|e| {
+        mark_bgm_unavailable();
+        format!("Bangumi JSON error: {}", e)
+    })?;
     let list = val.get("data").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     let items: Vec<PortalVodItem> = list
         .iter()
@@ -7213,6 +7288,174 @@ fn kazumi_detail_cache() -> &'static Mutex<HashMap<String, (PortalVodDetail, std
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+fn to_kazumi_giri_item(mut item: PortalVodItem) -> PortalVodItem {
+    if !item.id.starts_with("giri_") {
+        item.id = format!("giri_{}", item.id);
+    }
+    if item.region.is_empty() {
+        item.region = "日本".to_string();
+    }
+    item
+}
+
+fn to_kazumi_xifan_item(mut item: PortalVodItem) -> PortalVodItem {
+    if !item.id.starts_with("xifan_") {
+        item.id = format!("xifan_{}", item.id);
+    }
+    item
+}
+
+async fn kazumi_fallback_home_sections() -> Vec<PortalHomeSection> {
+    let (giri_recent, giri_hot, giri_movie, xifan_ongoing, xifan_movie) = tokio::join!(
+        fetch_girigiri_category("2".to_string(), Some(1), None, None, None, None, None, None, None),
+        fetch_girigiri_category("2".to_string(), Some(1), None, None, None, None, None, None, Some("hits".to_string())),
+        fetch_girigiri_category("21".to_string(), Some(1), None, None, None, None, None, None, None),
+        fetch_xifanacg_category("1".to_string(), Some(1), None, None, None, Some("updated_at".to_string())),
+        fetch_xifanacg_category("3".to_string(), Some(1), None, None, None, Some("updated_at".to_string())),
+    );
+    let mut sections = Vec::new();
+    let xifan_items: Vec<PortalVodItem> = xifan_ongoing
+        .map(|p| p.items.into_iter().take(14).map(to_kazumi_xifan_item).collect())
+        .unwrap_or_default();
+    let giri_recent_items: Vec<PortalVodItem> = giri_recent
+        .map(|p| p.items.into_iter().take(14).map(to_kazumi_giri_item).collect())
+        .unwrap_or_default();
+    if !xifan_items.is_empty() {
+        sections.push(PortalHomeSection {
+            title: "連載新番（備援目錄）".to_string(),
+            type_id: Some(Value::String("calendar".to_string())),
+            items: xifan_items.clone(),
+        });
+    } else if !giri_recent_items.is_empty() {
+        sections.push(PortalHomeSection {
+            title: "新番更新（備援目錄）".to_string(),
+            type_id: Some(Value::String("calendar".to_string())),
+            items: giri_recent_items.clone(),
+        });
+    }
+    if let Ok(hot) = giri_hot {
+        let items: Vec<PortalVodItem> = hot.items.into_iter().take(14).map(to_kazumi_giri_item).collect();
+        if !items.is_empty() {
+            sections.push(PortalHomeSection {
+                title: "熱門動畫（備援目錄）".to_string(),
+                type_id: Some(Value::String("tv".to_string())),
+                items,
+            });
+        }
+    }
+    if !giri_recent_items.is_empty() && !xifan_items.is_empty() {
+        sections.push(PortalHomeSection {
+            title: "日番精選（備援目錄）".to_string(),
+            type_id: Some(Value::String("home".to_string())),
+            items: giri_recent_items,
+        });
+    }
+    let giri_mov_items: Vec<PortalVodItem> = giri_movie
+        .map(|p| p.items.into_iter().take(12).map(to_kazumi_giri_item).collect())
+        .unwrap_or_default();
+    let xifan_mov_items: Vec<PortalVodItem> = xifan_movie
+        .map(|p| p.items.into_iter().take(12).map(to_kazumi_xifan_item).collect())
+        .unwrap_or_default();
+    let mov_items = if !giri_mov_items.is_empty() { giri_mov_items } else { xifan_mov_items };
+    if !mov_items.is_empty() {
+        sections.push(PortalHomeSection {
+            title: "動畫劇場版（備援目錄）".to_string(),
+            type_id: Some(Value::String("movie".to_string())),
+            items: mov_items,
+        });
+    }
+    sections
+}
+
+async fn kazumi_fallback_category(
+    tid: &str,
+    page: u32,
+    tag_val: &str,
+    year_val: &str,
+    sort_val: &str,
+) -> Result<PortalPageResult, String> {
+    let giri_tid = if tid == "movie" { "21" } else { "2" };
+    let giri_order = match sort_val {
+        "rank" => "score",
+        "match" => "time",
+        _ => "hits",
+    };
+    let giri_ver = if tid == "ova" { Some("OVA".to_string()) } else { None };
+    let giri_res = fetch_girigiri_category(
+        giri_tid.to_string(),
+        Some(page),
+        if tag_val.is_empty() { None } else { Some(tag_val.to_string()) },
+        None,
+        if year_val.is_empty() { None } else { Some(year_val.to_string()) },
+        None,
+        giri_ver,
+        None,
+        Some(giri_order.to_string()),
+    )
+    .await;
+    if let Ok(mut res) = giri_res {
+        res.items = res.items.into_iter().map(to_kazumi_giri_item).collect();
+        if !res.items.is_empty() {
+            return Ok(res);
+        }
+    }
+    let xifan_tid = match tid {
+        "movie" => "3",
+        "tv" | "calendar" => "1",
+        _ => "all",
+    };
+    let xifan_fmt = if tid == "ova" { Some("ova".to_string()) } else { None };
+    let xifan_sort = match sort_val {
+        "rank" => "bangumi_score",
+        "match" => "updated_at",
+        _ => "view_count",
+    };
+    let mut res = fetch_xifanacg_category(
+        xifan_tid.to_string(),
+        Some(page),
+        if tag_val.is_empty() { None } else { Some(tag_val.to_string()) },
+        xifan_fmt,
+        if year_val.is_empty() { None } else { Some(year_val.to_string()) },
+        Some(xifan_sort.to_string()),
+    )
+    .await?;
+    res.items = res.items.into_iter().map(to_kazumi_xifan_item).collect();
+    Ok(res)
+}
+
+async fn kazumi_fallback_search(q: &str, page: u32) -> Result<PortalPageResult, String> {
+    let (giri_res, xifan_res) = tokio::join!(
+        search_girigiri(q.to_string(), Some(page)),
+        search_xifanacg(q.to_string(), Some(page)),
+    );
+    let mut items = Vec::new();
+    let mut seen = HashSet::new();
+    if let Ok(g) = giri_res {
+        for it in g.items {
+            let mapped = to_kazumi_giri_item(it);
+            if seen.insert(mapped.id.clone()) {
+                items.push(mapped);
+            }
+        }
+    }
+    if let Ok(x) = xifan_res {
+        for it in x.items {
+            let mapped = to_kazumi_xifan_item(it);
+            if seen.insert(mapped.id.clone()) {
+                items.push(mapped);
+            }
+        }
+    }
+    let total = items.len() as u64;
+    Ok(PortalPageResult {
+        items,
+        current_page: page.max(1),
+        total_pages: page.max(1),
+        total_count: Some(total),
+        filter_groups: Vec::new(),
+    })
+}
+
 #[tauri::command]
 pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
     if let Ok(guard) = kazumi_home_cache().lock() {
@@ -7222,12 +7465,21 @@ pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
             }
         }
     }
-    let (cal_res, hot_res, top_res, movie_res) = tokio::join!(
-        bgm_get_json("/calendar"),
-        bgm_search_subjects("", "heat", "", "", "", 1, 14),
-        bgm_search_subjects("", "rank", "", "", "", 1, 14),
-        bgm_search_subjects("", "heat", "剧场版", "", "", 1, 12),
-    );
+    let (cal_res, hot_res, top_res, movie_res) = if is_bgm_in_cooldown() {
+        (
+            Err("cooldown".to_string()),
+            Err("cooldown".to_string()),
+            Err("cooldown".to_string()),
+            Err("cooldown".to_string()),
+        )
+    } else {
+        tokio::join!(
+            bgm_get_json("/calendar"),
+            bgm_search_subjects("", "heat", "", "", "", 1, 14),
+            bgm_search_subjects("", "rank", "", "", "", 1, 14),
+            bgm_search_subjects("", "heat", "剧场版", "", "", 1, 12),
+        )
+    };
     let mut sections = Vec::new();
     if let Ok(Value::Array(days)) = cal_res {
         let today_id = kazumi_weekday_utc8();
@@ -7304,6 +7556,9 @@ pub async fn fetch_kazumi_home() -> Result<Vec<PortalHomeSection>, String> {
             });
         }
     }
+    if sections.is_empty() {
+        sections = kazumi_fallback_home_sections().await;
+    }
     if !sections.is_empty() {
         if let Ok(mut guard) = kazumi_home_cache().lock() {
             *guard = Some((
@@ -7331,10 +7586,9 @@ pub async fn fetch_kazumi_category(
     let filter_groups = kazumi_filter_groups();
 
     if tid == "calendar" && tag_val.trim().is_empty() && year_val.trim().is_empty() {
-        let cal = bgm_get_json("/calendar").await?;
-        let mut seen = HashSet::new();
-        let mut items = Vec::new();
-        if let Value::Array(days) = cal {
+        if let Ok(Value::Array(days)) = bgm_get_json("/calendar").await {
+            let mut seen = HashSet::new();
+            let mut items = Vec::new();
             for day_group in &days {
                 let weekday = girigiri_val_str(day_group.get("weekday").and_then(|w| w.get("cn")));
                 if let Some(arr) = day_group.get("items").and_then(|v| v.as_array()) {
@@ -7349,15 +7603,17 @@ pub async fn fetch_kazumi_category(
                     }
                 }
             }
+            if !items.is_empty() {
+                let total = items.len() as u64;
+                return Ok(PortalPageResult {
+                    items,
+                    current_page: 1,
+                    total_pages: 1,
+                    total_count: Some(total),
+                    filter_groups,
+                });
+            }
         }
-        let total = items.len() as u64;
-        return Ok(PortalPageResult {
-            items,
-            current_page: 1,
-            total_pages: 1,
-            total_count: Some(total),
-            filter_groups,
-        });
     }
 
     let category_tag = match tid {
@@ -7366,9 +7622,15 @@ pub async fn fetch_kazumi_category(
         "ova" => "OVA",
         _ => "",
     };
-    let mut res = bgm_search_subjects("", &sort_val, category_tag, &tag_val, &year_val, safe_page, 24).await?;
-    res.filter_groups = filter_groups;
-    Ok(res)
+    if let Ok(mut res) = bgm_search_subjects("", &sort_val, category_tag, &tag_val, &year_val, safe_page, 24).await {
+        if !res.items.is_empty() {
+            res.filter_groups = filter_groups;
+            return Ok(res);
+        }
+    }
+    let mut fallback = kazumi_fallback_category(tid, safe_page, &tag_val, &year_val, &sort_val).await?;
+    fallback.filter_groups = filter_groups;
+    Ok(fallback)
 }
 
 #[tauri::command]
@@ -7383,7 +7645,13 @@ pub async fn search_kazumi(query: String, page: Option<u32>) -> Result<PortalPag
             filter_groups: Vec::new(),
         });
     }
-    bgm_search_subjects(q, "match", "", "", "", page.unwrap_or(1), 24).await
+    let safe_page = page.unwrap_or(1).max(1);
+    if let Ok(res) = bgm_search_subjects(q, "match", "", "", "", safe_page, 24).await {
+        if !res.items.is_empty() {
+            return Ok(res);
+        }
+    }
+    kazumi_fallback_search(q, safe_page).await
 }
 
 #[tauri::command]
@@ -7398,6 +7666,70 @@ pub async fn fetch_kazumi_detail(id: String) -> Result<PortalVodDetail, String> 
                 return Ok(cached.clone());
             }
         }
+    }
+    if let Some(giri_id) = clean_id.strip_prefix("giri_") {
+        let mut detail = fetch_girigiri_detail(giri_id.to_string()).await?;
+        let mut source_groups: Vec<PortalSourceGroup> = detail
+            .source_groups
+            .into_iter()
+            .filter_map(|sg| {
+                let eps: Vec<PortalEpisodeLink> = sg
+                    .episodes
+                    .into_iter()
+                    .filter(|e| e.play_path.starts_with("http://") || e.play_path.starts_with("https://"))
+                    .collect();
+                if eps.is_empty() {
+                    None
+                } else {
+                    Some(PortalSourceGroup {
+                        name: format!("[GiriGiri] {}", sg.name),
+                        video_key: sg.video_key,
+                        episodes: eps,
+                    })
+                }
+            })
+            .collect();
+        let targets = vec![detail.title.clone()];
+        let xifan_groups = kazumi_query_xifan(&targets).await;
+        source_groups.extend(xifan_groups);
+        detail.id = clean_id.clone();
+        detail.source_groups = source_groups;
+        detail.related_items = detail.related_items.into_iter().map(to_kazumi_giri_item).collect();
+        if let Ok(mut guard) = kazumi_detail_cache().lock() {
+            guard.insert(clean_id, (detail.clone(), std::time::Instant::now() + std::time::Duration::from_secs(300)));
+        }
+        return Ok(detail);
+    }
+    if let Some(xifan_id) = clean_id.strip_prefix("xifan_") {
+        let mut detail = fetch_xifanacg_detail(xifan_id.to_string()).await?;
+        let mut source_groups: Vec<PortalSourceGroup> = detail
+            .source_groups
+            .into_iter()
+            .map(|sg| PortalSourceGroup {
+                name: format!("[稀飯動漫] {}", sg.name),
+                video_key: sg.video_key,
+                episodes: sg
+                    .episodes
+                    .into_iter()
+                    .map(|mut e| {
+                        if !e.play_path.starts_with("xifan:") {
+                            e.play_path = format!("xifan:{}", e.play_path);
+                        }
+                        e
+                    })
+                    .collect(),
+            })
+            .collect();
+        let targets = vec![detail.title.clone()];
+        let giri_groups = kazumi_query_girigiri(&targets).await;
+        source_groups.extend(giri_groups);
+        detail.id = clean_id.clone();
+        detail.source_groups = source_groups;
+        detail.related_items = detail.related_items.into_iter().map(to_kazumi_xifan_item).collect();
+        if let Ok(mut guard) = kazumi_detail_cache().lock() {
+            guard.insert(clean_id, (detail.clone(), std::time::Instant::now() + std::time::Duration::from_secs(300)));
+        }
+        return Ok(detail);
     }
     let subj_path = format!("/v0/subjects/{}", urlencoding::encode(&clean_id));
     let rel_path = format!("/v0/subjects/{}/subjects", urlencoding::encode(&clean_id));
@@ -8471,5 +8803,34 @@ mod tests {
         assert_eq!(mapped.status, "更新至第10話");
         assert_eq!(mapped.category_name, "连载新番");
         assert_eq!(mapped.actors, "种崎敦美 / 市之濑加那");
+    }
+
+    #[test]
+    fn prefixes_kazumi_fallback_items_without_duplication() {
+        let base_item = PortalVodItem {
+            id: "27204".to_string(),
+            key: String::new(),
+            title: "新 乱马1/2 第三季".to_string(),
+            detail_url: String::new(),
+            poster_url: String::new(),
+            score: "8.5".to_string(),
+            status: "更新至第1集".to_string(),
+            actors: String::new(),
+            director: String::new(),
+            category_name: "日番".to_string(),
+            region: String::new(),
+            year: "2026".to_string(),
+            lang: String::new(),
+            cid: String::new(),
+            overview: String::new(),
+        };
+        let giri = to_kazumi_giri_item(base_item.clone());
+        assert_eq!(giri.id, "giri_27204");
+        assert_eq!(giri.region, "日本");
+        assert_eq!(to_kazumi_giri_item(giri.clone()).id, "giri_27204");
+
+        let xifan = to_kazumi_xifan_item(base_item);
+        assert_eq!(xifan.id, "xifan_27204");
+        assert_eq!(to_kazumi_xifan_item(xifan).id, "xifan_27204");
     }
 }

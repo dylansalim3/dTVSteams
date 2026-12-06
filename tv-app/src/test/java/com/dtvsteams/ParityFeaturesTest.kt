@@ -648,4 +648,18 @@ class ParityFeaturesTest {
         assertEquals("https://www.moonci.com/", moonciHeaders["Referer"])
         assertEquals("https://www.moonci.com", moonciHeaders["Origin"])
     }
+
+    @Test
+    fun kazumi_fallbackIdsAndDetailUrlsWorkCorrectly() {
+        assertEquals("giri_27204", com.dtvsteams.kazumi.KazumiService.extractSubjectId("kzmi_giri_27204"))
+        assertEquals("xifan_3476", com.dtvsteams.kazumi.KazumiService.extractSubjectId("kzmi_xifan_3476"))
+        assertEquals(
+            "https://ani.girigirilove.com/detail/27204",
+            com.dtvsteams.kazumi.KazumiService.detailUrl("giri_27204")
+        )
+        assertEquals(
+            "https://next.xifanacg.com/anime/3476",
+            com.dtvsteams.kazumi.KazumiService.detailUrl("xifan_3476")
+        )
+    }
 }

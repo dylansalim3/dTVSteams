@@ -1050,6 +1050,112 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(playXifanJson.proxyUrl).toContain("/api/kazumi?action=stream");
   });
 
+  it("falls back to GiriGiri + XifanACG catalog when Bangumi returns MySQL HTML or errors", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("api.bgm.tv/calendar")) {
+          return new Response("<b>Chobits Said</b>: Can not connect to MySQL server", {
+            status: 200,
+            headers: { "Content-Type": "text/html" },
+          });
+        }
+        if (u.includes("api.bgm.tv")) {
+          return new Response("gateway error", { status: 502 });
+        }
+        if (u.includes("m3u8.girigirilove.com/api.php/Vod/get_list")) {
+          return new Response(
+            JSON.stringify({
+              code: 1,
+              info: {
+                total: 1,
+                rows: [
+                  {
+                    vod_id: 27204,
+                    vod_name: "新 乱马1/2 第三季",
+                    vod_pic: "/upload/ranma.jpg",
+                    vod_remarks: "更新至第1集",
+                    vod_score: "8.5",
+                  },
+                ],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("m3u8.girigirilove.com/api.php/Vod/get_detail")) {
+          return new Response(
+            JSON.stringify({
+              code: 1,
+              info: {
+                vod_id: 27204,
+                type_id: 2,
+                vod_name: "新 乱马1/2 第三季",
+                vod_pic: "/upload/ranma.jpg",
+                vod_play_from: "chs",
+                vod_play_url: "第01集$https://akua.girigirilove.com/ranma/01/playlist.m3u8",
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("rest/v1/rpc/search_animes")) {
+          return new Response(
+            JSON.stringify([
+              {
+                id: 3476,
+                title: "借出去的魔力要用【分期还款】强制收回",
+                cover_url: "https://cdn.example.com/3476.jpg",
+                bangumi_score: 7.5,
+                is_finished: false,
+                current_episodes: 1,
+                total_episodes: 12,
+              },
+            ]),
+            { status: 200 },
+          );
+        }
+        return new Response("[]", { status: 200 });
+      }),
+    );
+
+    const homeRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=home"),
+    });
+    const homeJson = await homeRes.json();
+    expect(homeRes.status).toBe(200);
+    expect(homeJson.ok).toBe(true);
+    expect(homeJson.sections.length).toBeGreaterThanOrEqual(2);
+    expect(homeJson.sections[0].items[0].id).toBe("xifan_3476");
+
+    const catRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=category&typeId=movie&page=1"),
+    });
+    const catJson = await catRes.json();
+    expect(catRes.status).toBe(200);
+    expect(catJson.items[0].id).toBe("giri_27204");
+
+    const searchRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=search&q=乱马"),
+    });
+    const searchJson = await searchRes.json();
+    expect(searchRes.status).toBe(200);
+    expect(searchJson.items.some((it: { id: string }) => it.id === "giri_27204")).toBe(true);
+
+    const detailRes = await kazumiGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kazumi?action=detail&id=giri_27204"),
+    });
+    const detailJson = await detailRes.json();
+    expect(detailRes.status).toBe(200);
+    expect(detailJson.ok).toBe(true);
+    expect(detailJson.detail.id).toBe("giri_27204");
+    expect(detailJson.detail.sourceGroups[0].name).toBe("[GiriGiri] chs");
+    expect(detailJson.detail.sourceGroups[0].episodes[0].playPath).toBe(
+      "https://akua.girigirilove.com/ranma/01/playlist.m3u8",
+    );
+  });
+
   it("maps XifanACG rows and resolves browse, detail, and fallback playback payloads", async () => {
     expect(extractXifanId("xfan_3252")).toBe("3252");
     expect(extractXifanId("https://next.xifanacg.com/anime/3252")).toBe("3252");

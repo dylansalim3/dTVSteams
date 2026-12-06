@@ -1,7 +1,14 @@
 package com.dtvsteams.kazumi
 
 import com.dtvsteams.core.HttpClientProvider
+import com.dtvsteams.girigiri.GirigiriFilterState
+import com.dtvsteams.girigiri.GirigiriPageResult
 import com.dtvsteams.girigiri.GirigiriService
+import com.dtvsteams.girigiri.GirigiriVodItem
+import com.dtvsteams.xifanacg.XifanacgFilterState
+import com.dtvsteams.xifanacg.XifanacgPageResult
+import com.dtvsteams.xifanacg.XifanacgService
+import com.dtvsteams.xifanacg.XifanacgVodItem
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -30,6 +37,8 @@ class KazumiService {
         private val xifanBaseCooldownUntil = ConcurrentHashMap<String, Long>()
         private val homeCache = ConcurrentHashMap<String, Pair<List<KazumiHomeSection>, Long>>()
         private val detailCache = ConcurrentHashMap<String, Pair<KazumiVodDetail, Long>>()
+        @Volatile
+        private var bgmCooldownUntil: Long = 0L
 
         private fun orderedXifanBases(): List<String> {
             val now = System.currentTimeMillis()
@@ -77,7 +86,16 @@ class KazumiService {
             return clean
         }
 
-        fun detailUrl(idOrPath: String): String = "https://bgm.tv/subject/${extractSubjectId(idOrPath)}"
+        fun detailUrl(idOrPath: String): String {
+            val cleanId = extractSubjectId(idOrPath)
+            if (cleanId.startsWith("giri_")) {
+                return GirigiriService.detailUrl(cleanId.removePrefix("giri_"))
+            }
+            if (cleanId.startsWith("xifan_")) {
+                return XifanacgService.detailUrl(cleanId.removePrefix("xifan_"))
+            }
+            return "https://bgm.tv/subject/$cleanId"
+        }
 
         fun playUrl(playPath: String): String = playPath.trim()
 
@@ -250,10 +268,30 @@ class KazumiService {
         }
     }
 
+    private fun isBgmInCooldown(): Boolean = System.currentTimeMillis() < bgmCooldownUntil
+
+    private fun markBgmUnavailable() {
+        bgmCooldownUntil = System.currentTimeMillis() + 60_000L
+    }
+
     private suspend fun bgmGetJson(path: String): String {
-        val (code, body) = HttpClientProvider.getString("$BGM_API_BASE$path", bgmHeaders(), timeoutSec = 12L)
-        if (code !in 200..299) throw IllegalStateException("Bangumi HTTP $code")
-        return body
+        if (isBgmInCooldown()) throw IllegalStateException("Bangumi temporarily unavailable")
+        val (code, body) = try {
+            HttpClientProvider.getString("$BGM_API_BASE$path", bgmHeaders(), timeoutSec = 5L)
+        } catch (t: Throwable) {
+            markBgmUnavailable()
+            throw t
+        }
+        if (code !in 200..299) {
+            if (code >= 500) markBgmUnavailable()
+            throw IllegalStateException("Bangumi HTTP $code")
+        }
+        val trimmed = body.trimStart()
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            markBgmUnavailable()
+            throw IllegalStateException("Bangumi returned non-JSON response")
+        }
+        return trimmed
     }
 
     private suspend fun postBgmSearch(
@@ -265,6 +303,7 @@ class KazumiService {
         page: Int = 1,
         limit: Int = 24
     ): KazumiPageResult {
+        if (isBgmInCooldown()) throw IllegalStateException("Bangumi temporarily unavailable")
         val safePage = maxOf(1, page)
         val offset = (safePage - 1) * limit
         val tags = mutableListOf<String>()
@@ -287,13 +326,27 @@ class KazumiService {
             put("sort", sort.ifBlank { "heat" })
             put("filter", filter)
         }.toString()
-        val (code, text) = HttpClientProvider.postJson(
-            "$BGM_API_BASE/v0/search/subjects?limit=$limit&offset=$offset",
-            payload,
-            bgmHeaders()
-        )
-        if (code !in 200..299) throw IllegalStateException("Bangumi Search HTTP $code")
-        val obj = JSONObject(text)
+        val (code, text) = try {
+            HttpClientProvider.postJson(
+                "$BGM_API_BASE/v0/search/subjects?limit=$limit&offset=$offset",
+                payload,
+                bgmHeaders(),
+                timeoutSec = 5L
+            )
+        } catch (t: Throwable) {
+            markBgmUnavailable()
+            throw t
+        }
+        if (code !in 200..299) {
+            if (code >= 500) markBgmUnavailable()
+            throw IllegalStateException("Bangumi Search HTTP $code")
+        }
+        val trimmed = text.trimStart()
+        if (!trimmed.startsWith("{")) {
+            markBgmUnavailable()
+            throw IllegalStateException("Bangumi Search returned non-JSON response")
+        }
+        val obj = JSONObject(trimmed)
         val data = obj.optJSONArray("data") ?: JSONArray()
         val items = buildList {
             for (i in 0 until data.length()) {
@@ -305,63 +358,212 @@ class KazumiService {
         return KazumiPageResult(items = items, currentPage = safePage, totalPages = totalPages)
     }
 
+    private fun fromGiriItem(item: GirigiriVodItem): KazumiVodItem = KazumiVodItem(
+        id = if (item.id.startsWith("giri_")) item.id else "giri_${item.id}",
+        title = item.title,
+        detailUrl = item.detailUrl,
+        posterUrl = item.posterUrl,
+        score = item.score,
+        status = item.status,
+        categoryName = item.categoryName,
+        region = item.region.ifEmpty { "日本" },
+        year = item.year,
+        overview = item.overview
+    )
+
+    private fun fromXifanItem(item: XifanacgVodItem): KazumiVodItem = KazumiVodItem(
+        id = if (item.id.startsWith("xifan_")) item.id else "xifan_${item.id}",
+        title = item.title,
+        detailUrl = item.detailUrl,
+        posterUrl = item.posterUrl,
+        score = item.score,
+        status = item.status,
+        categoryName = item.categoryName,
+        region = item.region.ifEmpty { "日本" },
+        year = item.year,
+        overview = item.overview
+    )
+
+    private suspend fun fetchFallbackHomeSections(): List<KazumiHomeSection> = coroutineScope {
+        val giri = GirigiriService()
+        val xifan = XifanacgService()
+        val giriRecentDef = async { runCatching { giri.fetchCategory("2", 1) }.getOrNull() }
+        val giriHotDef = async { runCatching { giri.fetchCategory("2", 1, GirigiriFilterState(sortBy = "hits")) }.getOrNull() }
+        val giriMovieDef = async { runCatching { giri.fetchCategory("21", 1) }.getOrNull() }
+        val xifanOngoingDef = async { runCatching { xifan.fetchCategory("1", 1, XifanacgFilterState()) }.getOrNull() }
+        val xifanMovieDef = async { runCatching { xifan.fetchCategory("3", 1, XifanacgFilterState()) }.getOrNull() }
+
+        val giriRecent = giriRecentDef.await()?.items?.take(14)?.map { fromGiriItem(it) }.orEmpty()
+        val giriHot = giriHotDef.await()?.items?.take(14)?.map { fromGiriItem(it) }.orEmpty()
+        val giriMovie = giriMovieDef.await()?.items?.take(12)?.map { fromGiriItem(it) }.orEmpty()
+        val xifanOngoing = xifanOngoingDef.await()?.items?.take(14)?.map { fromXifanItem(it) }.orEmpty()
+        val xifanMovie = xifanMovieDef.await()?.items?.take(12)?.map { fromXifanItem(it) }.orEmpty()
+
+        val sections = mutableListOf<KazumiHomeSection>()
+        if (xifanOngoing.isNotEmpty()) {
+            sections.add(KazumiHomeSection("連載新番（備援目錄）", "calendar", xifanOngoing))
+        } else if (giriRecent.isNotEmpty()) {
+            sections.add(KazumiHomeSection("新番更新（備援目錄）", "calendar", giriRecent))
+        }
+        if (giriHot.isNotEmpty()) {
+            sections.add(KazumiHomeSection("熱門動畫（備援目錄）", "tv", giriHot))
+        }
+        if (giriRecent.isNotEmpty() && xifanOngoing.isNotEmpty()) {
+            sections.add(KazumiHomeSection("日番精選（備援目錄）", "home", giriRecent))
+        }
+        val movieItems = giriMovie.ifEmpty { xifanMovie }
+        if (movieItems.isNotEmpty()) {
+            sections.add(KazumiHomeSection("動畫劇場版（備援目錄）", "movie", movieItems))
+        }
+        sections
+    }
+
+    private suspend fun fetchFallbackCategory(
+        tid: String,
+        page: Int,
+        filter: KazumiFilterState,
+        filterGroups: List<KazumiFilterGroup>
+    ): KazumiPageResult {
+        val giri = GirigiriService()
+        val giriTid = if (tid == "movie") "21" else "2"
+        val giriSort = when (filter.sortBy) {
+            "rank" -> "score"
+            "match" -> ""
+            else -> "hits"
+        }
+        val giriRes = runCatching {
+            giri.fetchCategory(
+                giriTid,
+                page,
+                GirigiriFilterState(
+                    vodClass = filter.tag,
+                    year = filter.year,
+                    version = if (tid == "ova") "OVA" else "",
+                    sortBy = giriSort
+                )
+            )
+        }.getOrNull()
+        if (giriRes != null && giriRes.items.isNotEmpty()) {
+            return KazumiPageResult(
+                items = giriRes.items.map { fromGiriItem(it) },
+                currentPage = giriRes.currentPage,
+                totalPages = giriRes.totalPages,
+                filterGroups = filterGroups
+            )
+        }
+        val xifan = XifanacgService()
+        val xifanTid = when (tid) {
+            "movie" -> "3"
+            "tv", "calendar" -> "1"
+            else -> "all"
+        }
+        val xifanSort = when (filter.sortBy) {
+            "rank" -> "bangumi_score"
+            "match" -> "updated_at"
+            else -> "view_count"
+        }
+        val xifanRes = xifan.fetchCategory(
+            xifanTid,
+            page,
+            XifanacgFilterState(
+                tag = filter.tag,
+                format = if (tid == "ova") "ova" else "",
+                year = filter.year,
+                sortBy = xifanSort
+            )
+        )
+        return KazumiPageResult(
+            items = xifanRes.items.map { fromXifanItem(it) },
+            currentPage = xifanRes.currentPage,
+            totalPages = xifanRes.totalPages,
+            filterGroups = filterGroups
+        )
+    }
+
+    private suspend fun fetchFallbackSearch(query: String, page: Int): KazumiPageResult = coroutineScope {
+        val giri = GirigiriService()
+        val xifan = XifanacgService()
+        val giriDef = async { runCatching { giri.search(query, page) }.getOrNull() }
+        val xifanDef = async { runCatching { xifan.search(query, page) }.getOrNull() }
+        val items = mutableListOf<KazumiVodItem>()
+        val seen = HashSet<String>()
+        for (it in giriDef.await()?.items.orEmpty()) {
+            val mapped = fromGiriItem(it)
+            if (seen.add(mapped.id)) items.add(mapped)
+        }
+        for (it in xifanDef.await()?.items.orEmpty()) {
+            val mapped = fromXifanItem(it)
+            if (seen.add(mapped.id)) items.add(mapped)
+        }
+        KazumiPageResult(
+            items = items,
+            currentPage = page,
+            totalPages = if (items.size >= 24) page + 1 else page
+        )
+    }
+
     suspend fun fetchHome(): List<KazumiHomeSection> = coroutineScope {
         val cachedHome = homeCache["home"]
         if (cachedHome != null && cachedHome.second > System.currentTimeMillis()) {
             return@coroutineScope cachedHome.first
         }
-        val calDef = async { runCatching { JSONArray(bgmGetJson("/calendar")) }.getOrNull() }
-        val hotDef = async { runCatching { postBgmSearch(sort = "heat", page = 1, limit = 14) }.getOrNull() }
-        val topDef = async { runCatching { postBgmSearch(sort = "rank", page = 1, limit = 14) }.getOrNull() }
-        val movieDef = async { runCatching { postBgmSearch(sort = "heat", categoryTag = "剧场版", page = 1, limit = 12) }.getOrNull() }
-
         val sections = mutableListOf<KazumiHomeSection>()
-        val cal = calDef.await()
-        if (cal != null && cal.length() > 0) {
-            val tz = TimeZone.getTimeZone("GMT+8")
-            val calDay = Calendar.getInstance(tz).get(Calendar.DAY_OF_WEEK)
-            val todayId = if (calDay == Calendar.SUNDAY) 7 else calDay - 1
-            var todayObj = cal.optJSONObject(0)
-            for (i in 0 until cal.length()) {
-                val g = cal.optJSONObject(i)
-                if (g?.optJSONObject("weekday")?.optInt("id") == todayId) {
-                    todayObj = g
-                    break
-                }
-            }
-            if (todayObj != null) {
-                val cnDay = todayObj.optJSONObject("weekday")?.optString("cn", "今日").orEmpty().ifEmpty { "今日" }
-                val arr = todayObj.optJSONArray("items") ?: JSONArray()
-                val todayItems = buildList {
-                    for (i in 0 until minOf(14, arr.length())) {
-                        arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) }?.let { add(it) }
+        if (!isBgmInCooldown()) {
+            val calDef = async { runCatching { JSONArray(bgmGetJson("/calendar")) }.getOrNull() }
+            val hotDef = async { runCatching { postBgmSearch(sort = "heat", page = 1, limit = 14) }.getOrNull() }
+            val topDef = async { runCatching { postBgmSearch(sort = "rank", page = 1, limit = 14) }.getOrNull() }
+            val movieDef = async { runCatching { postBgmSearch(sort = "heat", categoryTag = "剧场版", page = 1, limit = 12) }.getOrNull() }
+
+            val cal = calDef.await()
+            if (cal != null && cal.length() > 0) {
+                val tz = TimeZone.getTimeZone("GMT+8")
+                val calDay = Calendar.getInstance(tz).get(Calendar.DAY_OF_WEEK)
+                val todayId = if (calDay == Calendar.SUNDAY) 7 else calDay - 1
+                var todayObj = cal.optJSONObject(0)
+                for (i in 0 until cal.length()) {
+                    val g = cal.optJSONObject(i)
+                    if (g?.optJSONObject("weekday")?.optInt("id") == todayId) {
+                        todayObj = g
+                        break
                     }
                 }
-                if (todayItems.isNotEmpty()) {
-                    sections.add(KazumiHomeSection("今日放送（$cnDay）", "calendar", todayItems))
+                if (todayObj != null) {
+                    val cnDay = todayObj.optJSONObject("weekday")?.optString("cn", "今日").orEmpty().ifEmpty { "今日" }
+                    val arr = todayObj.optJSONArray("items") ?: JSONArray()
+                    val todayItems = buildList {
+                        for (i in 0 until minOf(14, arr.length())) {
+                            arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) }?.let { add(it) }
+                        }
+                    }
+                    if (todayItems.isNotEmpty()) {
+                        sections.add(KazumiHomeSection("今日放送（$cnDay）", "calendar", todayItems))
+                    }
+                }
+                val seen = HashSet<String>()
+                val weekItems = mutableListOf<KazumiVodItem>()
+                for (d in 0 until cal.length()) {
+                    val arr = cal.optJSONObject(d)?.optJSONArray("items") ?: continue
+                    for (i in 0 until arr.length()) {
+                        val mapped = arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) } ?: continue
+                        if (seen.add(mapped.id)) weekItems.add(mapped)
+                    }
+                }
+                if (weekItems.isNotEmpty()) {
+                    sections.add(KazumiHomeSection("本週新番時間表", "calendar", weekItems.take(18)))
                 }
             }
-            val seen = HashSet<String>()
-            val weekItems = mutableListOf<KazumiVodItem>()
-            for (d in 0 until cal.length()) {
-                val arr = cal.optJSONObject(d)?.optJSONArray("items") ?: continue
-                for (i in 0 until arr.length()) {
-                    val mapped = arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) } ?: continue
-                    if (seen.add(mapped.id)) weekItems.add(mapped)
-                }
+            hotDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
+                sections.add(KazumiHomeSection("熱門動畫", "tv", it))
             }
-            if (weekItems.isNotEmpty()) {
-                sections.add(KazumiHomeSection("本週新番時間表", "calendar", weekItems.take(18)))
+            topDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
+                sections.add(KazumiHomeSection("高分經典排行", "home", it))
+            }
+            movieDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
+                sections.add(KazumiHomeSection("動畫劇場版", "movie", it))
             }
         }
-        hotDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
-            sections.add(KazumiHomeSection("熱門動畫", "tv", it))
-        }
-        topDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
-            sections.add(KazumiHomeSection("高分經典排行", "home", it))
-        }
-        movieDef.await()?.items?.takeIf { it.isNotEmpty() }?.let {
-            sections.add(KazumiHomeSection("動畫劇場版", "movie", it))
+        if (sections.isEmpty()) {
+            sections.addAll(fetchFallbackHomeSections())
         }
         if (sections.isNotEmpty()) {
             homeCache["home"] = sections.toList() to (System.currentTimeMillis() + 300_000L)
@@ -373,17 +575,22 @@ class KazumiService {
         val tid = typeId.ifBlank { "home" }
         val filterGroups = buildFilterGroups()
         if (tid == "calendar" && !filter.hasActiveFilters) {
-            val cal = JSONArray(bgmGetJson("/calendar"))
-            val seen = HashSet<String>()
-            val items = mutableListOf<KazumiVodItem>()
-            for (d in 0 until cal.length()) {
-                val arr = cal.optJSONObject(d)?.optJSONArray("items") ?: continue
-                for (i in 0 until arr.length()) {
-                    val mapped = arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) } ?: continue
-                    if (seen.add(mapped.id)) items.add(mapped)
+            val cal = runCatching { JSONArray(bgmGetJson("/calendar")) }.getOrNull()
+            if (cal != null) {
+                val seen = HashSet<String>()
+                val items = mutableListOf<KazumiVodItem>()
+                for (d in 0 until cal.length()) {
+                    val arr = cal.optJSONObject(d)?.optJSONArray("items") ?: continue
+                    for (i in 0 until arr.length()) {
+                        val mapped = arr.optJSONObject(i)?.let { mapBgmSubjectItem(it) } ?: continue
+                        if (seen.add(mapped.id)) items.add(mapped)
+                    }
+                }
+                if (items.isNotEmpty()) {
+                    return KazumiPageResult(items = items, currentPage = 1, totalPages = 1, filterGroups = filterGroups)
                 }
             }
-            return KazumiPageResult(items = items, currentPage = 1, totalPages = 1, filterGroups = filterGroups)
+            return fetchFallbackCategory(tid, page, filter, filterGroups)
         }
         val catTag = when (tid) {
             "tv" -> "TV"
@@ -391,21 +598,28 @@ class KazumiService {
             "ova" -> "OVA"
             else -> ""
         }
-        val res = postBgmSearch(
-            sort = filter.sortBy,
-            categoryTag = catTag,
-            tag = filter.tag,
-            year = filter.year,
-            page = page,
-            limit = 24
-        )
-        return res.copy(filterGroups = filterGroups)
+        val res = runCatching {
+            postBgmSearch(
+                sort = filter.sortBy,
+                categoryTag = catTag,
+                tag = filter.tag,
+                year = filter.year,
+                page = page,
+                limit = 24
+            )
+        }.getOrNull()
+        if (res != null && res.items.isNotEmpty()) {
+            return res.copy(filterGroups = filterGroups)
+        }
+        return fetchFallbackCategory(tid, page, filter, filterGroups)
     }
 
     suspend fun search(query: String, page: Int): KazumiPageResult {
         val q = query.trim()
         if (q.isEmpty()) return KazumiPageResult(emptyList(), 1, 1)
-        return postBgmSearch(keyword = q, sort = "match", page = page, limit = 24)
+        val res = runCatching { postBgmSearch(keyword = q, sort = "match", page = page, limit = 24) }.getOrNull()
+        if (res != null && res.items.isNotEmpty()) return res
+        return fetchFallbackSearch(q, page)
     }
 
     private suspend fun queryGirigiriRule(targets: List<String>): List<KazumiSourceGroup> =
@@ -538,6 +752,61 @@ class KazumiService {
         val cachedDetail = detailCache[cleanId]
         if (cachedDetail != null && cachedDetail.second > System.currentTimeMillis()) {
             return@coroutineScope cachedDetail.first
+        }
+        if (cleanId.startsWith("giri_")) {
+            val gDetail = GirigiriService().fetchDetail(cleanId.removePrefix("giri_"))
+            val giriGroups = gDetail.sourceGroups.mapNotNull { sg ->
+                val eps = sg.episodes
+                    .filter { it.playPath.startsWith("http://") || it.playPath.startsWith("https://") }
+                    .map { KazumiEpisodeLink(it.label, it.playPath) }
+                if (eps.isEmpty()) null else KazumiSourceGroup("[GiriGiri] ${sg.name}", eps)
+            }
+            val xifanGroups = queryXifanRule(listOf(gDetail.title))
+            val detailOut = KazumiVodDetail(
+                id = cleanId,
+                title = gDetail.title,
+                posterUrl = gDetail.posterUrl,
+                score = gDetail.score,
+                categoryName = gDetail.categoryName,
+                region = gDetail.region.ifEmpty { "日本" },
+                year = gDetail.year,
+                updatedAt = gDetail.updatedAt,
+                actors = gDetail.actors,
+                director = gDetail.director,
+                overview = gDetail.overview,
+                sourceGroups = giriGroups + xifanGroups,
+                relatedItems = gDetail.relatedItems.map { fromGiriItem(it) }
+            )
+            detailCache[cleanId] = detailOut to (System.currentTimeMillis() + 300_000L)
+            return@coroutineScope detailOut
+        }
+        if (cleanId.startsWith("xifan_")) {
+            val xDetail = XifanacgService().fetchDetail(cleanId.removePrefix("xifan_"))
+            val xifanGroups = xDetail.sourceGroups.mapNotNull { sg ->
+                val eps = sg.episodes.map { ep ->
+                    val path = if (ep.playPath.startsWith("xifan:")) ep.playPath else "xifan:${ep.playPath}"
+                    KazumiEpisodeLink(ep.label, path)
+                }
+                if (eps.isEmpty()) null else KazumiSourceGroup("[稀飯動漫] ${sg.name}", eps)
+            }
+            val giriGroups = queryGirigiriRule(listOf(xDetail.title))
+            val detailOut = KazumiVodDetail(
+                id = cleanId,
+                title = xDetail.title,
+                posterUrl = xDetail.posterUrl,
+                score = xDetail.score,
+                categoryName = xDetail.categoryName,
+                region = "日本",
+                year = xDetail.year,
+                updatedAt = xDetail.updatedAt,
+                actors = xDetail.actors,
+                director = xDetail.director,
+                overview = xDetail.overview,
+                sourceGroups = xifanGroups + giriGroups,
+                relatedItems = emptyList()
+            )
+            detailCache[cleanId] = detailOut to (System.currentTimeMillis() + 300_000L)
+            return@coroutineScope detailOut
         }
         val subjDef = async { JSONObject(bgmGetJson("/v0/subjects/$cleanId")) }
         val relDef = async { runCatching { JSONArray(bgmGetJson("/v0/subjects/$cleanId/subjects")) }.getOrNull() }

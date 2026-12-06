@@ -1,8 +1,14 @@
 import { handleHlsProxy } from "./duboku.js";
-import { parseGirigiriPlaySources } from "./girigiri.js";
+import {
+  GIRIGIRI_WEB_BASE,
+  parseGirigiriDetailPayload,
+  parseGirigiriListPayload,
+  parseGirigiriPlaySources,
+} from "./girigiri.js";
 import {
   XIFANACG_API_BASES,
   issueXifanPlaybackData,
+  mapXifanAnimeRow,
 } from "./xifanacg.js";
 
 const JSON_CORS_HEADERS = {
@@ -103,6 +109,18 @@ const GIRIGIRI_IMG_BASE = "https://jpg.girigirilove.com";
 const XIFAN_API_BASE = "https://api.xifanacg.com";
 const XIFAN_ANON_KEY = "sb_publishable_OBIVAWACIX6lPXrO98_z24_HcsmalkA";
 const MOONCI_BASE = "https://www.moonci.com";
+
+let bgmCooldownUntil = 0;
+
+function isBgmInCooldown() {
+  return !IS_VITEST_RUNTIME && Date.now() < bgmCooldownUntil;
+}
+
+function markBgmUnavailable() {
+  if (!IS_VITEST_RUNTIME) {
+    bgmCooldownUntil = Date.now() + 60_000;
+  }
+}
 
 const KAZUMI_TAGS = [
   "奇幻",
@@ -236,7 +254,10 @@ function mapBgmSubjectItem(item) {
   };
 }
 
-async function fetchBgmJson(path, init = {}, timeoutMs = 10000) {
+async function fetchBgmJson(path, init = {}, timeoutMs = 4500) {
+  if (isBgmInCooldown()) {
+    throw new Error("Bangumi temporarily unavailable");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -246,9 +267,21 @@ async function fetchBgmJson(path, init = {}, timeoutMs = 10000) {
       signal: controller.signal,
     });
     if (!res.ok) {
+      if (res.status >= 500) markBgmUnavailable();
       throw new Error(`Bangumi HTTP ${res.status}`);
     }
-    return await res.json();
+    const text = await res.text();
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+      markBgmUnavailable();
+      throw new Error("Bangumi returned non-JSON response");
+    }
+    return JSON.parse(trimmed);
+  } catch (err) {
+    if (err?.name === "AbortError" || /timeout|aborted|fetch failed/i.test(String(err?.message || ""))) {
+      markBgmUnavailable();
+    }
+    throw err;
   } finally {
     clearTimeout(timer);
   }
@@ -303,14 +336,233 @@ function getTodayWeekdayIdUtc8() {
   return day === 0 ? 7 : day;
 }
 
+async function fetchGirigiriFallbackJson(path, timeoutMs = 6000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${GIRIGIRI_API_BASE}${path}`, {
+      headers: {
+        "User-Agent": BGM_USER_AGENT,
+        Accept: "application/json, text/plain, */*",
+        Referer: `${GIRIGIRI_WEB_BASE}/`,
+        Origin: GIRIGIRI_WEB_BASE,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const code = Number(data?.code || 0);
+    if (code !== 1 && code !== 200) return null;
+    return data;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function toKazumiGiriItem(item) {
+  if (!item?.id || !item?.title) return null;
+  return {
+    ...item,
+    id: item.id.startsWith("giri_") ? item.id : `giri_${item.id}`,
+    region: item.region || "日本",
+  };
+}
+
+function toKazumiXifanItem(row, fallbackCategory = "動漫") {
+  const mapped = mapXifanAnimeRow(row, fallbackCategory);
+  if (!mapped?.id || !mapped?.title) return null;
+  return {
+    ...mapped,
+    id: mapped.id.startsWith("xifan_") ? mapped.id : `xifan_${mapped.id}`,
+  };
+}
+
+async function fetchFallbackHomeSections() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const [giriRecent, giriHot, giriMovie, xifanOngoing, xifanMovie] = await Promise.all([
+      fetchGirigiriFallbackJson("/Vod/get_list?type_id=2&offset=0&limit=14", 6000),
+      fetchGirigiriFallbackJson("/Vod/get_list?type_id=2&offset=0&limit=14&orderby=hits", 6000),
+      fetchGirigiriFallbackJson("/Vod/get_list?type_id=21&offset=0&limit=12", 6000),
+      postXifanRuleRpc(
+        "search_animes",
+        { filter_type_id: 1, page_number: 1, items_per_page: 14, sort_by: "updated_at", sort_order: "desc" },
+        controller.signal,
+      ).catch(() => null),
+      postXifanRuleRpc(
+        "search_animes",
+        { filter_type_id: 3, page_number: 1, items_per_page: 12, sort_by: "updated_at", sort_order: "desc" },
+        controller.signal,
+      ).catch(() => null),
+    ]);
+
+    const sections = [];
+    const xifanOngoingItems = Array.isArray(xifanOngoing)
+      ? xifanOngoing.map((r) => toKazumiXifanItem(r, "連載新番")).filter(Boolean)
+      : [];
+    const giriRecentItems = giriRecent
+      ? parseGirigiriListPayload(giriRecent, 1, 14, "日番").items.map(toKazumiGiriItem).filter(Boolean)
+      : [];
+    const giriHotItems = giriHot
+      ? parseGirigiriListPayload(giriHot, 1, 14, "日番").items.map(toKazumiGiriItem).filter(Boolean)
+      : [];
+    const giriMovieItems = giriMovie
+      ? parseGirigiriListPayload(giriMovie, 1, 12, "劇場版").items.map(toKazumiGiriItem).filter(Boolean)
+      : [];
+    const xifanMovieItems = Array.isArray(xifanMovie)
+      ? xifanMovie.map((r) => toKazumiXifanItem(r, "劇場版")).filter(Boolean)
+      : [];
+
+    if (xifanOngoingItems.length > 0) {
+      sections.push({ title: "連載新番（備援目錄）", typeId: "calendar", items: xifanOngoingItems });
+    } else if (giriRecentItems.length > 0) {
+      sections.push({ title: "新番更新（備援目錄）", typeId: "calendar", items: giriRecentItems });
+    }
+    if (giriHotItems.length > 0) {
+      sections.push({ title: "熱門動畫（備援目錄）", typeId: "tv", items: giriHotItems });
+    }
+    if (giriRecentItems.length > 0 && xifanOngoingItems.length > 0) {
+      sections.push({ title: "日番精選（備援目錄）", typeId: "home", items: giriRecentItems });
+    }
+    const movieItems = giriMovieItems.length > 0 ? giriMovieItems : xifanMovieItems;
+    if (movieItems.length > 0) {
+      sections.push({ title: "動畫劇場版（備援目錄）", typeId: "movie", items: movieItems });
+    }
+    return sections;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchFallbackCategory({ id, page, sort, tag, year, q }) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const limit = 24;
+  const offset = (safePage - 1) * limit;
+  const giriTypeId = id === "movie" ? "21" : "2";
+  const orderby = sort === "rank" ? "score" : sort === "match" ? "time" : "hits";
+  const qp = new URLSearchParams({
+    type_id: giriTypeId,
+    offset: String(offset),
+    limit: String(limit),
+    orderby,
+  });
+  if (id === "ova") qp.set("vod_version", "OVA");
+  if (tag) qp.set("vod_class", tag);
+  if (year) qp.set("vod_year", year);
+  if (q) qp.set("vod_name", q);
+
+  const giriData = await fetchGirigiriFallbackJson(`/Vod/get_list?${qp.toString()}`, 6500);
+  if (giriData) {
+    const parsed = parseGirigiriListPayload(giriData, safePage, limit, id === "movie" ? "劇場版" : "日番");
+    const items = parsed.items.map(toKazumiGiriItem).filter(Boolean);
+    if (items.length > 0) {
+      return {
+        items,
+        currentPage: parsed.currentPage,
+        totalPages: parsed.totalPages,
+        totalCount: parsed.totalCount,
+      };
+    }
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const body = {
+      page_number: safePage,
+      items_per_page: limit,
+      sort_by: sort === "rank" ? "bangumi_score" : sort === "match" ? "updated_at" : "view_count",
+      sort_order: "desc",
+    };
+    if (id === "movie") body.filter_type_id = 3;
+    else if (id === "tv" || id === "calendar") body.filter_type_id = 1;
+    if (id === "ova") body.filter_format = "ova";
+    if (tag) body.filter_meta_tags = [tag];
+    if (/^\d{4}$/.test(String(year || "").trim())) body.filter_release_year = Number(year);
+    if (q) body.search_term = q;
+
+    const rows = await postXifanRuleRpc("search_animes", body, controller.signal);
+    if (Array.isArray(rows)) {
+      const items = rows.map((r) => toKazumiXifanItem(r, id === "movie" ? "劇場版" : "動漫")).filter(Boolean);
+      const totalCount = Number(rows[0]?.total_count ?? items.length) || items.length;
+      return {
+        items,
+        currentPage: safePage,
+        totalPages: Math.max(1, Math.ceil(Math.max(totalCount, items.length) / limit)),
+        totalCount,
+      };
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  return { items: [], currentPage: safePage, totalPages: 1, totalCount: 0 };
+}
+
+async function fetchFallbackSearch(q, page) {
+  const safePage = Math.max(1, Number(page) || 1);
+  const limit = 24;
+  const offset = (safePage - 1) * limit;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  try {
+    const [giriRes, xifanRes] = await Promise.allSettled([
+      fetchGirigiriFallbackJson(`/Vod/get_list?vod_name=${encodeURIComponent(q)}&offset=${offset}&limit=${limit}`, 6000),
+      postXifanRuleRpc(
+        "search_animes",
+        {
+          search_term: q,
+          page_number: safePage,
+          items_per_page: limit,
+          sort_by: "view_count",
+          sort_order: "desc",
+        },
+        controller.signal,
+      ),
+    ]);
+    const items = [];
+    const seen = new Set();
+    if (giriRes.status === "fulfilled" && giriRes.value) {
+      const parsed = parseGirigiriListPayload(giriRes.value, safePage, limit, "日番");
+      for (const it of parsed.items) {
+        const mapped = toKazumiGiriItem(it);
+        if (mapped && seen.add(mapped.id)) items.push(mapped);
+      }
+    }
+    if (xifanRes.status === "fulfilled" && Array.isArray(xifanRes.value)) {
+      for (const row of xifanRes.value) {
+        const mapped = toKazumiXifanItem(row, "動漫");
+        if (mapped && seen.add(mapped.id)) items.push(mapped);
+      }
+    }
+    return {
+      items,
+      currentPage: safePage,
+      totalPages: items.length >= limit ? safePage + 1 : safePage,
+      totalCount: items.length,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function handleHome() {
   return withKazumiCache("kazumi:home", 300, async () => {
-    const [calendarRes, hotRes, topRes, movieRes] = await Promise.allSettled([
-      fetchBgmJson("/calendar", {}, 6500),
-      postBgmSearch({ sort: "heat", page: 1, limit: 14 }),
-      postBgmSearch({ sort: "rank", page: 1, limit: 14 }),
-      postBgmSearch({ sort: "heat", categoryTag: "剧场版", page: 1, limit: 12 }),
-    ]);
+    const [calendarRes, hotRes, topRes, movieRes] = isBgmInCooldown()
+      ? [
+          { status: "rejected" },
+          { status: "rejected" },
+          { status: "rejected" },
+          { status: "rejected" },
+        ]
+      : await Promise.allSettled([
+          fetchBgmJson("/calendar", {}, 4500),
+          postBgmSearch({ sort: "heat", page: 1, limit: 14 }),
+          postBgmSearch({ sort: "rank", page: 1, limit: 14 }),
+          postBgmSearch({ sort: "heat", categoryTag: "剧场版", page: 1, limit: 12 }),
+        ]);
 
     const sections = [];
     if (calendarRes.status === "fulfilled" && Array.isArray(calendarRes.value)) {
@@ -371,10 +623,10 @@ async function handleHome() {
       });
     }
 
-    if (sections.length === 0) {
+    if (sections.length === 0 && !isBgmInCooldown()) {
       const [fallbackHeat, fallbackRank] = await Promise.allSettled([
-        fetchBgmJson("/v0/subjects?type=2&sort=heat&limit=14", {}, 8000),
-        fetchBgmJson("/v0/subjects?type=2&sort=rank&limit=14", {}, 8000),
+        fetchBgmJson("/v0/subjects?type=2&sort=heat&limit=14", {}, 4500),
+        fetchBgmJson("/v0/subjects?type=2&sort=rank&limit=14", {}, 4500),
       ]);
       const toMapped = (res) =>
         res.status === "fulfilled" && Array.isArray(res.value?.data)
@@ -388,6 +640,11 @@ async function handleHome() {
       if (rankItems.length > 0) {
         sections.push({ title: "高分經典排行", typeId: "home", items: rankItems });
       }
+    }
+
+    if (sections.length === 0) {
+      const fallbackSections = await fetchFallbackHomeSections();
+      sections.push(...fallbackSections);
     }
 
     return { ok: true, sections };
@@ -413,28 +670,34 @@ async function handleCategory(url) {
     const filterGroups = buildFilterGroups();
 
     if (id === "calendar" && !q && !tag && !year) {
-      const calendar = await fetchBgmJson("/calendar", {}, 6500);
-      const items = [];
-      const seen = new Set();
-      for (const dayGroup of Array.isArray(calendar) ? calendar : []) {
-        const weekdayLabel = dayGroup?.weekday?.cn || "";
-        for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
-          const mapped = mapBgmSubjectItem(rawItem);
-          if (mapped.id && mapped.title && !seen.has(mapped.id)) {
-            seen.add(mapped.id);
-            if (weekdayLabel && !mapped.status) mapped.status = weekdayLabel;
-            items.push(mapped);
+      try {
+        const calendar = await fetchBgmJson("/calendar", {}, 4500);
+        const items = [];
+        const seen = new Set();
+        for (const dayGroup of Array.isArray(calendar) ? calendar : []) {
+          const weekdayLabel = dayGroup?.weekday?.cn || "";
+          for (const rawItem of Array.isArray(dayGroup?.items) ? dayGroup.items : []) {
+            const mapped = mapBgmSubjectItem(rawItem);
+            if (mapped.id && mapped.title && !seen.has(mapped.id)) {
+              seen.add(mapped.id);
+              if (weekdayLabel && !mapped.status) mapped.status = weekdayLabel;
+              items.push(mapped);
+            }
           }
         }
+        if (items.length > 0) {
+          return {
+            ok: true,
+            items,
+            currentPage: 1,
+            totalPages: 1,
+            totalCount: items.length,
+            filterGroups,
+          };
+        }
+      } catch {
+        // Fall through to GiriGiri / XifanACG fallback catalog
       }
-      return {
-        ok: true,
-        items,
-        currentPage: 1,
-        totalPages: 1,
-        totalCount: items.length,
-        filterGroups,
-      };
     }
 
     let categoryTag = "";
@@ -442,18 +705,31 @@ async function handleCategory(url) {
     else if (id === "movie") categoryTag = "剧场版";
     else if (id === "ova") categoryTag = "OVA";
 
-    const result = await postBgmSearch({
-      keyword: q,
-      sort,
-      tag,
-      categoryTag,
-      year,
-      page,
-      limit: 24,
-    });
+    try {
+      const result = await postBgmSearch({
+        keyword: q,
+        sort,
+        tag,
+        categoryTag,
+        year,
+        page,
+        limit: 24,
+      });
+      if (result.items.length > 0) {
+        return {
+          ok: true,
+          ...result,
+          filterGroups,
+        };
+      }
+    } catch {
+      // Fall back to GiriGiri / XifanACG catalog when Bangumi is unavailable
+    }
+
+    const fallback = await fetchFallbackCategory({ id, page, sort, tag, year, q });
     return {
       ok: true,
-      ...result,
+      ...fallback,
       filterGroups,
     };
   });
@@ -472,13 +748,21 @@ async function handleSearch(url) {
     });
   }
   return withKazumiCache(`kazumi:search:${q}:${page}`, 180, async () => {
-    const result = await postBgmSearch({
-      keyword: q,
-      sort: "match",
-      page,
-      limit: 24,
-    });
-    return { ok: true, ...result };
+    try {
+      const result = await postBgmSearch({
+        keyword: q,
+        sort: "match",
+        page,
+        limit: 24,
+      });
+      if (result.items.length > 0) {
+        return { ok: true, ...result };
+      }
+    } catch {
+      // Fall back to GiriGiri / XifanACG search when Bangumi is unavailable
+    }
+    const fallback = await fetchFallbackSearch(q, page);
+    return { ok: true, ...fallback };
   });
 }
 
@@ -871,14 +1155,124 @@ function extractBgmInfoboxValue(infobox, keys) {
   return "";
 }
 
+async function handleGiriFallbackDetail(vodId) {
+  const data = await fetchGirigiriFallbackJson(`/Vod/get_detail?vod_id=${encodeURIComponent(vodId)}`, 6500);
+  if (!data?.info) throw new Error(`GiriGiri detail unavailable for ${vodId}`);
+  const detail = parseGirigiriDetailPayload(data, vodId);
+  const giriGroups = (detail.sourceGroups || [])
+    .map((sg) => {
+      const episodes = (sg.episodes || []).filter(
+        (e) => e.playPath && /^https?:\/\//i.test(e.playPath),
+      );
+      return episodes.length > 0
+        ? { name: `[GiriGiri] ${sg.name || "線路"}`, episodes }
+        : null;
+    })
+    .filter(Boolean);
+
+  const targets = buildSearchTitleVariants({ name_cn: detail.title, name: detail.title });
+  const [xifanGroups, moonciGroups, relRes] = await Promise.all([
+    queryXifanRule(targets).catch(() => []),
+    queryMoonciRule(targets).catch(() => []),
+    fetchGirigiriFallbackJson(
+      `/Vod/get_list?type_id=${encodeURIComponent(detail.cid || "2")}&offset=0&limit=13&orderby=hits`,
+      5000,
+    ).catch(() => null),
+  ]);
+
+  const relatedItems = relRes
+    ? parseGirigiriListPayload(relRes, 1, 13, detail.categoryName || "日番")
+        .items.filter((it) => it.id !== vodId)
+        .map(toKazumiGiriItem)
+        .filter(Boolean)
+        .slice(0, 12)
+    : [];
+
+  return {
+    ok: true,
+    detail: {
+      ...detail,
+      id: `giri_${vodId}`,
+      sourceGroups: [...giriGroups, ...xifanGroups, ...moonciGroups],
+      relatedTitle: "相關動畫",
+      relatedItems,
+    },
+  };
+}
+
+async function handleXifanFallbackDetail(animeId) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6500);
+  let detail;
+  try {
+    detail = await postXifanRuleRpc("get_anime_detail", { p_id: Number(animeId) }, controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+  const anime = detail?.anime || (detail?.id ? detail : null);
+  if (!anime?.id) throw new Error(`XifanACG detail unavailable for ${animeId}`);
+  const mapped = toKazumiXifanItem(anime, "動漫");
+  const title = mapped?.title || String(anime.title || animeId);
+  const xifanGroups = [];
+  for (const src of Array.isArray(detail?.sources) ? detail.sources : []) {
+    const srcId = src?.id;
+    const srcName = String(src?.name || src?.code || "稀飯").trim();
+    const episodes = [];
+    for (const ep of Array.isArray(src?.episodes) ? src.episodes : []) {
+      if (!ep?.id || !srcId) continue;
+      episodes.push({
+        label: String(ep.title || "").trim() || (ep.episode_number ? `第${ep.episode_number}話` : `第${episodes.length + 1}話`),
+        playPath: `xifan:${ep.id}:${srcId}`,
+      });
+    }
+    if (episodes.length > 0) {
+      xifanGroups.push({ name: `[稀飯動漫] ${srcName}`, episodes });
+    }
+  }
+
+  const targets = buildSearchTitleVariants({ name_cn: title, name: anime.title_original || title });
+  const [giriGroups, moonciGroups] = await Promise.all([
+    queryGirigiriRule(targets).catch(() => []),
+    queryMoonciRule(targets).catch(() => []),
+  ]);
+
+  return {
+    ok: true,
+    detail: {
+      id: `xifan_${animeId}`,
+      title,
+      posterUrl: mapped?.posterUrl || "",
+      score: mapped?.score || "",
+      categoryName: mapped?.categoryName || "動漫",
+      region: "日本",
+      year: mapped?.year || "",
+      updatedAt: String(anime.release_year || ""),
+      actors: mapped?.actors || "",
+      director: mapped?.director || "",
+      overview: mapped?.overview || "",
+      sourceGroups: [...xifanGroups, ...giriGroups, ...moonciGroups],
+      relatedTitle: "相關動畫",
+      relatedItems: [],
+    },
+  };
+}
+
 async function handleDetail(url) {
-  const id = String(url.searchParams.get("id") || "").trim();
+  const rawId = String(url.searchParams.get("id") || "").trim();
+  const id = rawId.startsWith("kzmi_") ? rawId.slice(5).trim() : rawId;
   if (!id) return errorResponse("Missing id parameter", 400);
 
   return withKazumiCache(`kazumi:detail:${id}`, 300, async () => {
+    if (id.startsWith("giri_")) {
+      return await handleGiriFallbackDetail(id.slice(5));
+    }
+    if (id.startsWith("xifan_")) {
+      return await handleXifanFallbackDetail(id.slice(6));
+    }
+
     const [subject, relatedRaw] = await Promise.all([
-      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}`),
-      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}/subjects`).catch(() => []),
+      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}`, {}, 5500),
+      fetchBgmJson(`/v0/subjects/${encodeURIComponent(id)}/subjects`, {}, 4500).catch(() => []),
     ]);
 
     const targets = buildSearchTitleVariants(subject);
