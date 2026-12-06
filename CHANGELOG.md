@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.3](https://github.com/dylansalim3/dTVSteams/compare/v1.33.2...v1.33.3) (2026-12-06)
+
+
+### Bug Fixes
+
+* **flutter:** pin home screen top navbar during feed scroll ([2f4eeec](https://github.com/dylansalim3/dTVSteams/commit/2f4eeec96f21cea8b9b5fe9138d61fc664dfb7e0))
+
 ## [1.33.2](https://github.com/dylansalim3/dTVSteams/compare/v1.33.1...v1.33.2) (2026-12-06)
 
 
