@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.33.1](https://github.com/dylansalim3/dTVSteams/compare/v1.33.0...v1.33.1) (2026-12-06)
+
+
+### Bug Fixes
+
+* **flutter:** reserve bottom nav padding on sheets and cap portal grid to 2 columns on phone ([d7919b6](https://github.com/dylansalim3/dTVSteams/commit/d7919b68c85a82bc7b7980feb1a23bc47ed8b626))
+
 ## [1.33.0](https://github.com/dylansalim3/dTVSteams/compare/v1.32.1...v1.33.0) (2026-12-06)
 
 
