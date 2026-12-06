@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.34.0](https://github.com/dylansalim3/dTVSteams/compare/v1.33.3...v1.34.0) (2026-12-06)
+
+
+### Features
+
+* **web:** unify cast modal and move web cast, install & header toggles to settings ([44815ca](https://github.com/dylansalim3/dTVSteams/commit/44815ca9450e84fe3c06d40c5541be5be6e431d2))
+
 ## [1.33.3](https://github.com/dylansalim3/dTVSteams/compare/v1.33.2...v1.33.3) (2026-12-06)
 
 
