@@ -1,6 +1,6 @@
 [package]
 name = "dtvsteams"
-version = "1.33.3"
+version = "1.34.0"
 description = "dTVSteams Desktop Video Player & Downloader"
 authors = ["dylansalim3"]
 edition = "2021"
