@@ -7,6 +7,14 @@
 $ErrorActionPreference = "Stop"
 $tizenDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 
+foreach ($sdkRoot in @("$env:USERPROFILE\tizen-studio", "C:\tizen-studio", "D:\tizen-studio")) {
+  $ideBin = Join-Path $sdkRoot "tools\ide\bin"
+  $toolsDir = Join-Path $sdkRoot "tools"
+  if ((Test-Path $ideBin) -and ($env:Path -notlike "*$ideBin*")) {
+    $env:Path = "$ideBin;$toolsDir;$env:Path"
+  }
+}
+
 if (-not (Get-Command tizen -ErrorAction SilentlyContinue)) {
   Write-Error "找不到 'tizen' CLI。請先安裝 Tizen Studio 並將 <TIZEN_STUDIO>/tools/ide/bin 加入 PATH。"
 }

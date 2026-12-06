@@ -984,8 +984,6 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     final currentDisplayEpisodes = displayEpisodes;
-    final downloadedCount = _downloadManager.completedDownloads.length;
-    final activeCount = _downloadManager.pendingDownloads.length;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: AppSystemUi.normalOverlayStyle,
@@ -993,116 +991,17 @@ class _HomeScreenState extends State<HomeScreen> {
         body: SafeArea(
           child: Padding(
             padding: DeviceProfile.tvOverscanPadding(context),
-            child: RefreshIndicator(
-              color: AppColors.accent,
-              onRefresh: () => refreshCatalog(),
-              child: CustomScrollView(
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-            // Top App Bar (BoardUI dark secondary surface + hairline bottom separator)
-            SliverToBoxAdapter(
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final screenWidth = constraints.maxWidth;
-                  final isCompact = screenWidth < 370;
-                  final isMedium = screenWidth < 430;
-                  final btnConstraints = BoxConstraints(
-                    minWidth: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
-                    minHeight: isCompact ? 32 : (isMedium ? 34 : (screenWidth < 480 ? 35 : 40)),
-                  );
-
-                  return Container(
-                    decoration: BoxDecoration(
-                      color: AppColors.surfaceSecondary,
-                      border: Border(
-                        bottom: BorderSide(color: AppColors.borderSeparator),
-                      ),
-                    ),
-                    padding: EdgeInsets.symmetric(
-                      horizontal: isCompact ? 8.0 : (isMedium ? 12.0 : 16.0),
-                      vertical: 10.0,
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        // Left Section: Brand Logo + Channel Switcher
-                        BrandChannelNavbarLeft(
-                          emoji: currentChannel.iconEmoji,
-                          iconAsset: currentChannel.iconAsset,
-                          label: currentChannel.name,
-                          onSwitcherTap: _showChannelPicker,
-                          isCompact: isCompact,
-                          isMedium: isMedium,
-                        ),
-
-                        // Action Buttons: Cast (YouTube-style), Downloads (Library), Settings
-                        Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (!DeviceProfile().isTvDevice) ...[
-                              ListenableBuilder(
-                                listenable: TvCastSessionManager.instance,
-                                builder: (context, _) {
-                                  final castSession = TvCastSessionManager.instance;
-                                  final isConnected = castSession.isConnected;
-                                  return TvFocusableIconButton(
-                                    key: const Key('header_cast_button'),
-                                    size: btnConstraints.minWidth,
-                                    tooltip: isConnected
-                                        ? '已連線至 ${castSession.connectedLabel}'
-                                        : '投放到電視',
-                                    icon: Icon(
-                                      isConnected
-                                          ? Icons.cast_connected_rounded
-                                          : Icons.cast_rounded,
-                                      size: 20,
-                                      color: isConnected
-                                          ? AppColors.accentForeground
-                                          : AppColors.textSecondary,
-                                    ),
-                                    onPressed: () => showCastDeviceSheet(context),
-                                  );
-                                },
-                              ),
-                              const SizedBox(width: 4),
-                            ],
-                            TvFocusableIconButton(
-                              size: btnConstraints.minWidth,
-                              tooltip: '下載庫',
-                              icon: Icon(
-                                Icons.folder_special,
-                                size: 20,
-                                color: (activeCount > 0 || downloadedCount > 0)
-                                    ? AppColors.accentForeground
-                                    : AppColors.textSecondary,
-                              ),
-                              onPressed: _openDownloads,
-                            ),
-                            const SizedBox(width: 4),
-                            TvFocusableIconButton(
-                              size: btnConstraints.minWidth,
-                              tooltip: '設定與關於',
-                              icon: Icon(
-                                _updateManager.updateAvailable
-                                    ? Icons.system_update_alt
-                                    : Icons.settings_outlined,
-                                size: 20,
-                                color: _updateManager.updateAvailable
-                                    ? AppColors.accentForeground
-                                    : AppColors.textSecondary,
-                              ),
-                              onPressed: () => AboutUpdateDialog.show(context, _updateManager),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-
+            child: Column(
+              children: [
+                _buildTopBar(),
+                Expanded(
+                  child: RefreshIndicator(
+                    color: AppColors.accent,
+                    onRefresh: () => refreshCatalog(),
+                    child: CustomScrollView(
+                      controller: _scrollController,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
             const SliverToBoxAdapter(child: SizedBox(height: AppSpacing.md)),
 
             // BoardUI SearchField (10px radius-2lg + hairline border)
@@ -1599,11 +1498,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               ),
             ],
-          ],
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
-      ),
-      ),
-      ),
         bottomNavigationBar: DeviceProfile().isTvDevice
             ? null
             : ListenableBuilder(
@@ -1612,7 +1514,109 @@ class _HomeScreenState extends State<HomeScreen> {
                   onTap: () => showCastDeviceSheet(context),
                 ),
               ),
-    ),
+      ),
+    );
+  }
+
+  Widget _buildTopBar() {
+    final downloadedCount = _downloadManager.completedDownloads.length;
+    final activeCount = _downloadManager.pendingDownloads.length;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final screenWidth = constraints.maxWidth;
+        final isCompact = screenWidth < 370;
+        final isMedium = screenWidth < 430;
+        final btnSize =
+            (isCompact ? 32.0 : (isMedium ? 34.0 : (screenWidth < 480 ? 35.0 : 40.0)));
+
+        return Container(
+          decoration: BoxDecoration(
+            color: AppColors.surfaceSecondary,
+            border: Border(
+              bottom: BorderSide(color: AppColors.borderSeparator),
+            ),
+          ),
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 8.0 : (isMedium ? 12.0 : 16.0),
+            vertical: 10.0,
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              // Left Section: Brand Logo + Channel Switcher
+              BrandChannelNavbarLeft(
+                emoji: currentChannel.iconEmoji,
+                iconAsset: currentChannel.iconAsset,
+                label: currentChannel.name,
+                onSwitcherTap: _showChannelPicker,
+                isCompact: isCompact,
+                isMedium: isMedium,
+              ),
+
+              // Action Buttons: Cast (YouTube-style), Downloads (Library), Settings
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (!DeviceProfile().isTvDevice) ...[
+                    ListenableBuilder(
+                      listenable: TvCastSessionManager.instance,
+                      builder: (context, _) {
+                        final castSession = TvCastSessionManager.instance;
+                        final isConnected = castSession.isConnected;
+                        return TvFocusableIconButton(
+                          key: const Key('header_cast_button'),
+                          size: btnSize,
+                          tooltip: isConnected
+                              ? '已連線至 ${castSession.connectedLabel}'
+                              : '投放到電視',
+                          icon: Icon(
+                            isConnected
+                                ? Icons.cast_connected_rounded
+                                : Icons.cast_rounded,
+                            size: 20,
+                            color: isConnected
+                                ? AppColors.accentForeground
+                                : AppColors.textSecondary,
+                          ),
+                          onPressed: () => showCastDeviceSheet(context),
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  TvFocusableIconButton(
+                    size: btnSize,
+                    tooltip: '下載庫',
+                    icon: Icon(
+                      Icons.folder_special,
+                      size: 20,
+                      color: (activeCount > 0 || downloadedCount > 0)
+                          ? AppColors.accentForeground
+                          : AppColors.textSecondary,
+                    ),
+                    onPressed: _openDownloads,
+                  ),
+                  const SizedBox(width: 4),
+                  TvFocusableIconButton(
+                    size: btnSize,
+                    tooltip: '設定與關於',
+                    icon: Icon(
+                      _updateManager.updateAvailable
+                          ? Icons.system_update_alt
+                          : Icons.settings_outlined,
+                      size: 20,
+                      color: _updateManager.updateAvailable
+                          ? AppColors.accentForeground
+                          : AppColors.textSecondary,
+                    ),
+                    onPressed: () => AboutUpdateDialog.show(context, _updateManager),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }
