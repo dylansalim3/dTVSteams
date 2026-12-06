@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.32.0](https://github.com/dylansalim3/dTVSteams/compare/v1.31.1...v1.32.0) (2026-12-06)
+
+
+### Features
+
+* add deep linking and link sharing across mobile, web, and desktop ([4cfb6bb](https://github.com/dylansalim3/dTVSteams/commit/4cfb6bb97799d9ff31129c52103d38a66e4e38bc))
+
 ## [1.31.1](https://github.com/dylansalim3/dTVSteams/compare/v1.31.0...v1.31.1) (2026-12-05)
 
 
