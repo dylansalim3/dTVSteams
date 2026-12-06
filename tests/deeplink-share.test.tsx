@@ -98,4 +98,29 @@ describe("ShareLinkModal & Deep Link helpers", () => {
     );
     expect(aasa.applinks.details[0].appIDs).toContain("com.dtvsteams.dtvsteams");
   });
+
+  it("serves .well-known assetlinks.json and apple-app-site-association via Cloudflare Pages middleware", async () => {
+    // @ts-expect-error untyped JS Cloudflare Pages middleware
+    const { onRequest } = (await import("../functions/_middleware.js")) as {
+      onRequest: (ctx: { request: Request; next: () => Response }) => Promise<Response>;
+    };
+
+    const assetRes = await onRequest({
+      request: new Request("https://dtvsteams.pages.dev/.well-known/assetlinks.json"),
+      next: () => new Response("next"),
+    });
+    expect(assetRes.status).toBe(200);
+    expect(assetRes.headers.get("Content-Type")).toContain("application/json");
+    const assetBody = await assetRes.json();
+    expect(assetBody[0].target.package_name).toBe("com.dtvsteams.dtvsteams");
+
+    const aasaRes = await onRequest({
+      request: new Request("https://dtvsteams.pages.dev/.well-known/apple-app-site-association"),
+      next: () => new Response("next"),
+    });
+    expect(aasaRes.status).toBe(200);
+    expect(aasaRes.headers.get("Content-Type")).toContain("application/json");
+    const aasaBody = await aasaRes.json();
+    expect(aasaBody.applinks.details[0].appIDs).toContain("com.dtvsteams.dtvsteams");
+  });
 });
