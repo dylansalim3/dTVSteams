@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.33.0](https://github.com/dylansalim3/dTVSteams/compare/v1.32.1...v1.33.0) (2026-12-06)
+
+
+### Features
+
+* add discrete speed slider, fix episode card buttons, and add YouTube-style Cast ([84dadd8](https://github.com/dylansalim3/dTVSteams/commit/84dadd872ee16408d57d525435d552975125d707))
+
+
+### Bug Fixes
+
+* **kazumi:** add GiriGiri/XifanACG fallback catalog on Bangumi outage and harden huarenok play retries ([1bcd472](https://github.com/dylansalim3/dTVSteams/commit/1bcd4728bd485802b665c3d4e00409593919c076))
+
 ## [1.32.1](https://github.com/dylansalim3/dTVSteams/compare/v1.32.0...v1.32.1) (2026-12-06)
 
 
