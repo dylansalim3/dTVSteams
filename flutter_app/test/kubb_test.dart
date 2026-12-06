@@ -427,6 +427,8 @@ void main() {
       expect(find.byKey(const Key('kubb_entry_button')), findsOneWidget);
       expect(find.text('酷播'), findsOneWidget);
 
+      await tester.ensureVisible(find.byKey(const Key('kubb_entry_button')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('kubb_entry_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));

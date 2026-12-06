@@ -11,6 +11,7 @@ import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/services/global_search_service.dart';
 import 'package:dtvsteams/services/share_service.dart';
 import 'package:dtvsteams/services/tv_cast_service.dart';
+import 'package:dtvsteams/services/tv_mode_service.dart';
 import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/episode_card.dart';
 import 'package:dtvsteams/ui/send_to_tv_sheet.dart';
@@ -501,9 +502,11 @@ void main() {
       expect(manualBtnRect.bottom, lessThanOrEqualTo(screenSize.height - 48.0));
     });
 
-    testWidgets('showChannelSwitcherSheet uses max 2 items per row on phone and 3 items per row on tablet',
+    testWidgets('showChannelSwitcherSheet uses 1 item per row on mobile/tablet and 3 items per row on TV',
         (WidgetTester tester) async {
-      // Phone viewport (411dp wide) -> 2 columns
+      // Phone viewport (411dp wide), non-TV -> 1 column
+      DeviceProfile().setTvOverrideForTest(false);
+      addTearDown(() => DeviceProfile().setTvOverrideForTest(null));
       tester.view.physicalSize = const Size(1080, 2400);
       tester.view.devicePixelRatio = 2.625;
       addTearDown(tester.view.resetPhysicalSize);
@@ -539,13 +542,14 @@ void main() {
       final phoneDuboku = tester.getRect(find.byKey(const Key('duboku_entry_button')));
       final phoneKubb = tester.getRect(find.byKey(const Key('kubb_entry_button')));
       final phoneXiaobao = tester.getRect(find.byKey(const Key('xiaobao_entry_button')));
-      expect(phoneDuboku.top, equals(phoneKubb.top));
-      expect(phoneXiaobao.top, greaterThan(phoneDuboku.bottom));
+      expect(phoneKubb.top, greaterThan(phoneDuboku.bottom - 1));
+      expect(phoneXiaobao.top, greaterThan(phoneKubb.bottom - 1));
+      expect(phoneDuboku.width, equals(phoneKubb.width));
 
       await tester.tap(find.byTooltip('關閉'));
       await tester.pumpAndSettle();
 
-      // Tablet viewport (800dp wide) -> 3 columns
+      // Tablet viewport (800dp wide), still non-TV mobile app -> 1 column
       tester.view.physicalSize = const Size(1600, 2400);
       tester.view.devicePixelRatio = 2.0;
 
@@ -555,8 +559,22 @@ void main() {
       final tabletDuboku = tester.getRect(find.byKey(const Key('duboku_entry_button')));
       final tabletKubb = tester.getRect(find.byKey(const Key('kubb_entry_button')));
       final tabletXiaobao = tester.getRect(find.byKey(const Key('xiaobao_entry_button')));
-      expect(tabletDuboku.top, equals(tabletKubb.top));
-      expect(tabletXiaobao.top, equals(tabletDuboku.top));
+      expect(tabletKubb.top, greaterThan(tabletDuboku.bottom - 1));
+      expect(tabletXiaobao.top, greaterThan(tabletKubb.bottom - 1));
+
+      await tester.tap(find.byTooltip('關閉'));
+      await tester.pumpAndSettle();
+
+      // TV device -> 3 columns
+      DeviceProfile().setTvOverrideForTest(true);
+      await tester.tap(find.byKey(const Key('open_channels_btn')));
+      await tester.pumpAndSettle();
+
+      final tvDuboku = tester.getRect(find.byKey(const Key('duboku_entry_button')));
+      final tvKubb = tester.getRect(find.byKey(const Key('kubb_entry_button')));
+      final tvXiaobao = tester.getRect(find.byKey(const Key('xiaobao_entry_button')));
+      expect(tvDuboku.top, equals(tvKubb.top));
+      expect(tvXiaobao.top, equals(tvDuboku.top));
     });
   });
 }
