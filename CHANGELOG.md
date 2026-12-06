@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.35.0](https://github.com/dylansalim3/dTVSteams/compare/v1.34.1...v1.35.0) (2026-12-06)
+
+
+### Features
+
+* **app:** disable TV background play and unify library across all sources ([a02dd9e](https://github.com/dylansalim3/dTVSteams/commit/a02dd9e905b1d8fc07f4a3806b1c808a708965b5))
+
 ## [1.34.1](https://github.com/dylansalim3/dTVSteams/compare/v1.34.0...v1.34.1) (2026-12-06)
 
 
