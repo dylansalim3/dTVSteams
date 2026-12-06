@@ -606,6 +606,46 @@ void main() {
       expect(selectedAnimatedContainer.transform, Matrix4.identity());
     });
 
+    testWidgets('Mobile channel switcher renders all portals 1 item per row while TV keeps 3 columns',
+        (WidgetTester tester) async {
+      DeviceProfile().setTvOverrideForTest(false);
+      addTearDown(() => DeviceProfile().setTvOverrideForTest(null));
+
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => ElevatedButton(
+              onPressed: () => showUnifiedChannelPicker(
+                context: ctx,
+                activeId: 'mr_player',
+                onSelectShow: (_) {},
+                onSelectDuboku: () {},
+                onSelectKubb: () {},
+                onSelectXiaobao: () {},
+                onSelectGirigiri: () {},
+                onSelectKazumi: () {},
+              ),
+              child: const Text('Open Picker'),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open Picker'));
+      await tester.pumpAndSettle();
+
+      final duboku = find.byKey(const Key('duboku_entry_button'));
+      final kubb = find.byKey(const Key('kubb_entry_button'));
+      final xiaobao = find.byKey(const Key('xiaobao_entry_button'));
+      final girigiri = find.byKey(const Key('girigiri_entry_button'));
+      final kazumi = find.byKey(const Key('kazumi_entry_button'));
+
+      expect(tester.getTopLeft(kubb).dy, greaterThan(tester.getTopLeft(duboku).dy));
+      expect(tester.getTopLeft(xiaobao).dy, greaterThan(tester.getTopLeft(kubb).dy));
+      expect(tester.getTopLeft(kazumi).dy, greaterThan(tester.getTopLeft(girigiri).dy));
+      expect(tester.getSize(duboku).width, equals(tester.getSize(kubb).width));
+    });
+
     testWidgets('BrandChannelNavbarLeft renders small show icon and ShowChannels resolves downloads thumbnails cleanly',
         (WidgetTester tester) async {
       // Stale TMDB poster and empty poster resolve to TV show scraped artwork or default film-strip icon

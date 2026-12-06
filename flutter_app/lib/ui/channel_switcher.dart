@@ -366,14 +366,15 @@ Future<void> showUnifiedChannelPicker({
                                 (const Key('xifanacg_entry_button'), 'xifanacg', '🍜', '稀飯動漫', 'XifanACG · 新番舊番劇場版', onSelectXifanacg),
                             ];
 
-                            final cols = (DeviceProfile().isTvDevice || mq.size.width >= 600) ? 3 : 2;
+                            final cols = DeviceProfile().isTvDevice ? 3 : 1;
                             List<Widget> buildRows(List<(Key, String, String, String, String, VoidCallback)> portals) {
                               final rows = <Widget>[];
+                              final rowGap = cols == 1 ? AppSpacing.xs : AppSpacing.sm;
                               for (var i = 0; i < portals.length; i += cols) {
                                 final chunk = portals.skip(i).take(cols).toList();
                                 rows.add(
                                   Padding(
-                                    padding: EdgeInsets.only(bottom: i + cols < portals.length ? AppSpacing.sm : 0),
+                                    padding: EdgeInsets.only(bottom: i + cols < portals.length ? rowGap : 0),
                                     child: Row(
                                       children: [
                                         for (var c = 0; c < chunk.length; c++) ...[
