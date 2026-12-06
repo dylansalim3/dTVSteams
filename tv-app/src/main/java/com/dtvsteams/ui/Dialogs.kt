@@ -1159,7 +1159,6 @@ object Dialogs {
                 container.addView(btn)
             }
 
-            addToggle("背景播放 (鎖屏繼續播放音訊)", SettingsManager.backgroundPlay) { SettingsManager.setBackgroundPlay(it) }
             addToggle("播放中保持螢幕常亮", SettingsManager.keepScreenAwake) { SettingsManager.setKeepScreenAwake(it) }
             addToggle("自動連續播放下一段 / 下一集", SettingsManager.autoPlayNext) { SettingsManager.setAutoPlayNext(it) }
             addToggle("播放預先快取 (Pre-cache，減少卡頓)", SettingsManager.precacheEnabled) { SettingsManager.setPrecacheEnabled(it) }

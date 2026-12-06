@@ -577,7 +577,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     // 2. Background Audio Service: start once playback begins and keep active
     // across seeks, buffering, part switches, and transient pauses until player exit or disabled.
     final isInitialized = value?.isInitialized ?? false;
-    final shouldKeepBackgroundService = _settingsManager.backgroundPlay &&
+    final allowBackgroundPlay =
+        !DeviceProfile().isTvDevice && _settingsManager.backgroundPlay;
+    final shouldKeepBackgroundService = allowBackgroundPlay &&
         ((isInitialized && isPlaying) || _playbackBridge.isBackgroundServiceRunning);
 
     if (shouldKeepBackgroundService) {
@@ -604,9 +606,11 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     super.didChangeAppLifecycleState(state);
     if (_isExiting) return;
 
+    final allowBackgroundPlay =
+        !DeviceProfile().isTvDevice && _settingsManager.backgroundPlay;
     if (state == AppLifecycleState.paused || state == AppLifecycleState.hidden) {
-      // If background play is disabled AND not in PiP mode, pause video playback
-      if (!_settingsManager.backgroundPlay && !_pipManager.isInPipMode.value) {
+      // If background play is disabled (or on TV) AND not in PiP mode, pause video playback
+      if (!allowBackgroundPlay && !_pipManager.isInPipMode.value) {
         if (_controller?.value.isPlaying == true) {
           _wasPlayingBeforeLifecyclePause = true;
         }
@@ -615,7 +619,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     } else if (state == AppLifecycleState.resumed) {
       if (_wasPlayingBeforeLifecyclePause) {
         _wasPlayingBeforeLifecyclePause = false;
-        if (!_settingsManager.backgroundPlay) {
+        if (!allowBackgroundPlay) {
           _controller?.play();
         }
       }
@@ -1010,7 +1014,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       try {
         final controller = VideoPlayerController.file(
           fileToPlay,
-          videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
+          videoPlayerOptions: VideoPlayerOptions(
+            allowBackgroundPlayback: !DeviceProfile().isTvDevice,
+          ),
         );
         await controller.initialize();
         if (!mounted || _isExiting) {
@@ -1191,7 +1197,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           if (isXifan && !isMoedotCdn) 'Origin': 'https://next.xifanacg.com',
           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
         },
-        videoPlayerOptions: VideoPlayerOptions(allowBackgroundPlayback: true),
+        videoPlayerOptions: VideoPlayerOptions(
+          allowBackgroundPlayback: !DeviceProfile().isTvDevice,
+        ),
       );
 
       await controller.initialize();
@@ -1855,15 +1863,17 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             clipBehavior: Clip.antiAlias,
                             child: Column(
                               children: [
-                                CompactSwitchTile(
-                                  title: '背景播放 (鎖定螢幕繼續播放音訊)',
-                                  subtitle: '螢幕關閉鎖定或切換應用時，背景繼續播放聲音',
-                                  titleColor: Colors.white,
-                                  subtitleColor: Colors.white60,
-                                  value: _settingsManager.backgroundPlay,
-                                  onChanged: (val) => _settingsManager.setBackgroundPlay(val),
-                                ),
-                                const Divider(color: Colors.white12, height: 1),
+                                if (!DeviceProfile().isTvDevice) ...[
+                                  CompactSwitchTile(
+                                    title: '背景播放 (鎖定螢幕繼續播放音訊)',
+                                    subtitle: '螢幕關閉鎖定或切換應用時，背景繼續播放聲音',
+                                    titleColor: Colors.white,
+                                    subtitleColor: Colors.white60,
+                                    value: _settingsManager.backgroundPlay,
+                                    onChanged: (val) => _settingsManager.setBackgroundPlay(val),
+                                  ),
+                                  const Divider(color: Colors.white12, height: 1),
+                                ],
                                 CompactSwitchTile(
                                   key: const Key('player_settings_auto_pip_switch'),
                                   title: '切換應用自動進入畫中畫 (Auto PiP)',

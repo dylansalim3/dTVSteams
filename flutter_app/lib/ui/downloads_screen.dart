@@ -575,6 +575,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       nunuyyService: widget.nunuyyService,
       huarenokService: widget.huarenokService,
       kkys20Service: widget.kkys20Service,
+      girigiriService: widget.girigiriService,
+      kazumiService: widget.kazumiService,
+      xifanacgService: widget.xifanacgService,
     );
   }
 
@@ -588,6 +591,9 @@ class _DownloadsScreenState extends State<DownloadsScreen> with WidgetsBindingOb
       nunuyyService: widget.nunuyyService,
       huarenokService: widget.huarenokService,
       kkys20Service: widget.kkys20Service,
+      girigiriService: widget.girigiriService,
+      kazumiService: widget.kazumiService,
+      xifanacgService: widget.xifanacgService,
     );
   }
 

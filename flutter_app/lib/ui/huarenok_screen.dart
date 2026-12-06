@@ -613,7 +613,7 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
                           TvFocusableIconButton(
                             key: const Key('huarenok_downloads_nav_btn'),
                             size: btnSize,
-                            tooltip: '華人影院媒體庫（下載 / 收藏 / 紀錄）',
+                            tooltip: '媒體庫（下載 / 收藏 / 紀錄）',
                             icon: Icon(
                               Icons.folder_special,
                               size: 20,
@@ -624,7 +624,6 @@ class _HuarenokScreenState extends State<HuarenokScreen> {
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => DownloadsScreen(
-                                  huarenokOnly: true,
                                   huarenokService: _service,
                                 ),
                               ),
@@ -1566,7 +1565,6 @@ class _HuarenokDetailScreenState extends State<HuarenokDetailScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => DownloadsScreen(
-                  huarenokOnly: true,
                   huarenokService: _service,
                 ),
               ),

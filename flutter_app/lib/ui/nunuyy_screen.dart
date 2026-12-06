@@ -607,7 +607,7 @@ class _NunuyyScreenState extends State<NunuyyScreen> {
                           TvFocusableIconButton(
                             key: const Key('nunuyy_downloads_nav_btn'),
                             size: btnSize,
-                            tooltip: '努努影院媒體庫（下載 / 收藏 / 紀錄）',
+                            tooltip: '媒體庫（下載 / 收藏 / 紀錄）',
                             icon: Icon(
                               Icons.folder_special,
                               size: 20,
@@ -618,7 +618,6 @@ class _NunuyyScreenState extends State<NunuyyScreen> {
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => DownloadsScreen(
-                                  nunuyyOnly: true,
                                   nunuyyService: _service,
                                 ),
                               ),
@@ -1588,7 +1587,6 @@ class _NunuyyDetailScreenState extends State<NunuyyDetailScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => DownloadsScreen(
-                  nunuyyOnly: true,
                   nunuyyService: _service,
                 ),
               ),

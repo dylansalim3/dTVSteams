@@ -4,6 +4,7 @@ import '../services/download_manager.dart';
 import '../services/settings_manager.dart';
 import '../services/sleep_timer_manager.dart';
 import '../services/tv_cast_service.dart';
+import '../services/tv_mode_service.dart';
 import '../services/update_manager.dart';
 import 'app_themes.dart';
 import 'app_tokens.dart';
@@ -391,13 +392,15 @@ class _AboutUpdateSheetState extends State<_AboutUpdateSheet> {
                           clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
-                              CompactSwitchTile(
-                                title: '背景播放 (鎖定螢幕繼續播放音訊)',
-                                subtitle: '螢幕關閉鎖定或切換應用時，背景繼續播放節目聲音',
-                                value: _settingsManager.backgroundPlay,
-                                onChanged: (val) => _settingsManager.setBackgroundPlay(val),
-                              ),
-                              Divider(color: AppColors.borderSubtle, height: 1),
+                              if (!DeviceProfile().isTvDevice) ...[
+                                CompactSwitchTile(
+                                  title: '背景播放 (鎖定螢幕繼續播放音訊)',
+                                  subtitle: '螢幕關閉鎖定或切換應用時，背景繼續播放節目聲音',
+                                  value: _settingsManager.backgroundPlay,
+                                  onChanged: (val) => _settingsManager.setBackgroundPlay(val),
+                                ),
+                                Divider(color: AppColors.borderSubtle, height: 1),
+                              ],
                               CompactSwitchTile(
                                 key: const Key('settings_auto_pip_switch'),
                                 title: '切換應用自動進入畫中畫 (Auto PiP)',

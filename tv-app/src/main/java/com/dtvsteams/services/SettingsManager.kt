@@ -26,8 +26,6 @@ enum class DefaultHomePage(val key: String, val label: String, val emoji: String
 object SettingsManager {
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
 
-    var backgroundPlay: Boolean = true
-        private set
     var keepScreenAwake: Boolean = true
         private set
     var autoPlayNext: Boolean = true
@@ -70,7 +68,6 @@ object SettingsManager {
             settingsFile = file
             if (file.exists()) {
                 val json = JSONObject(file.readText(Charsets.UTF_8))
-                if (json.has("backgroundPlay")) backgroundPlay = json.optBoolean("backgroundPlay", true)
                 if (json.has("keepScreenAwake")) keepScreenAwake = json.optBoolean("keepScreenAwake", true)
                 if (json.has("autoPlayNext")) autoPlayNext = json.optBoolean("autoPlayNext", true)
                 if (json.has("precacheEnabled")) {
@@ -95,13 +92,6 @@ object SettingsManager {
         } finally {
             initialized = true
         }
-    }
-
-    fun setBackgroundPlay(value: Boolean) {
-        if (backgroundPlay == value) return
-        backgroundPlay = value
-        persist()
-        notifyListeners()
     }
 
     fun setKeepScreenAwake(value: Boolean) {
@@ -166,7 +156,6 @@ object SettingsManager {
         val file = settingsFile ?: return
         try {
             val data = JSONObject().apply {
-                put("backgroundPlay", backgroundPlay)
                 put("keepScreenAwake", keepScreenAwake)
                 put("autoPlayNext", autoPlayNext)
                 put("precacheEnabled", precacheEnabled)

@@ -564,9 +564,9 @@ class _GirigiriScreenState extends State<GirigiriScreen> {
                           TvFocusableIconButton(
                             key: const Key('girigiri_downloads_nav_btn'),
                             size: btnSize,
-                            tooltip: '下載管理 / 我的收藏 / 觀看紀錄',
+                            tooltip: '媒體庫（下載 / 收藏 / 紀錄）',
                             icon: Icon(
-                              Icons.folder_outlined,
+                              Icons.folder_special,
                               size: 20,
                               color: (activeCount > 0 || downloadedCount > 0)
                                   ? AppColors.accentForeground
@@ -575,7 +575,6 @@ class _GirigiriScreenState extends State<GirigiriScreen> {
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => DownloadsScreen(
-                                  girigiriOnly: true,
                                   girigiriService: _service,
                                 ),
                               ),
@@ -1547,7 +1546,6 @@ class _GirigiriDetailScreenState extends State<GirigiriDetailScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => DownloadsScreen(
-                  girigiriOnly: true,
                   girigiriService: _service,
                 ),
               ),

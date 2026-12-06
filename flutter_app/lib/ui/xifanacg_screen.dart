@@ -483,9 +483,9 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
                           TvFocusableIconButton(
                             key: const Key('xifanacg_downloads_nav_btn'),
                             size: btnSize,
-                            tooltip: '下載管理 / 我的收藏 / 觀看紀錄',
+                            tooltip: '媒體庫（下載 / 收藏 / 紀錄）',
                             icon: Icon(
-                              Icons.folder_outlined,
+                              Icons.folder_special,
                               size: 20,
                               color: (activeCount > 0 || downloadedCount > 0)
                                   ? AppColors.accentForeground
@@ -494,7 +494,6 @@ class _XifanacgScreenState extends State<XifanacgScreen> {
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => DownloadsScreen(
-                                  xifanacgOnly: true,
                                   xifanacgService: _service,
                                 ),
                               ),

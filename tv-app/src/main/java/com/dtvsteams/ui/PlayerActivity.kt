@@ -1,6 +1,5 @@
 package com.dtvsteams.ui
 
-import android.Manifest
 import android.app.AlertDialog
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
@@ -62,7 +61,6 @@ import com.dtvsteams.core.ImageLoader
 import com.dtvsteams.duboku.DubokuService
 import com.dtvsteams.kazumi.KazumiService
 import com.dtvsteams.kubb.KubbService
-import com.dtvsteams.services.BackgroundAudioService
 import com.dtvsteams.services.DownloadManager
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -191,7 +189,6 @@ class PlayerActivity : AppCompatActivity() {
     private var isAutoAdvancing = false
     private var pendingResumeApplied = false
     private var bufferingStartMs: Long = 0L
-    private var requestedNotifThisSession = false
     private var currentIsLocalPlayback = false
     private var currentCachedPct = 0
     private var pipActionReceiver: BroadcastReceiver? = null
@@ -269,7 +266,6 @@ class PlayerActivity : AppCompatActivity() {
         SleepTimerManager.onExpired = {
             runOnUiThread {
                 exoPlayer?.pause()
-                BackgroundAudioService.stop(this)
                 Toast.makeText(this, "睡眠定時時間到，已暫停播放", Toast.LENGTH_LONG).show()
             }
         }
@@ -1053,7 +1049,6 @@ class PlayerActivity : AppCompatActivity() {
                     bufferingStartMs = 0L
                     stallFallbackHud.visibility = View.GONE
                 }
-                syncBackgroundAudio(isPlaying)
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) updatePipParams()
             }
 
@@ -1533,7 +1528,6 @@ class PlayerActivity : AppCompatActivity() {
         audioBtn.text = if (isAudioOnlyMode) "📺 恢復畫面" else "🎧 聽音頻"
         if (isAudioOnlyMode) {
             hideOsd()
-            syncBackgroundAudio(exoPlayer?.isPlaying == true)
         } else {
             showOsdNow()
         }
@@ -1698,26 +1692,11 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    private fun syncBackgroundAudio(isPlaying: Boolean) {
-        val partLabel = currentPart()?.label ?: "Part ${currentPartIndex + 1}"
-        if (isPlaying && (SettingsManager.backgroundPlay || isAudioOnlyMode)) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !requestedNotifThisSession) {
-                requestedNotifThisSession = true
-                if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 2002)
-                }
-            }
-            BackgroundAudioService.start(this, currentEpisode.title, partLabel)
-        } else if (!isPlaying) {
-            BackgroundAudioService.stop(this)
-        }
-    }
-
     override fun onStop() {
         super.onStop()
         persistCurrentPosition(force = true)
         val inPip = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) isInPictureInPictureMode else false
-        if (!inPip && !SettingsManager.backgroundPlay && !isAudioOnlyMode) {
+        if (!inPip) {
             exoPlayer?.pause()
         }
     }
@@ -1839,7 +1818,6 @@ class PlayerActivity : AppCompatActivity() {
         if (isExiting) return
         isExiting = true
         persistCurrentPosition(force = true)
-        BackgroundAudioService.stop(this)
         releasePlayerOnly(purgePrecache = true)
         finish()
     }
@@ -1866,7 +1844,6 @@ class PlayerActivity : AppCompatActivity() {
         SleepTimerManager.onExpired = null
         FavoritesManager.removeListener(favoritesListener)
         DownloadManager.removeListener(downloadsListener)
-        BackgroundAudioService.stop(this)
         releasePlayerOnly(purgePrecache = true)
         super.onDestroy()
     }

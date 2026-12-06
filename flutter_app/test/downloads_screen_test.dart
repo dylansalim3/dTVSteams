@@ -1551,5 +1551,30 @@ void main() {
       expect(find.text('下載分段管理'), findsOneWidget);
       expect(find.textContaining('一鍵下載全集'), findsNothing);
     });
+
+    test('All 9 VOD portal screens open unified DownloadsScreen without single-source scoping', () {
+      const portalFiles = [
+        'lib/ui/duboku_screen.dart',
+        'lib/ui/kubb_screen.dart',
+        'lib/ui/xiaobao_screen.dart',
+        'lib/ui/nunuyy_screen.dart',
+        'lib/ui/huarenok_screen.dart',
+        'lib/ui/kkys20_screen.dart',
+        'lib/ui/girigiri_screen.dart',
+        'lib/ui/kazumi_screen.dart',
+        'lib/ui/xifanacg_screen.dart',
+      ];
+      final scopedFlagRegex = RegExp(
+        r'\b(dubokuOnly|kubbOnly|xiaobaoOnly|nunuyyOnly|huarenokOnly|kkys20Only|girigiriOnly|kazumiOnly|xifanacgOnly)\s*:\s*true',
+      );
+      for (final path in portalFiles) {
+        final content = File(path).readAsStringSync();
+        expect(
+          scopedFlagRegex.hasMatch(content),
+          isFalse,
+          reason: '$path must open unified DownloadsScreen across all sources',
+        );
+      }
+    });
   });
 }

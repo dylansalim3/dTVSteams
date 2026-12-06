@@ -590,7 +590,7 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
                           TvFocusableIconButton(
                             key: const Key('kkys20_downloads_nav_btn'),
                             size: btnSize,
-                            tooltip: '可可影視媒體庫（下載 / 收藏 / 紀錄）',
+                            tooltip: '媒體庫（下載 / 收藏 / 紀錄）',
                             icon: Icon(
                               Icons.folder_special,
                               size: 20,
@@ -601,7 +601,6 @@ class _Kkys20ScreenState extends State<Kkys20Screen> {
                             onPressed: () => Navigator.of(context).push(
                               MaterialPageRoute(
                                 builder: (_) => DownloadsScreen(
-                                  kkys20Only: true,
                                   kkys20Service: _service,
                                 ),
                               ),
@@ -1571,7 +1570,6 @@ class _Kkys20DetailScreenState extends State<Kkys20DetailScreen> {
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
                 builder: (_) => DownloadsScreen(
-                  kkys20Only: true,
                   kkys20Service: _service,
                 ),
               ),

@@ -662,4 +662,23 @@ class ParityFeaturesTest {
             com.dtvsteams.kazumi.KazumiService.detailUrl("xifan_3476")
         )
     }
+
+    @Test
+    fun tvApp_disablesAndRemovesBackgroundPlayService() {
+        val manifest = java.io.File("src/main/AndroidManifest.xml").let {
+            if (it.exists()) it else java.io.File("tv-app/src/main/AndroidManifest.xml")
+        }.readText(Charsets.UTF_8)
+        assertFalse(manifest.contains("BackgroundAudioService"))
+        assertFalse(manifest.contains("FOREGROUND_SERVICE_MEDIA_PLAYBACK"))
+
+        val hasBackgroundAudioClass = runCatching {
+            Class.forName("com.dtvsteams.services.BackgroundAudioService")
+        }.isSuccess
+        assertFalse(hasBackgroundAudioClass)
+
+        val settingsHasBackgroundPlay = com.dtvsteams.services.SettingsManager::class.java
+            .declaredFields
+            .any { it.name == "backgroundPlay" }
+        assertFalse(settingsHasBackgroundPlay)
+    }
 }

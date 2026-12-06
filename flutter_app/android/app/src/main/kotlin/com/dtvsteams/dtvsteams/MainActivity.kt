@@ -279,6 +279,15 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "startBackgroundPlay" -> {
+                    if (isAndroidTvDevice()) {
+                        BackgroundAudioService.pendingStop = true
+                        if (BackgroundAudioService.isRunning && BackgroundAudioService.pendingStarts.get() <= 0) {
+                            BackgroundAudioService.pendingStop = false
+                            stopService(Intent(this, BackgroundAudioService::class.java))
+                        }
+                        result.success(false)
+                        return@setMethodCallHandler
+                    }
                     val title = call.argument<String>("title") ?: "dTV 影音播放"
                     val part = call.argument<String>("part") ?: "背景播放中"
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: true
@@ -437,12 +446,7 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "isAndroidTv" -> {
-                    val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
-                    val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
-                    val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
-                    val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
-                    val isTvFlavor = packageName.endsWith(".tv")
-                    result.success(isTvFlavor || isTvMode || (hasLeanback && !hasTouch))
+                    result.success(isAndroidTvDevice())
                 }
                 else -> result.notImplemented()
             }
@@ -1045,6 +1049,15 @@ class MainActivity : FlutterActivity() {
             networkCallback?.let { cm?.unregisterNetworkCallback(it) }
         } catch (_: Exception) {}
         networkCallback = null
+    }
+
+    private fun isAndroidTvDevice(): Boolean {
+        val uiModeManager = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTvMode = uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+        val hasLeanback = packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+        val hasTouch = packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN)
+        val isTvFlavor = packageName.endsWith(".tv")
+        return isTvFlavor || isTvMode || (hasLeanback && !hasTouch)
     }
 
     override fun onDestroy() {

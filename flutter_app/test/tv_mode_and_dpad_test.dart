@@ -6,8 +6,11 @@ import 'package:video_player/video_player.dart';
 import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/catalog/show_channel.dart';
 import 'package:dtvsteams/main.dart';
+import 'package:dtvsteams/services/playback_bridge.dart';
+import 'package:dtvsteams/services/settings_manager.dart';
 import 'package:dtvsteams/services/tv_mode_service.dart';
 import 'package:dtvsteams/services/update_manager.dart';
+import 'package:dtvsteams/ui/about_update_dialog.dart';
 import 'package:dtvsteams/ui/channel_switcher.dart';
 import 'package:dtvsteams/ui/media_library_row.dart';
 import 'package:dtvsteams/ui/player_screen.dart';
@@ -448,5 +451,111 @@ void main() {
 
     expect(popped, isTrue);
     expect(find.byType(NativePlayerScreen), findsNothing);
+  });
+
+  testWidgets('TV mode removes background play UI from Settings/Player and pauses playback when backgrounded',
+      (tester) async {
+    DeviceProfile().setTvOverrideForTest(true);
+    SettingsManager().resetForTesting(backgroundPlay: true);
+    PlaybackBridge().resetForTesting();
+    addTearDown(() {
+      DeviceProfile().setTvOverrideForTest(null);
+      SettingsManager().resetForTesting(backgroundPlay: true);
+      PlaybackBridge().resetForTesting();
+    });
+
+    final playbackCalls = <MethodCall>[];
+    const playbackChannel = MethodChannel('com.dtvsteams.dtvsteams/playback');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(playbackChannel, (call) async {
+      playbackCalls.add(call);
+      return true;
+    });
+    const pipChannel = MethodChannel('com.dtvsteams.dtvsteams/pip');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(pipChannel, (call) async {
+      if (call.method == 'isPipSupported') return false;
+      return true;
+    });
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(playbackChannel, null);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pipChannel, null);
+    });
+
+    final fakeController = _FakeTvVideoPlayerController();
+    fakeController.value = fakeController.value.copyWith(isPlaying: true);
+    addTearDown(fakeController.dispose);
+
+    final testEp = CatalogEpisode(
+      id: 'https://example.com/tv_no_bg',
+      title: 'TV 禁止背景播放測試',
+      date: '2026-12-06',
+      url: 'https://example.com/tv_no_bg',
+      parts: [
+        CatalogPart(
+          label: 'Part 1',
+          url: 'https://example.com/part1',
+          streamUrl: 'https://example.com/stream.m3u8',
+        ),
+      ],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Builder(
+            builder: (ctx) => Column(
+              children: [
+                ElevatedButton(
+                  onPressed: () => AboutUpdateDialog.show(ctx, UpdateManager()),
+                  child: const Text('Open TV Settings'),
+                ),
+                ElevatedButton(
+                  onPressed: () => Navigator.of(ctx).push(
+                    MaterialPageRoute(
+                      builder: (_) => NativePlayerScreen(
+                        episode: testEp,
+                        testController: fakeController,
+                      ),
+                    ),
+                  ),
+                  child: const Text('Open TV Player'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // Settings dialog in TV mode must not show the background play switch
+    await tester.tap(find.text('Open TV Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('背景播放 (鎖定螢幕繼續播放音訊)'), findsNothing);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // Player in TV mode must not start BackgroundAudioService or hide setting under player settings
+    await tester.tap(find.text('Open TV Player'));
+    await tester.pumpAndSettle();
+
+    expect(playbackCalls.any((c) => c.method == 'startBackgroundPlay'), isFalse);
+
+    // Open in-player settings sheet -> background play switch is absent
+    await tester.tap(find.byIcon(Icons.tune));
+    await tester.pumpAndSettle();
+    expect(find.text('背景播放 (鎖定螢幕繼續播放音訊)'), findsNothing);
+
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+
+    // Lifecycle pause -> player pauses immediately in TV mode even if SettingsManager.backgroundPlay was true
+    expect(fakeController.value.isPlaying, isTrue);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    expect(fakeController.value.isPlaying, isFalse);
   });
 }
