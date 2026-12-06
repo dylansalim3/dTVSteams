@@ -404,11 +404,21 @@ export function resolveTvCastRelayEndpoint(): string {
   return `${TV_CAST_DEFAULT_ORIGIN}/api/tv-cast`;
 }
 
+export interface TvReceiverTabProps {
+  pairCode: string;
+  isListening: boolean;
+  isRotating?: boolean;
+  onEnsureListening?: () => void;
+  onToggleListening: () => void;
+  onRotateCode: () => void;
+}
+
 export interface SendToTvModalProps {
   open: boolean;
   onClose: () => void;
   payload: SendToTvPayload | null;
   onNotice?: (message: string) => void;
+  receiverProps?: TvReceiverTabProps;
 }
 
 export const SendToTvModal: React.FC<SendToTvModalProps> = ({
@@ -416,7 +426,9 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
   onClose,
   payload,
   onNotice,
+  receiverProps,
 }) => {
+  const [activeTab, setActiveTab] = useState<"cast" | "receive">("cast");
   const [pairCodeInput, setPairCodeInput] = useState("");
   const [pairSending, setPairSending] = useState(false);
   const [tvInput, setTvInput] = useState("");
@@ -428,6 +440,9 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
 
   useEffect(() => {
     if (!open) return;
+    setActiveTab(
+      !payload && receiverProps && detectIsTizenRuntime() ? "receive" : "cast",
+    );
     setCopied(false);
     setSending(false);
     setPairSending(false);
@@ -675,6 +690,58 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
 
         <Divider />
 
+        {!payload && receiverProps ? (
+          <div
+            role="tablist"
+            aria-label="投放與接收模式"
+            className="grid grid-cols-2 gap-1.5 rounded-2xl border border-separator-border bg-background-primary-default p-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "cast"}
+              onClick={() => setActiveTab("cast")}
+              className={cx(
+                "cursor-pointer rounded-xl px-3 py-1.5 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                activeTab === "cast"
+                  ? "bg-accent-500 text-[var(--color-text-on-accent)]"
+                  : "text-text-secondary hover:text-text-primary",
+              )}
+            >
+              投放到電視
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "receive"}
+              onClick={() => {
+                setActiveTab("receive");
+                receiverProps.onEnsureListening?.();
+              }}
+              className={cx(
+                "cursor-pointer rounded-xl px-3 py-1.5 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                activeTab === "receive"
+                  ? "bg-accent-500 text-[var(--color-text-on-accent)]"
+                  : "text-text-secondary hover:text-text-primary",
+              )}
+            >
+              此裝置接收 (Samsung / 電視)
+            </button>
+          </div>
+        ) : null}
+
+        {!payload && receiverProps && activeTab === "receive" ? (
+          <div className="flex flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
+            <TvPairReceiverPanel
+              pairCode={receiverProps.pairCode}
+              isListening={receiverProps.isListening}
+              isRotating={receiverProps.isRotating}
+              onToggleListening={receiverProps.onToggleListening}
+              onRotateCode={receiverProps.onRotateCode}
+              onClose={onClose}
+            />
+          </div>
+        ) : (
         <div className="flex flex-1 flex-col gap-3 overflow-y-auto pe-0.5">
           {activeSession ? (
             <div className="flex flex-col gap-2.5 rounded-2xl border border-accent-500/40 bg-accent-500/10 p-3.5">
@@ -902,8 +969,97 @@ export const SendToTvModal: React.FC<SendToTvModalProps> = ({
             </p>
           ) : null}
         </div>
+        )}
       </div>
     </dialog>
+  );
+};
+
+interface TvPairReceiverPanelProps {
+  pairCode: string;
+  isListening: boolean;
+  isRotating?: boolean;
+  onToggleListening: () => void;
+  onRotateCode: () => void;
+  onClose: () => void;
+}
+
+const TvPairReceiverPanel: React.FC<TvPairReceiverPanelProps> = ({
+  pairCode,
+  isListening,
+  isRotating = false,
+  onToggleListening,
+  onRotateCode,
+  onClose,
+}) => {
+  const pairBindUrl = pairCode
+    ? `${TV_CAST_DEFAULT_ORIGIN}/?cast_code=${encodeURIComponent(pairCode)}`
+    : TV_CAST_DEFAULT_ORIGIN;
+
+  return (
+    <>
+      <div className="flex flex-col items-center gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-4 text-center">
+        <span className="text-caption-1-semibold text-text-secondary">
+          本電視配對碼
+        </span>
+        <div className="flex items-center gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default px-5 py-2.5">
+          <bdi
+            dir="ltr"
+            className="font-mono text-title-1-medium tracking-[0.22em] tabular-nums text-text-primary"
+          >
+            {pairCode || "------"}
+          </bdi>
+        </div>
+        {pairCode ? (
+          <div className="flex flex-col items-center gap-1.5 pt-1">
+            <ShareQrCode value={pairBindUrl} />
+            <span className="inline-flex items-center gap-1 text-caption-1-regular text-text-tertiary">
+              <RiQrCodeLine className="size-3.5" aria-hidden="true" />
+              <span>用手機掃描自動綁定此電視配對碼</span>
+            </span>
+          </div>
+        ) : null}
+      </div>
+
+      <div className="flex items-center justify-between gap-2 rounded-2xl border border-separator-border bg-background-primary-default px-3.5 py-2.5">
+        <div className="min-w-0">
+          <div className="text-body-2-medium text-text-primary">背景接收手機推播</div>
+          <div className="text-caption-1-regular text-text-secondary">
+            開啟後可隨時接收手機 App 或網頁端傳送的劇集並自動播放
+          </div>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isListening}
+          aria-label="切換背景接收手機推播"
+          onClick={onToggleListening}
+          className={cx(
+            "shrink-0 cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+            isListening
+              ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+              : "border-separator-border bg-background-secondary-default text-text-secondary",
+          )}
+        >
+          {isListening ? "已開啟" : "已關閉"}
+        </button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+        <Button
+          variant="secondary"
+          size="small"
+          leadingIcon={RiRefreshLine}
+          disabled={isRotating}
+          onClick={onRotateCode}
+        >
+          {isRotating ? "產生中..." : "換新配對碼"}
+        </Button>
+        <Button variant="primary" size="small" onClick={onClose}>
+          完成
+        </Button>
+      </div>
+    </>
   );
 };
 
@@ -937,10 +1093,6 @@ export const TvPairReceiverModal: React.FC<TvPairReceiverModalProps> = ({
 
   if (!open) return null;
 
-  const pairBindUrl = pairCode
-    ? `${TV_CAST_DEFAULT_ORIGIN}/?cast_code=${encodeURIComponent(pairCode)}`
-    : TV_CAST_DEFAULT_ORIGIN;
-
   return (
     <dialog
       open
@@ -972,67 +1124,14 @@ export const TvPairReceiverModal: React.FC<TvPairReceiverModalProps> = ({
 
         <Divider />
 
-        <div className="flex flex-col items-center gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-4 text-center">
-          <span className="text-caption-1-semibold text-text-secondary">
-            本電視配對碼
-          </span>
-          <div className="flex items-center gap-2 rounded-2xl border border-border-button-default bg-background-secondary-default px-5 py-2.5">
-            <bdi
-              dir="ltr"
-              className="font-mono text-title-1-medium tracking-[0.22em] tabular-nums text-text-primary"
-            >
-              {pairCode || "------"}
-            </bdi>
-          </div>
-          {pairCode ? (
-            <div className="flex flex-col items-center gap-1.5 pt-1">
-              <ShareQrCode value={pairBindUrl} />
-              <span className="inline-flex items-center gap-1 text-caption-1-regular text-text-tertiary">
-                <RiQrCodeLine className="size-3.5" aria-hidden="true" />
-                <span>用手機掃描自動綁定此電視配對碼</span>
-              </span>
-            </div>
-          ) : null}
-        </div>
-
-        <div className="flex items-center justify-between gap-2 rounded-2xl border border-separator-border bg-background-primary-default px-3.5 py-2.5">
-          <div className="min-w-0">
-            <div className="text-body-2-medium text-text-primary">背景接收手機推播</div>
-            <div className="text-caption-1-regular text-text-secondary">
-              開啟後可隨時接收手機 App 或網頁端傳送的劇集並自動播放
-            </div>
-          </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={isListening}
-            aria-label="切換背景接收手機推播"
-            onClick={onToggleListening}
-            className={cx(
-              "shrink-0 cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
-              isListening
-                ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
-                : "border-separator-border bg-background-secondary-default text-text-secondary",
-            )}
-          >
-            {isListening ? "已開啟" : "已關閉"}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          <Button
-            variant="secondary"
-            size="small"
-            leadingIcon={RiRefreshLine}
-            disabled={isRotating}
-            onClick={onRotateCode}
-          >
-            {isRotating ? "產生中..." : "換新配對碼"}
-          </Button>
-          <Button variant="primary" size="small" onClick={onClose}>
-            完成
-          </Button>
-        </div>
+        <TvPairReceiverPanel
+          pairCode={pairCode}
+          isListening={isListening}
+          isRotating={isRotating}
+          onToggleListening={onToggleListening}
+          onRotateCode={onRotateCode}
+          onClose={onClose}
+        />
       </div>
     </dialog>
   );

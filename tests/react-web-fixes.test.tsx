@@ -774,12 +774,30 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
       expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
     });
 
-    // Click Web header button to navigate to separate Download & Setup page
-    fireEvent.click(
-      screen.getByRole("button", {
-        name: /安裝 App 與各平台下載教學/,
-      }),
-    );
+    // Web top header moves Cast and Install App into Settings
+    expect(screen.queryByRole("button", { name: /投放到電視/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /安裝 App|下載 App/ })).toBeNull();
+
+    // Open Settings -> verify Cast opens unified modal with both tabs
+    fireEvent.click(screen.getByRole("button", { name: "偏好設定與主題" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /投放到電視 \/ 電視配對 \(Cast\)/ })).toBeTruthy();
+      expect(screen.getByRole("button", { name: "安裝 / 下載 App" })).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /投放到電視 \/ 電視配對 \(Cast\)/ }));
+    await waitFor(() => {
+      expect(screen.getByRole("tab", { name: "投放到電視" })).toBeTruthy();
+      expect(screen.getByRole("tab", { name: "此裝置接收 (Samsung / 電視)" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "關閉傳送到電視視窗" }));
+
+    // Re-open Settings -> click Install App button to navigate to /apps
+    fireEvent.click(screen.getByRole("button", { name: "偏好設定與主題" }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "安裝 / 下載 App" })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole("button", { name: "安裝 / 下載 App" }));
 
     await waitFor(() => {
       expect(screen.getByText("下載 dTVSteams 到您的裝置")).toBeTruthy();
@@ -2112,6 +2130,78 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     fireEvent.click(screen.getByRole("button", { name: "今日更新" }));
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: "進階篩選" })).toBeNull();
+    });
+  });
+
+  it("allows toggling top nav light/dark and refresh buttons in Settings while keeping both functions inside Settings", async () => {
+    let episodeFetchCount = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/api/episodes") || url.includes("catalog.json")) {
+          episodeFetchCount += 1;
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              episodes: [
+                {
+                  ...LIVE_EPISODES[0],
+                  title: episodeFetchCount > 1 ? "2026-11-22 台北 最新特輯 (已更新)" : LIVE_EPISODES[0].title,
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ ok: true, episodes: LIVE_EPISODES }), { status: 200 });
+      }),
+    );
+
+    render(<App />);
+    await waitFor(() => {
+      expect(screen.getAllByText(/2026-11-22 台北 最新特輯/).length).toBeGreaterThanOrEqual(1);
+    });
+
+    // Initially both buttons are shown in top nav on Web
+    expect(screen.getByRole("button", { name: "切換為淺色模式" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "刷新集數清單" })).toBeTruthy();
+
+    // Open Settings and disable both top nav visibility switches
+    fireEvent.click(screen.getByRole("button", { name: "偏好設定與主題" }));
+    const brightnessHeaderSwitch = await screen.findByRole("switch", {
+      name: "在頂部導覽列顯示深淺模式切換",
+    });
+    const refreshHeaderSwitch = screen.getByRole("switch", {
+      name: "在頂部導覽列顯示刷新按鈕",
+    });
+    expect(brightnessHeaderSwitch.getAttribute("aria-checked")).toBe("true");
+    expect(refreshHeaderSwitch.getAttribute("aria-checked")).toBe("true");
+
+    fireEvent.click(brightnessHeaderSwitch);
+    fireEvent.click(refreshHeaderSwitch);
+
+    expect(brightnessHeaderSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(refreshHeaderSwitch.getAttribute("aria-checked")).toBe("false");
+    expect(readWebSettings().showHeaderBrightness).toBe(false);
+    expect(readWebSettings().showHeaderRefresh).toBe(false);
+
+    // Light/Dark switch function still works directly inside Settings
+    fireEvent.click(screen.getByRole("button", { name: "淺色" }));
+    expect(readWebSettings().brightness).toBe("light");
+
+    // Top nav buttons should now be hidden
+    expect(screen.queryByRole("button", { name: "切換為深色模式" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "切換為淺色模式" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "刷新集數清單" })).toBeNull();
+
+    // Refresh function inside Settings closes modal and refreshes list
+    const beforeRefreshCount = episodeFetchCount;
+    fireEvent.click(screen.getByRole("button", { name: "立即刷新" }));
+
+    await waitFor(() => {
+      expect(episodeFetchCount).toBeGreaterThan(beforeRefreshCount);
+      expect(screen.getAllByText(/\(已更新\)/).length).toBeGreaterThanOrEqual(1);
     });
   });
 });

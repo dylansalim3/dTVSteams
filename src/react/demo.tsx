@@ -905,17 +905,16 @@ function AppRouterInner() {
     }
   };
 
-  /**
-   * Header "安裝 App" action: always opens the download & setup page, which
-   * detects the visitor's device and shows the matching install route
-   * (one-tap PWA, iOS Share sheet steps, APK or desktop installer).
-   */
-  const handleDownloadAppAction = () => {
-    openDownloadCenterPage();
-  };
-
   const closeDownloadCenterPage = () => {
     navigate(stateBgUrl || lastBrowseRouteRef.current || defaultHomeToPath(webSettings.defaultHomePage));
+  };
+
+  const handleRefreshCatalog = () => {
+    if (activePortal !== "tv") {
+      setPortalRefreshSignal((n) => n + 1);
+      return;
+    }
+    void loadChannelPage(currentChannel, currentPage, { forceRefresh: true });
   };
 
   const loadChannelPage = async (
@@ -2220,20 +2219,16 @@ function AppRouterInner() {
                 ) : null}
               </div>
 
-              <IconButton
-                size="small"
-                icon={RiRefreshLine}
-                aria-label="刷新集數清單"
-                title="刷新清單"
-                disabled={activePortal === "tv" && isLoadingPage}
-                onClick={() => {
-                  if (activePortal !== "tv") {
-                    setPortalRefreshSignal((n) => n + 1);
-                    return;
-                  }
-                  void loadChannelPage(currentChannel, currentPage, { forceRefresh: true });
-                }}
-              />
+              {desktopRuntime || webSettings.showHeaderRefresh !== false ? (
+                <IconButton
+                  size="small"
+                  icon={RiRefreshLine}
+                  aria-label="刷新集數清單"
+                  title="刷新清單"
+                  disabled={activePortal === "tv" && isLoadingPage}
+                  onClick={handleRefreshCatalog}
+                />
+              ) : null}
 
               <IconButton
                 size="small"
@@ -2246,84 +2241,46 @@ function AppRouterInner() {
                 title={
                   desktopRuntime && startupUpdatePrompt?.hasUpdate
                     ? `發現新版本 v${startupUpdatePrompt.latestVersion} · 點擊開啟設定與更新`
-                    : "預設首頁與主題設定"
+                    : desktopRuntime
+                      ? "預設首頁與主題設定"
+                      : "設定、投放電視、安裝 App 與主題"
                 }
                 onClick={openSettingsPage}
               />
 
-              <IconButton
-                size="small"
-                icon={RiCastLine}
-                aria-label={
-                  activeCastSession
-                    ? `已連線至 ${activeCastSession.label}（點擊管理或中斷投放）`
-                    : "投放到電視"
-                }
-                title={
-                  activeCastSession
-                    ? `已連線至 ${activeCastSession.label}`
-                    : "投放到電視 (Cast)"
-                }
-                className={
-                  activeCastSession
-                    ? "text-[var(--color-accent-foreground)]"
-                    : undefined
-                }
-                onClick={() => setIsCastConnectModalOpen(true)}
-              />
-
-              {!desktopRuntime ? (
-                <>
-                  <IconButton
-                    size="small"
-                    icon={RiTv2Line}
-                    aria-label="電視配對接收 (Samsung / 網頁電視)"
-                    title={
-                      isCloudReceiverEnabled && ownPairCode
-                        ? `電視配對中 (${ownPairCode})`
-                        : "電視配對接收 (Samsung / 網頁電視)"
-                    }
-                    onClick={() => {
-                      setIsCloudReceiverEnabled(true);
-                      try {
-                        window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
-                      } catch {
-                        // Ignore storage errors.
-                      }
-                      setIsTvPairModalOpen(true);
-                    }}
-                  />
-                  {isDesktop ? (
-                    <Button
-                      variant="secondary"
-                      size="small"
-                      leadingIcon={RiDownloadCloud2Line}
-                      aria-label="安裝 App 與各平台下載教學"
-                      onClick={handleDownloadAppAction}
-                    >
-                      {pwa.isStandalone ? "下載 App" : "安裝 App"}
-                    </Button>
-                  ) : (
-                    <IconButton
-                      size="small"
-                      icon={RiDownloadCloud2Line}
-                      aria-label="安裝 App 與各平台下載教學"
-                      title="安裝網頁 App 或下載各平台版本"
-                      onClick={handleDownloadAppAction}
-                    />
-                  )}
-                  <IconButton
-                    size="small"
-                    icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
-                    aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                    title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
-                    onClick={() =>
-                      updateWebSettings({
-                        brightness: webSettings.brightness === "dark" ? "light" : "dark",
-                      })
-                    }
-                  />
-                </>
+              {desktopRuntime ? (
+                <IconButton
+                  size="small"
+                  icon={RiCastLine}
+                  aria-label={
+                    activeCastSession
+                      ? `已連線至 ${activeCastSession.label}（點擊管理投放）`
+                      : "投放到電視 (Cast)"
+                  }
+                  title={
+                    activeCastSession
+                      ? `已連線至 ${activeCastSession.label}`
+                      : "投放到電視 (Cast)"
+                  }
+                  className={
+                    activeCastSession
+                      ? "text-[var(--color-accent-foreground)]"
+                      : undefined
+                  }
+                  onClick={() => setIsCastConnectModalOpen(true)}
+                />
+              ) : webSettings.showHeaderBrightness !== false ? (
+                <IconButton
+                  size="small"
+                  icon={webSettings.brightness === "dark" ? RiSunLine : RiMoonLine}
+                  aria-label={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                  title={webSettings.brightness === "dark" ? "切換為淺色模式" : "切換為深色模式"}
+                  onClick={() =>
+                    updateWebSettings({
+                      brightness: webSettings.brightness === "dark" ? "light" : "dark",
+                    })
+                  }
+                />
               ) : null}
             </div>
           </div>
@@ -3832,18 +3789,28 @@ function AppRouterInner() {
           sleepTimerMode={sleepTimerMode}
           sleepRemainingSeconds={sleepRemainingSeconds}
           onOpenSleepTimer={() => setIsSleepTimerModalOpen(true)}
+          onRefreshCatalog={handleRefreshCatalog}
+          isRefreshingCatalog={activePortal === "tv" && isLoadingPage}
           onOpenDownloadCenter={openDownloadCenterPage}
+          activeCastSessionLabel={activeCastSession?.label}
+          onOpenCastConnect={
+            !desktopRuntime ? () => setIsCastConnectModalOpen(true) : undefined
+          }
           tvPairCode={ownPairCode}
           isTvCloudReceiverListening={isCloudReceiverEnabled}
-          onOpenTvPairReceiver={() => {
-            setIsCloudReceiverEnabled(true);
-            try {
-              window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
-            } catch {
-              // Ignore storage errors.
-            }
-            setIsTvPairModalOpen(true);
-          }}
+          onOpenTvPairReceiver={
+            desktopRuntime
+              ? () => {
+                  setIsCloudReceiverEnabled(true);
+                  try {
+                    window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
+                  } catch {
+                    // Ignore storage errors.
+                  }
+                  setIsTvPairModalOpen(true);
+                }
+              : undefined
+          }
         />
 
         <ShareLinkModal
@@ -3863,6 +3830,35 @@ function AppRouterInner() {
           }}
           payload={sendToTvTarget}
           onNotice={setStatusMessage}
+          receiverProps={
+            !desktopRuntime
+              ? {
+                  pairCode: ownPairCode,
+                  isListening: isCloudReceiverEnabled,
+                  isRotating: isRotatingPairCode,
+                  onEnsureListening: () => {
+                    setIsCloudReceiverEnabled(true);
+                    try {
+                      window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, "1");
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                  },
+                  onToggleListening: () => {
+                    const next = !isCloudReceiverEnabled;
+                    setIsCloudReceiverEnabled(next);
+                    try {
+                      window.localStorage.setItem(TV_CLOUD_RECEIVER_ENABLED_KEY, next ? "1" : "0");
+                    } catch {
+                      // Ignore storage errors.
+                    }
+                  },
+                  onRotateCode: () => {
+                    void registerCloudPairCode("");
+                  },
+                }
+              : undefined
+          }
         />
 
         <MiniCastBar

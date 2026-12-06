@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import {
   RiAlarmLine,
   RiArrowRightSLine,
+  RiCastLine,
   RiCheckLine,
   RiDownloadCloud2Line,
   RiEqualizerLine,
@@ -58,7 +59,11 @@ export interface DesktopSettingsModalProps {
   sleepTimerMode?: SleepTimerMode;
   sleepRemainingSeconds?: number;
   onOpenSleepTimer?: () => void;
+  onRefreshCatalog?: () => void;
+  isRefreshingCatalog?: boolean;
   onOpenDownloadCenter?: () => void;
+  onOpenCastConnect?: () => void;
+  activeCastSessionLabel?: string;
   onOpenTvPairReceiver?: () => void;
   tvPairCode?: string;
   isTvCloudReceiverListening?: boolean;
@@ -77,7 +82,11 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
   sleepTimerMode = "off",
   sleepRemainingSeconds = 0,
   onOpenSleepTimer,
+  onRefreshCatalog,
+  isRefreshingCatalog = false,
   onOpenDownloadCenter,
+  onOpenCastConnect,
+  activeCastSessionLabel,
   onOpenTvPairReceiver,
   tvPairCode = "",
   isTvCloudReceiverListening = false,
@@ -166,6 +175,16 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
     }
   };
 
+  const handleToggleShowHeaderBrightness = () => {
+    const next = !(webSettings.showHeaderBrightness ?? true);
+    onUpdateWebSettings({ showHeaderBrightness: next });
+  };
+
+  const handleToggleShowHeaderRefresh = () => {
+    const next = !(webSettings.showHeaderRefresh ?? true);
+    onUpdateWebSettings({ showHeaderRefresh: next });
+  };
+
   const handleChangeFolder = async () => {
     try {
       const updated = await desktopPickDownloadDir();
@@ -203,7 +222,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
     <dialog
       open
       aria-modal="true"
-      aria-label="桌面版設定與主題"
+      aria-label={isDesktopRuntime ? "桌面版設定與主題" : "偏好設定與主題"}
       className="fixed inset-0 z-50 m-0 flex size-full max-h-none max-w-none items-end justify-center border-0 bg-black/75 p-3 backdrop-blur-xs sm:items-center"
       onClick={onClose}
     >
@@ -264,6 +283,88 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                 </button>
               </div>
             </div>
+
+            {!isDesktopRuntime ? (
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <div>
+                  <div className="text-caption-1-medium text-text-primary">
+                    在頂部導覽列顯示深淺模式切換
+                  </div>
+                  <div className="text-caption-1-regular text-text-secondary">
+                    關閉後仍可隨時於此設定內切換淺色或深色外觀
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={webSettings.showHeaderBrightness ?? true}
+                  aria-label="在頂部導覽列顯示深淺模式切換"
+                  onClick={handleToggleShowHeaderBrightness}
+                  className={cx(
+                    "shrink-0 cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                    (webSettings.showHeaderBrightness ?? true)
+                      ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                      : "border-separator-border bg-background-secondary-default text-text-secondary",
+                  )}
+                >
+                  {(webSettings.showHeaderBrightness ?? true) ? "顯示" : "隱藏"}
+                </button>
+              </div>
+            ) : null}
+
+            {onRefreshCatalog ? (
+              <>
+                <Divider />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-body-2-medium text-text-primary">刷新清單</div>
+                    <div className="text-caption-1-regular text-text-secondary">
+                      立即重新載入目前頻道或影視庫最新清單
+                    </div>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    size="small"
+                    leadingIcon={RiRefreshLine}
+                    disabled={isRefreshingCatalog}
+                    onClick={() => {
+                      onClose();
+                      onRefreshCatalog();
+                    }}
+                  >
+                    {isRefreshingCatalog ? "更新中..." : "立即刷新"}
+                  </Button>
+                </div>
+
+                {!isDesktopRuntime ? (
+                  <div className="flex items-center justify-between gap-2 pt-0.5">
+                    <div>
+                      <div className="text-caption-1-medium text-text-primary">
+                        在頂部導覽列顯示刷新按鈕
+                      </div>
+                      <div className="text-caption-1-regular text-text-secondary">
+                        關閉後仍可隨時於此設定內點擊「立即刷新」
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={webSettings.showHeaderRefresh ?? true}
+                      aria-label="在頂部導覽列顯示刷新按鈕"
+                      onClick={handleToggleShowHeaderRefresh}
+                      className={cx(
+                        "shrink-0 cursor-pointer rounded-full border px-3 py-1 text-caption-1-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring",
+                        (webSettings.showHeaderRefresh ?? true)
+                          ? "border-accent-500 bg-accent-500 text-[var(--color-text-on-accent)]"
+                          : "border-separator-border bg-background-secondary-default text-text-secondary",
+                      )}
+                    >
+                      {(webSettings.showHeaderRefresh ?? true) ? "顯示" : "隱藏"}
+                    </button>
+                  </div>
+                ) : null}
+              </>
+            ) : null}
 
             <Divider />
 
@@ -422,7 +523,44 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               </>
             ) : null}
 
-            {onOpenTvPairReceiver ? (
+            {onOpenCastConnect ? (
+              <>
+                <Divider />
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenCastConnect();
+                  }}
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-start transition-colors hover:bg-background-secondary-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <RiCastLine
+                      className={cx(
+                        "size-4.5",
+                        activeCastSessionLabel || isTvCloudReceiverListening
+                          ? "text-[var(--color-accent-foreground)]"
+                          : "text-text-secondary",
+                      )}
+                      aria-hidden="true"
+                    />
+                    <div>
+                      <div className="text-body-2-medium text-text-primary">
+                        投放到電視 / 電視配對 (Cast)
+                      </div>
+                      <div className="text-caption-1-regular tabular-nums text-text-secondary">
+                        {activeCastSessionLabel
+                          ? `已連線至 ${activeCastSessionLabel}`
+                          : isTvCloudReceiverListening && tvPairCode
+                            ? `此裝置接收中 · 配對碼 ${tvPairCode}`
+                            : "連結電視投放影片，或開啟配對碼接收手機推播 (Samsung TV / 瀏覽器)"}
+                      </div>
+                    </div>
+                  </div>
+                  <RiArrowRightSLine className="size-4 text-text-tertiary" aria-hidden="true" />
+                </button>
+              </>
+            ) : onOpenTvPairReceiver ? (
               <>
                 <Divider />
                 <button
@@ -431,7 +569,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                     onClose();
                     onOpenTvPairReceiver();
                   }}
-                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-start transition-colors hover:bg-background-secondary-default focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                  className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl px-1 py-1 text-start transition-colors hover:bg-background-secondary-default focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-focus-ring"
                 >
                   <div className="flex items-center gap-2.5">
                     <RiTv2Line
@@ -459,6 +597,32 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
               </>
             ) : null}
           </section>
+
+          {!isDesktopRuntime && onOpenDownloadCenter ? (
+            <section className="flex flex-col gap-2 rounded-2xl border border-accent-500/35 bg-background-primary-default p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-2-medium text-text-primary">
+                    安裝 App 與各平台下載教學
+                  </div>
+                  <p className="text-caption-1-regular text-text-secondary">
+                    可安裝網頁 App (PWA)，或下載 Android 手機 / 電視盒專用 APK、iOS 未簽章 IPA（含 SideStore / AltStore 安裝步驟）與桌面版安裝檔。
+                  </p>
+                </div>
+                <Button
+                  variant="primary"
+                  size="small"
+                  leadingIcon={RiDownloadCloud2Line}
+                  onClick={() => {
+                    onClose();
+                    onOpenDownloadCenter();
+                  }}
+                >
+                  安裝 / 下載 App
+                </Button>
+              </div>
+            </section>
+          ) : null}
 
           {/* 21 Theme Pairs */}
           <section className="flex flex-col gap-2.5 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
@@ -660,32 +824,6 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
             </div>
           </section>
           </>) : null}
-
-          {!isDesktopRuntime && onOpenDownloadCenter ? (
-            <section className="flex flex-col gap-2 rounded-2xl border border-accent-500/35 bg-background-primary-default p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <div className="text-body-2-medium text-text-primary">
-                    安裝手機、電視盒與桌面版 App
-                  </div>
-                  <p className="text-caption-1-regular text-text-secondary">
-                    下載 Android 手機 / 電視盒專用 APK、iOS 未簽章 IPA（含 SideStore / AltStore 安裝步驟）與桌面版安裝檔。
-                  </p>
-                </div>
-                <Button
-                  variant="primary"
-                  size="small"
-                  leadingIcon={RiDownloadCloud2Line}
-                  onClick={() => {
-                    onClose();
-                    onOpenDownloadCenter();
-                  }}
-                >
-                  開啟下載與教學頁
-                </Button>
-              </div>
-            </section>
-          ) : null}
         </div>
       </div>
     </dialog>

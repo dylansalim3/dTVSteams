@@ -279,4 +279,40 @@ describe("SendToTvModal, TvPairReceiverModal & Cloudflare tv-cast relay", () => 
     fireEvent.click(screen.getByRole("button", { name: "中斷連線" }));
     expect(onDisconnect).toHaveBeenCalledTimes(1);
   });
+
+  it("merges Cast sender and Samsung/Web TV receiver into unified SendToTvModal tabs", () => {
+    const onEnsure = vi.fn();
+    const onToggle = vi.fn();
+    const onRotate = vi.fn();
+
+    render(
+      <SendToTvModal
+        open={true}
+        onClose={() => {}}
+        payload={null}
+        receiverProps={{
+          pairCode: "M8R2TV",
+          isListening: false,
+          onEnsureListening: onEnsure,
+          onToggleListening: onToggle,
+          onRotateCode: onRotate,
+        }}
+      />,
+    );
+
+    const castTab = screen.getByRole("tab", { name: "投放到電視" });
+    const receiveTab = screen.getByRole("tab", { name: "此裝置接收 (Samsung / 電視)" });
+    expect(castTab.getAttribute("aria-selected")).toBe("true");
+    expect(receiveTab.getAttribute("aria-selected")).toBe("false");
+
+    fireEvent.click(receiveTab);
+    expect(onEnsure).toHaveBeenCalledTimes(1);
+    expect(receiveTab.getAttribute("aria-selected")).toBe("true");
+    expect(screen.getByText("M8R2TV")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("switch", { name: "切換背景接收手機推播" }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "換新配對碼" }));
+    expect(onRotate).toHaveBeenCalledTimes(1);
+  });
 });

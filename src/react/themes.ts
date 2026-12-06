@@ -62,6 +62,8 @@ export interface WebSettingsState {
   autoPlayNext: boolean;
   defaultHomePage: DefaultHomePage;
   precacheEnabled: boolean;
+  showHeaderRefresh?: boolean;
+  showHeaderBrightness?: boolean;
 }
 
 export const WEB_SETTINGS_STORAGE_KEY = "dtv_web_settings";
@@ -73,6 +75,8 @@ const DEFAULT_WEB_SETTINGS: WebSettingsState = {
   autoPlayNext: true,
   defaultHomePage: "tv",
   precacheEnabled: true,
+  showHeaderRefresh: true,
+  showHeaderBrightness: true,
 };
 
 function parseHexRgb(hex: string): [number, number, number] {
@@ -1047,6 +1051,10 @@ export function readWebSettings(): WebSettingsState {
       autoPlayNext: typeof parsed.autoPlayNext === "boolean" ? parsed.autoPlayNext : true,
       defaultHomePage,
       precacheEnabled,
+      showHeaderRefresh:
+        typeof parsed.showHeaderRefresh === "boolean" ? parsed.showHeaderRefresh : true,
+      showHeaderBrightness:
+        typeof parsed.showHeaderBrightness === "boolean" ? parsed.showHeaderBrightness : true,
     };
   } catch {
     return { ...DEFAULT_WEB_SETTINGS };
