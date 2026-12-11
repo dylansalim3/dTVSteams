@@ -30,6 +30,22 @@ class XifanacgService {
 
         fun playUrl(playPath: String): String = "xifan:${playPath.trim().removePrefix("xifan:")}"
 
+        fun sortSources(rawSources: JSONArray?): List<JSONObject> {
+            if (rawSources == null) return emptyList()
+            return (0 until rawSources.length())
+                .mapNotNull { rawSources.optJSONObject(it) }
+                .sortedBy { src ->
+                    val code = src.optString("code", "").trim().lowercase()
+                    val n = src.optString("name", "").trim()
+                    when {
+                        code == "al" || code == "xfy2" || n.contains("主线-2") || n.contains("旧番主线") -> 0
+                        code == "cs" || n.contains("备用") -> 1
+                        code == "xfxf1" || n.contains("新番主线-1") -> 3
+                        else -> 2
+                    }
+                }
+        }
+
         fun buildFilterGroups(): List<XifanacgFilterGroup> {
             val years = (2010..2026).reversed().map { y -> XifanacgFilterOption("$y", "$y") }
             return listOf(
@@ -213,10 +229,9 @@ class XifanacgService {
             }
         }.joinToString(" / ")
 
-        val sourcesArr = data.optJSONArray("sources") ?: JSONArray()
+        val sortedSources = sortSources(data.optJSONArray("sources"))
         val groups = mutableListOf<XifanacgSourceGroup>()
-        for (sIdx in 0 until sourcesArr.length()) {
-            val src = sourcesArr.optJSONObject(sIdx) ?: continue
+        for (src in sortedSources) {
             val srcId = src.optLong("id", 0L)
             if (srcId <= 0L) continue
             val name = src.optString("name", "").ifEmpty { src.optString("code", "線路 ${groups.size + 1}") }.trim()

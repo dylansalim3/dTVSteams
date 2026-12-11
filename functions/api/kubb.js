@@ -593,7 +593,7 @@ export async function onRequestGet({ request }) {
     }
 
     if (action === "category") {
-      const cid = reqUrl.searchParams.get("cid") || "0,1,4";
+      const cid = reqUrl.searchParams.get("cid") || reqUrl.searchParams.get("typeId") || "0,1,4";
       const page = Math.max(1, Number(reqUrl.searchParams.get("page") || "1") || 1);
       const orderby = reqUrl.searchParams.get("by") || "4";
       const region = reqUrl.searchParams.get("region") || "";

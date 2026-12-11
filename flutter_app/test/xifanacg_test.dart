@@ -44,5 +44,12 @@ void main() {
           .activeFilterCount,
       3,
     );
+
+    final sorted = XifanacgService.sortSources([
+      {'id': 4, 'code': 'xfxf1', 'name': '稀饭新番主线-1'},
+      {'id': 1, 'code': 'AL', 'name': '稀饭新番主线-2'},
+      {'id': 2, 'code': 'CS', 'name': '稀饭备用-1'},
+    ]);
+    expect(sorted.map((s) => s['code']).toList(), ['AL', 'CS', 'xfxf1']);
   });
 }

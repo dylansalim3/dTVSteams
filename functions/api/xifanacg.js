@@ -348,6 +348,18 @@ async function handleSearch(url) {
   });
 }
 
+export function sortXifanSources(sources) {
+  const rank = (src) => {
+    const code = String(src?.code || "").trim().toLowerCase();
+    const name = String(src?.name || "").trim();
+    if (code === "al" || code === "xfy2" || name.includes("主线-2") || name.includes("旧番主线")) return 0;
+    if (code === "cs" || name.includes("备用")) return 1;
+    if (code === "xfxf1" || name.includes("新番主线-1")) return 3;
+    return 2;
+  };
+  return [...(Array.isArray(sources) ? sources : [])].sort((a, b) => rank(a) - rank(b));
+}
+
 async function handleDetail(url) {
   const rawId = String(url.searchParams.get("id") || "").trim();
   const cleanId = extractXifanId(rawId);
@@ -365,7 +377,7 @@ async function handleDetail(url) {
     ? anime.meta_tags.slice(0, 5).map((t) => String(t || "").trim()).filter(Boolean).join(" / ")
     : "";
 
-  const sources = Array.isArray(data?.sources) ? data.sources : [];
+  const sources = sortXifanSources(data?.sources);
   const sourceGroups = [];
   for (const src of sources) {
     const srcId = src?.id;

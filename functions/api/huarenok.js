@@ -693,7 +693,7 @@ export async function onRequestGet({ request }) {
     }
 
     if (action === "category") {
-      const typeId = (url.searchParams.get("type") || "1").trim();
+      const typeId = (url.searchParams.get("type") || url.searchParams.get("typeId") || "1").trim();
       const page = Math.max(1, parseInt(url.searchParams.get("page") || "1", 10) || 1);
       const subtype = (url.searchParams.get("subtype") || "").trim();
       const area = (url.searchParams.get("area") || "").trim();

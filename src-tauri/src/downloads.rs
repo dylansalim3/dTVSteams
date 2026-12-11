@@ -276,7 +276,10 @@ async fn download_hls_to_ts(
     let mut manifest_url = stream_url.to_string();
     let playlist;
     for _ in 0..3 {
-        let mut req = client.get(&manifest_url).header(reqwest::header::REFERER, referer);
+        let mut req = client.get(&manifest_url);
+        if !referer.trim().is_empty() && !manifest_url.contains("moedot.net") {
+            req = req.header(reqwest::header::REFERER, referer);
+        }
         if !origin.is_empty() {
             req = req.header(reqwest::header::ORIGIN, &origin);
         }
@@ -318,7 +321,10 @@ async fn download_hls_to_ts(
             }
             let mut seg_attempt = 0usize;
             let sres = loop {
-                let mut sreq = client.get(&seg.url).header(reqwest::header::REFERER, referer);
+                let mut sreq = client.get(&seg.url);
+                if !referer.trim().is_empty() && !seg.url.contains("moedot.net") {
+                    sreq = sreq.header(reqwest::header::REFERER, referer);
+                }
                 if !origin.is_empty() {
                     sreq = sreq.header(reqwest::header::ORIGIN, &origin);
                 }
@@ -516,9 +522,10 @@ async fn run_download_loop(
     let existing_len = fs::metadata(&part_path).map(|m| m.len()).unwrap_or(0);
     let client = http_client()?;
 
-    let mut req = client
-        .get(&stream_url)
-        .header(reqwest::header::REFERER, &referer);
+    let mut req = client.get(&stream_url);
+    if !referer.trim().is_empty() && !stream_url.contains("moedot.net") {
+        req = req.header(reqwest::header::REFERER, &referer);
+    }
     if existing_len > 0 {
         req = req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
     }
@@ -548,9 +555,10 @@ async fn run_download_loop(
         } else {
             resolve_stream_url_cached(&item.part_url, true).await?
         };
-        let mut retry_req = client
-            .get(&refreshed)
-            .header(reqwest::header::REFERER, &referer);
+        let mut retry_req = client.get(&refreshed);
+        if !referer.trim().is_empty() && !refreshed.contains("moedot.net") {
+            retry_req = retry_req.header(reqwest::header::REFERER, &referer);
+        }
         if existing_len > 0 {
             retry_req = retry_req.header(reqwest::header::RANGE, format!("bytes={}-", existing_len));
         }

@@ -72,6 +72,7 @@ import {
   extractXifanId,
   mapXifanAnimeRow,
   onRequestGet as xifanacgGet,
+  sortXifanSources,
 // @ts-expect-error Untyped Cloudflare Pages JS module
 } from "../functions/api/xifanacg.js";
 
@@ -1446,5 +1447,48 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(signals.length).toBe(2);
     expect(signals[0]).toBeTruthy();
     expect(signals[1]).toBeTruthy();
+  });
+
+  it("prioritizes Web-compatible AL/CS XifanACG sources ahead of xfxf1 moedot.net and supports typeId fallback on kubb/huarenok", async () => {
+    const sorted = sortXifanSources([
+      { id: 4, code: "xfxf1", name: "稀饭新番主线-1" },
+      { id: 1, code: "AL", name: "稀饭新番主线-2" },
+      { id: 2, code: "CS", name: "稀饭备用-1" },
+    ]);
+    expect(sorted.map((s: { code: string }) => s.code)).toEqual(["AL", "CS", "xfxf1"]);
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL) => {
+        const u = typeof input === "string" ? input : input.toString();
+        if (u.includes("cid=0%2C1%2C3")) {
+          return new Response(
+            JSON.stringify({ data: { info: [{ recordcount: 1, result: [{ key: "mov1", title: "電影測試" }] }] } }),
+            { status: 200 },
+          );
+        }
+        if (u.includes("/vodshow/2")) {
+          return new Response(
+            `<div class="public-list-box"><a href="/voddetail/123.html" class="time-title" title="劇集測試">劇集測試</a></div>`,
+            { status: 200 },
+          );
+        }
+        return new Response("{}", { status: 404 });
+      }),
+    );
+
+    const kubbRes = await kubbGet({
+      request: new Request("https://dtvsteams.pages.dev/api/kubb?action=category&typeId=0%2C1%2C3&page=1"),
+    });
+    const kubbJson = await kubbRes.json();
+    expect(kubbRes.status).toBe(200);
+    expect(kubbJson.items[0].title).toBe("電影測試");
+
+    const hrokRes = await huarenokGet({
+      request: new Request("https://dtvsteams.pages.dev/api/huarenok?action=category&typeId=2&page=1"),
+    });
+    const hrokJson = await hrokRes.json();
+    expect(hrokRes.status).toBe(200);
+    expect(hrokJson.items[0].title).toBe("劇集測試");
   });
 });

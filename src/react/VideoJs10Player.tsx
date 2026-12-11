@@ -1466,13 +1466,15 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
             }
           >
             {(() => {
+              const isSameOriginOrLoopback =
+                !/^https?:\/\//i.test(src) ||
+                src.startsWith("http://127.0.0.1:") ||
+                src.startsWith("http://localhost:");
               const shouldUseAnonymousCors =
                 !isIos &&
-                !(
-                  !isHlsSource &&
-                  src.includes("/api/stream") &&
-                  !src.includes("proxy=true")
-                );
+                (isHlsSource ||
+                  (isSameOriginOrLoopback &&
+                    !(src.includes("/api/stream") && !src.includes("proxy=true"))));
               return (
                 <Video
                   ref={videoRef}

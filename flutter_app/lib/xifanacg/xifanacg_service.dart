@@ -274,6 +274,26 @@ class XifanacgService {
     return XifanacgPageResult(items: items, currentPage: safePage, totalPages: totalPages, totalCount: total);
   }
 
+  static int _sourceRank(Map src) {
+    final code = (src['code'] ?? '').toString().trim().toLowerCase();
+    final name = (src['name'] ?? '').toString().trim();
+    if (code == 'al' ||
+        code == 'xfy2' ||
+        name.contains('主线-2') ||
+        name.contains('旧番主线')) {
+      return 0;
+    }
+    if (code == 'cs' || name.contains('备用')) return 1;
+    if (code == 'xfxf1' || name.contains('新番主线-1')) return 3;
+    return 2;
+  }
+
+  static List<Map> sortSources(List<dynamic>? raw) {
+    final list = (raw ?? []).whereType<Map>().toList();
+    list.sort((a, b) => _sourceRank(a).compareTo(_sourceRank(b)));
+    return list;
+  }
+
   Future<XifanacgVodDetail> fetchDetail(String idOrUrl) async {
     final cleanId = extractAnimeId(idOrUrl);
     final pid = int.tryParse(cleanId);
@@ -289,7 +309,7 @@ class XifanacgService {
         .join(' / ');
 
     final groups = <XifanacgSourceGroup>[];
-    for (final src in (data['sources'] as List? ?? []).whereType<Map>()) {
+    for (final src in sortSources(data['sources'] as List?)) {
       final srcId = int.tryParse((src['id'] ?? '').toString()) ?? 0;
       if (srcId <= 0) continue;
       final name = ((src['name'] ?? src['code']) ?? '線路 ${groups.length + 1}').toString().trim();

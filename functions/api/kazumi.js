@@ -9,6 +9,7 @@ import {
   XIFANACG_API_BASES,
   issueXifanPlaybackData,
   mapXifanAnimeRow,
+  sortXifanSources,
 } from "./xifanacg.js";
 
 const JSON_CORS_HEADERS = {
@@ -1016,7 +1017,7 @@ async function queryXifanRule(targets) {
       { p_id: Number(best.id) },
       controller.signal,
     );
-    const sources = Array.isArray(detail?.sources) ? detail.sources : [];
+    const sources = sortXifanSources(detail?.sources);
     const groups = [];
     for (const src of sources) {
       const srcId = src?.id;
@@ -1397,7 +1398,7 @@ async function resolveMoonciPlayback(playPath) {
     });
     if (detailRes.ok) {
       const detail = await detailRes.json();
-      const sources = Array.isArray(detail?.sources) ? detail.sources : [];
+      const sources = sortXifanSources(detail?.sources);
       const matchedSource =
         sources.find((s) => s?.code === sourceCode) || sources[0];
       if (matchedSource?.id) {

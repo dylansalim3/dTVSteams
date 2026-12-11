@@ -170,4 +170,24 @@ describe("Video.js v10 React Implementation (https://videojs.org/docs/guides/ins
       clockEl.compareDocumentPosition(dlBtn!) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
+
+  it("omits crossOrigin on direct external MP4 URLs while keeping anonymous CORS on same-origin stream proxies", () => {
+    const ext = render(
+      <VideoJs10Player
+        src="https://play.xfvod.pro:8088/temp/2610/test.mp4?sign=abc"
+        title="External MP4"
+      />,
+    );
+    const extVideo = ext.container.querySelector("video");
+    expect(extVideo?.hasAttribute("crossorigin")).toBe(false);
+
+    const proxied = render(
+      <VideoJs10Player
+        src="/api/xifanacg?action=stream&url=https%3A%2F%2Fplay.xfvod.pro%3A8088%2Ftest.mp4"
+        title="Proxied MP4"
+      />,
+    );
+    const proxiedVideo = proxied.container.querySelector("video");
+    expect(proxiedVideo?.getAttribute("crossorigin")).toBe("anonymous");
+  });
 });

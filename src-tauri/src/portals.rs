@@ -7121,6 +7121,30 @@ async fn kazumi_query_girigiri(targets: &[String]) -> Vec<PortalSourceGroup> {
         .collect()
 }
 
+fn xifan_source_rank(src: &Value) -> u8 {
+    let code = girigiri_val_str(src.get("code")).to_lowercase();
+    let name = girigiri_val_str(src.get("name"));
+    if code == "al"
+        || code == "xfy2"
+        || name.contains("主线-2")
+        || name.contains("旧番主线")
+    {
+        return 0;
+    }
+    if code == "cs" || name.contains("备用") {
+        return 1;
+    }
+    if code == "xfxf1" || name.contains("新番主线-1") {
+        return 3;
+    }
+    2
+}
+
+fn sort_xifan_sources(mut sources: Vec<Value>) -> Vec<Value> {
+    sources.sort_by_key(xifan_source_rank);
+    sources
+}
+
 async fn kazumi_query_xifan(targets: &[String]) -> Vec<PortalSourceGroup> {
     let kws: Vec<&String> = targets.iter().take(2).collect();
     if kws.is_empty() {
@@ -7182,11 +7206,13 @@ async fn kazumi_query_xifan(targets: &[String]) -> Vec<PortalSourceGroup> {
     let Ok(detail) = xifan_rpc_post("get_anime_detail", serde_json::json!({ "p_id": best_id })).await else {
         return Vec::new();
     };
-    let sources = detail
-        .get("sources")
-        .and_then(|s| s.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let sources = sort_xifan_sources(
+        detail
+            .get("sources")
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default(),
+    );
     let mut groups = Vec::new();
     for (s_idx, src) in sources.iter().enumerate() {
         let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -8154,11 +8180,12 @@ pub async fn fetch_xifanacg_detail(id: String) -> Result<PortalVodDetail, String
                 .join(" / ")
         })
         .unwrap_or_default();
-    let sources = data
-        .get("sources")
-        .and_then(|s| s.as_array())
-        .cloned()
-        .unwrap_or_default();
+    let sources = sort_xifan_sources(
+        data.get("sources")
+            .and_then(|s| s.as_array())
+            .cloned()
+            .unwrap_or_default(),
+    );
     let mut source_groups = Vec::new();
     for (s_idx, src) in sources.iter().enumerate() {
         let src_id = src.get("id").and_then(|v| v.as_i64()).unwrap_or(0);
@@ -8832,5 +8859,16 @@ mod tests {
         let xifan = to_kazumi_xifan_item(base_item);
         assert_eq!(xifan.id, "xifan_27204");
         assert_eq!(to_kazumi_xifan_item(xifan).id, "xifan_27204");
+
+        let sorted = sort_xifan_sources(vec![
+            json!({ "id": 4, "code": "xfxf1", "name": "稀饭新番主线-1" }),
+            json!({ "id": 1, "code": "AL", "name": "稀饭新番主线-2" }),
+            json!({ "id": 2, "code": "CS", "name": "稀饭备用-1" }),
+        ]);
+        let codes: Vec<&str> = sorted
+            .iter()
+            .filter_map(|s| s.get("code").and_then(|v| v.as_str()))
+            .collect();
+        assert_eq!(codes, vec!["AL", "CS", "xfxf1"]);
     }
 }

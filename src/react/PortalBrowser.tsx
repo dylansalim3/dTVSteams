@@ -1430,7 +1430,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
               isKkys20 ||
               isGirigiri ||
               data.preferDirect === true ||
-              ((isKazumi || isXifanacg) && data.isHls !== false)) &&
+              ((isKazumi || isXifanacg) &&
+                data.isHls !== false &&
+                !String(effectiveStreamUrl).includes("playxf.top"))) &&
             typeof effectiveStreamUrl === "string" &&
             effectiveStreamUrl.startsWith("http");
           const primary = preferDirect

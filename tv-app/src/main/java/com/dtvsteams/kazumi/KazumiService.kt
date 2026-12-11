@@ -697,10 +697,9 @@ class KazumiService {
                 if (dCode !in 200..299) return@coroutineScope emptyList()
                 val detailObj = runCatching { JSONObject(dText) }.getOrNull()
                     ?: return@coroutineScope emptyList()
-                val sources = detailObj.optJSONArray("sources") ?: JSONArray()
+                val sortedSources = com.dtvsteams.xifanacg.XifanacgService.sortSources(detailObj.optJSONArray("sources"))
                 val groups = mutableListOf<KazumiSourceGroup>()
-                for (sIdx in 0 until sources.length()) {
-                    val src = sources.optJSONObject(sIdx) ?: continue
+                for (src in sortedSources) {
                     val srcId = src.optLong("id", 0L)
                     if (srcId <= 0L) continue
                     val srcName = src.optString("name", "").ifEmpty { src.optString("code", "稀飯") }.trim()
