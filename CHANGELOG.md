@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.35.1](https://github.com/dylansalim3/dTVSteams/compare/v1.35.0...v1.35.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* **playback:** prioritize reliable XifanACG sources and fix cross-origin MP4 CORS/Referer handling ([e7e1939](https://github.com/dylansalim3/dTVSteams/commit/e7e1939fdf53c11aaf28e02454e60651adb4d718))
+
 ## [1.35.0](https://github.com/dylansalim3/dTVSteams/compare/v1.34.1...v1.35.0) (2026-12-06)
 
 
