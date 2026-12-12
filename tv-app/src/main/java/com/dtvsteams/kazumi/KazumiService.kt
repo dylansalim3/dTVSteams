@@ -623,7 +623,7 @@ class KazumiService {
     }
 
     private suspend fun queryGirigiriRule(targets: List<String>): List<KazumiSourceGroup> =
-        withTimeoutOrNull(4500L) {
+        withTimeoutOrNull(8000L) {
             coroutineScope {
                 val kws = targets.take(2)
                 if (kws.isEmpty()) return@coroutineScope emptyList()
@@ -656,7 +656,7 @@ class KazumiService {
         } ?: emptyList()
 
     private suspend fun queryXifanRule(targets: List<String>): List<KazumiSourceGroup> =
-        withTimeoutOrNull(4500L) {
+        withTimeoutOrNull(8000L) {
             coroutineScope {
                 val kws = targets.take(2)
                 if (kws.isEmpty()) return@coroutineScope emptyList()

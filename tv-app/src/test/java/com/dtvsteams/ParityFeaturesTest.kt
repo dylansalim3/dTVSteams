@@ -694,4 +694,14 @@ class ParityFeaturesTest {
         val sorted = com.dtvsteams.xifanacg.XifanacgService.sortSources(raw)
         assertEquals(listOf("AL", "CS", "xfxf1"), sorted.map { it.optString("code") })
     }
+
+    @Test
+    fun duboku_decodePlayerUrlHandlesBase64AndUnescape() {
+        val rawUrl = "https://vid.dbokutv.com/20261211/test/chunklist.m3u8?a=1&b=2"
+        val encoded = java.util.Base64.getEncoder().encodeToString(
+            rawUrl.toByteArray(Charsets.UTF_8)
+        )
+        assertEquals(rawUrl, DubokuService.decodePlayerUrl(encoded, encrypt = 2))
+        assertEquals(rawUrl, DubokuService.decodePlayerUrl(rawUrl, encrypt = 0))
+    }
 }

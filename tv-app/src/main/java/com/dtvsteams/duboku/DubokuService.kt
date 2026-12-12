@@ -584,13 +584,23 @@ class DubokuService {
             return null
         }
 
+        private fun decodeBase64Bytes(input: String): ByteArray {
+            val trimmed = input.trim()
+            val androidDecoded: ByteArray? = try {
+                Base64.decode(trimmed, Base64.DEFAULT)
+            } catch (_: Throwable) {
+                null
+            }
+            return androidDecoded ?: java.util.Base64.getMimeDecoder().decode(trimmed)
+        }
+
         fun decodePlayerUrl(rawUrl: String, encrypt: Int = 0): String {
             if (rawUrl.isEmpty()) return ""
             return try {
                 when (encrypt) {
                     1 -> jsUnescape(rawUrl)
                     2 -> {
-                        val bytes = Base64.decode(rawUrl.trim(), Base64.DEFAULT)
+                        val bytes = decodeBase64Bytes(rawUrl)
                         jsUnescape(String(bytes, Charsets.UTF_8))
                     }
                     else -> rawUrl
