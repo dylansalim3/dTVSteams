@@ -3,6 +3,29 @@ import 'package:flutter/services.dart';
 import '../services/tv_mode_service.dart';
 import 'app_tokens.dart';
 
+/// Scrolls [context] (the currently-watching episode/part item) into view inside
+/// its enclosing [Scrollable] on the next frame.
+///
+/// Used to auto-scroll episode lists to the resume / currently-playing item on
+/// open and when switching source groups. [alignment] 0.25 keeps the item near
+/// the top once revealed.
+void scrollItemIntoView(
+  BuildContext context, {
+  double alignment = 0.25,
+  Duration duration = const Duration(milliseconds: 350),
+}) {
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!context.mounted) return;
+    if (Scrollable.maybeOf(context) == null) return;
+    Scrollable.ensureVisible(
+      context,
+      alignment: alignment,
+      duration: duration,
+      curve: Curves.easeOutCubic,
+    );
+  });
+}
+
 /// Unified D-pad / Remote / Keyboard + Touch focusable wrapper.
 ///
 /// On touch phones (Android Phone & iPhone) this renders transparently with

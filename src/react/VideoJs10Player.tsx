@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import Hls from "hls.js";
 import "@videojs/react/video/skin.css";
-import { VideoPlayer, VideoSkin, Video } from "@videojs/react/video";
+import { createPlayer } from "@videojs/react";
+import { VideoSkin, Video, videoFeatures } from "@videojs/react/video";
 import {
   RiAddLine,
   RiAlarmLine,
@@ -38,6 +39,168 @@ import { isAndroidDevice, isIosDevice } from "./download.js";
 import { desktopSetKeepScreenAwake, desktopToggleMiniMode, isTauri } from "./platform.js";
 
 const PLAYBACK_SPEEDS = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0] as const;
+
+type WebKitFullscreenVideoElement = HTMLVideoElement & {
+  webkitEnterFullscreen?: () => void;
+  webkitExitFullscreen?: () => void;
+  webkitDisplayingFullscreen?: boolean;
+  webkitPresentationMode?: string;
+  webkitSupportsPresentationMode?: (mode: string) => boolean;
+  webkitSetPresentationMode?: (mode: string) => void;
+};
+
+function supportsIosNativeFullscreen(video: WebKitFullscreenVideoElement | null): boolean {
+  if (!video) return false;
+  return (
+    typeof video.webkitSetPresentationMode === "function" ||
+    typeof video.webkitEnterFullscreen === "function"
+  );
+}
+
+function isIosNativeFullscreenActive(video: WebKitFullscreenVideoElement | null): boolean {
+  if (!video) return false;
+  return (
+    video.webkitPresentationMode === "fullscreen" ||
+    Boolean(video.webkitDisplayingFullscreen)
+  );
+}
+
+/**
+ * Transitions an iOS / iPadOS `<video>` element into the native AVPlayerViewController
+ * fullscreen player synchronously within a user gesture.
+ */
+function enterIosNativeFullscreen(video: WebKitFullscreenVideoElement | null): boolean {
+  if (!video) return false;
+  if (
+    typeof video.webkitSetPresentationMode === "function" &&
+    (typeof video.webkitSupportsPresentationMode !== "function" ||
+      video.webkitSupportsPresentationMode("fullscreen"))
+  ) {
+    try {
+      video.webkitSetPresentationMode("fullscreen");
+      return true;
+    } catch {
+      // Fall through to webkitEnterFullscreen (WKWebView / third-party iOS browsers)
+    }
+  }
+  if (typeof video.webkitEnterFullscreen === "function") {
+    try {
+      video.webkitEnterFullscreen();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function exitIosNativeFullscreen(video: WebKitFullscreenVideoElement | null): boolean {
+  if (!video) return false;
+  if (
+    video.webkitPresentationMode === "fullscreen" &&
+    typeof video.webkitSetPresentationMode === "function"
+  ) {
+    try {
+      video.webkitSetPresentationMode("inline");
+      return true;
+    } catch {
+      // Fall through to webkitExitFullscreen
+    }
+  }
+  if (typeof video.webkitExitFullscreen === "function") {
+    try {
+      video.webkitExitFullscreen();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+/**
+ * Overrides Video.js 10's default fullscreen feature on iOS & iPadOS so that
+ * clicking VideoSkin's fullscreen button (or center double-tap) opens the native
+ * iOS video player rather than HTML container fullscreen (which iPadOS Safari
+ * otherwise prefers via `requestFullscreen()`). macOS Safari and other platforms
+ * keep the default custom container fullscreen.
+ */
+const iosAwareVideoFeatures = videoFeatures.map((feature) => {
+  if (feature.name !== "fullscreen") return feature;
+  type FullscreenStateContext = {
+    target: () => { media: EventTarget; container: HTMLElement | null };
+  };
+  type FullscreenAttachContext = {
+    target: { media: EventTarget; container: HTMLElement | null };
+    signal: AbortSignal;
+    set: (partial: Record<string, unknown>) => void;
+  };
+  type FullscreenFeatureShape = typeof feature & {
+    state: (ctx: FullscreenStateContext) => {
+      isFullscreen: boolean;
+      fullscreenAvailability: "available" | "unavailable" | "unsupported";
+      requestFullscreen: () => Promise<void>;
+      exitFullscreen: () => Promise<void>;
+    };
+    attach?: (ctx: FullscreenAttachContext) => void;
+  };
+  const base = feature as FullscreenFeatureShape;
+  return {
+    ...base,
+    state: (ctx: FullscreenStateContext) => {
+      const baseState = base.state(ctx);
+      return {
+        ...baseState,
+        requestFullscreen: () => {
+          if (isIosDevice()) {
+            const { media } = ctx.target();
+            const video = media as WebKitFullscreenVideoElement | null;
+            if (supportsIosNativeFullscreen(video)) {
+              if (!enterIosNativeFullscreen(video) && video?.paused && typeof video.play === "function") {
+                void Promise.resolve(video.play()).catch(() => {});
+              }
+              return Promise.resolve();
+            }
+          }
+          return baseState.requestFullscreen();
+        },
+        exitFullscreen: () => {
+          if (isIosDevice()) {
+            const { media } = ctx.target();
+            const video = media as WebKitFullscreenVideoElement | null;
+            if (exitIosNativeFullscreen(video)) {
+              return Promise.resolve();
+            }
+          }
+          return baseState.exitFullscreen();
+        },
+      };
+    },
+    attach: (ctx: FullscreenAttachContext) => {
+      base.attach?.(ctx);
+      if (!isIosDevice()) return;
+      const { media } = ctx.target;
+      const video = media as WebKitFullscreenVideoElement | null;
+      if (supportsIosNativeFullscreen(video)) {
+        ctx.set({ fullscreenAvailability: "available" });
+      }
+      const sync = () => {
+        if (!video) return;
+        ctx.set({ isFullscreen: isIosNativeFullscreenActive(video) });
+      };
+      if (video && typeof video.addEventListener === "function") {
+        video.addEventListener("webkitbeginfullscreen", sync, { signal: ctx.signal });
+        video.addEventListener("webkitendfullscreen", sync, { signal: ctx.signal });
+        video.addEventListener("webkitpresentationmodechanged", sync, { signal: ctx.signal });
+      }
+    },
+  } as typeof feature;
+}) as unknown as typeof videoFeatures;
+
+const { Player: VideoPlayer } = createPlayer({
+  features: iosAwareVideoFeatures,
+  displayName: "VideoPlayer",
+});
 
 export function format12HourClock(date: Date = new Date()): string {
   const hours = date.getHours();
@@ -1000,23 +1163,37 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
 
   const handleToggleFullscreen = useCallback(() => {
     const el = viewportRef.current;
-    const video = videoRef.current as (HTMLVideoElement & {
-      webkitEnterFullscreen?: () => void;
-    }) | null;
+    const video = videoRef.current as WebKitFullscreenVideoElement | null;
     try {
+      if (isIos && video) {
+        if (isIosNativeFullscreenActive(video)) {
+          if (exitIosNativeFullscreen(video)) return;
+        }
+        if (document.fullscreenElement) {
+          void document.exitFullscreen();
+          return;
+        }
+        if (supportsIosNativeFullscreen(video)) {
+          if (!enterIosNativeFullscreen(video)) {
+            if (video.paused && typeof video.play === "function") {
+              void Promise.resolve(video.play()).catch(() => {});
+            }
+            showStatusToast("影片載入中，請稍候再點擊全螢幕");
+          }
+          return;
+        }
+      }
       if (document.fullscreenElement) {
         void document.exitFullscreen();
       } else if (el && typeof el.requestFullscreen === "function") {
         void Promise.resolve(el.requestFullscreen()).catch(() => {
-          if (typeof video?.webkitEnterFullscreen === "function") {
-            video.webkitEnterFullscreen();
-          }
+          enterIosNativeFullscreen(video);
         });
-      } else if (typeof video?.webkitEnterFullscreen === "function") {
-        video.webkitEnterFullscreen();
+      } else {
+        enterIosNativeFullscreen(video);
       }
     } catch {}
-  }, []);
+  }, [isIos, showStatusToast]);
 
   const handleTogglePip = useCallback(async () => {
     if (isTauri()) {

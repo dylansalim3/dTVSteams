@@ -1055,6 +1055,95 @@ input[type="search"]::-webkit-search-cancel-button {
   --media-video-border-radius: inherit;
 }
 
+/*
+ * Flutter player parity: center play/pause is a translucent black circle with a
+ * white glyph and a hairline light border. The flanking ±10s seek buttons reuse
+ * the same circle treatment at lower opacity so the play/pause action stays primary.
+ */
+.vjs10-player-container .media-skin .video-controls-center-play {
+  background-color: rgb(0 0 0 / 0.55) !important;
+  color: #fff !important;
+  border: 1px solid rgb(255 255 255 / 0.24) !important;
+  border-radius: 9999px !important;
+  width: 5rem !important;
+  height: 5rem !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+}
+
+.vjs10-player-container .media-skin .video-controls-center-play-icon {
+  width: 3.25rem !important;
+  height: 3.25rem !important;
+  color: #fff !important;
+}
+
+.vjs10-player-container .media-skin .video-controls-center-seek {
+  background-color: rgb(0 0 0 / 0.35) !important;
+  color: #fff !important;
+  border: 1px solid rgb(255 255 255 / 0.24) !important;
+  border-radius: 9999px !important;
+  width: 3.5rem !important;
+  height: 3.5rem !important;
+  padding: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  opacity: 0.65 !important;
+}
+
+.vjs10-player-container .media-skin .video-controls-center-seek svg {
+  width: 1.75rem !important;
+  height: 1.75rem !important;
+  color: #fff !important;
+}
+
+@media (hover: hover) {
+  .vjs10-player-container .media-skin .video-controls-center-play:hover {
+    background-color: rgb(0 0 0 / 0.65) !important;
+  }
+
+  .vjs10-player-container .media-skin .video-controls-center-seek:hover {
+    background-color: rgb(0 0 0 / 0.45) !important;
+    opacity: 0.85 !important;
+  }
+}
+
+.vjs10-player-container .media-skin .video-controls-center-play:focus-visible,
+.vjs10-player-container .media-skin .video-controls-center-seek:focus-visible {
+  outline: none !important;
+  box-shadow: 0 0 0 2px var(--color-border-focus-ring) !important;
+  background-color: rgb(0 0 0 / 0.65) !important;
+}
+
+.vjs10-player-container .media-skin .video-controls-center-seek:focus-visible {
+  opacity: 1 !important;
+}
+
+/* Keep the smaller-container center button from overflowing narrow players. */
+@container media-root (width < 22.5rem) {
+  .vjs10-player-container .media-skin .video-controls-center-play {
+    width: 4rem !important;
+    height: 4rem !important;
+  }
+
+  .vjs10-player-container .media-skin .video-controls-center-play-icon {
+    width: 2.5rem !important;
+    height: 2.5rem !important;
+  }
+
+  .vjs10-player-container .media-skin .video-controls-center-seek {
+    width: 3rem !important;
+    height: 3rem !important;
+  }
+
+  .vjs10-player-container .media-skin .video-controls-center-seek svg {
+    width: 1.5rem !important;
+    height: 1.5rem !important;
+  }
+}
+
 .vjs10-player-container:fullscreen {
   border-radius: 0 !important;
 }

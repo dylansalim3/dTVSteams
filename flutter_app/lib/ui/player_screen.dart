@@ -192,6 +192,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   final FocusNode _osdBackFocusNode = FocusNode(debugLabel: 'player_osd_back');
   final FocusNode _errorRetryFocusNode = FocusNode(debugLabel: 'player_error_retry');
   final FocusNode _unlockFocusNode = FocusNode(debugLabel: 'player_unlock');
+  // Focus/scroll targets for the currently-watching part/episode inside the OSD.
+  final FocusNode _currentPartFocusNode = FocusNode(debugLabel: 'player_current_part');
+  final ScrollController _partsScrollController = ScrollController();
+  final GlobalKey _currentPartKey = GlobalKey();
 
   void _startEntrySkipIntroTimer() {
     if (_hasStartedEntrySkipIntroTimer || _skipIntroDismissedForThisPart) return;
@@ -766,10 +770,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   }
 
   void _focusOsdEntryIfTv() {
-    if (!DeviceProfile().isTvDevice) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_showOsd || _isScreenLocked) return;
-      if (!_isLoading && _errorMessage == null && _centerPlayPauseFocusNode.context != null) {
+      // Always scroll the currently-watching part into view (mobile + TV) so a
+      // long part list reveals the part being played when the OSD appears.
+      final partCtx = _currentPartKey.currentContext;
+      if (partCtx != null) scrollItemIntoView(partCtx, alignment: 0.5);
+      if (!DeviceProfile().isTvDevice) return;
+      // On TV, land focus on the current part chip when there are multiple
+      // parts; otherwise keep the existing center play/pause entry focus.
+      final episode = _currentEpisode;
+      if (!_isLoading &&
+          _errorMessage == null &&
+          episode.parts.length > 1 &&
+          _currentPartFocusNode.context != null) {
+        _currentPartFocusNode.requestFocus();
+      } else if (!_isLoading && _errorMessage == null && _centerPlayPauseFocusNode.context != null) {
         _centerPlayPauseFocusNode.requestFocus();
       } else if (_osdBackFocusNode.context != null) {
         _osdBackFocusNode.requestFocus();
@@ -1345,6 +1361,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _bufferingStartTime = null;
       _isAutoAdvancing = false;
     });
+    // Keep the newly-selected part focused/scrolled into view after a switch.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _currentPartKey.currentContext;
+      if (ctx != null) scrollItemIntoView(ctx, alignment: 0.5);
+      if (DeviceProfile().isTvDevice && _currentPartFocusNode.context != null) {
+        _currentPartFocusNode.requestFocus();
+      }
+    });
     _initPlayerForPart(newIndex, forceLiveResolve: true);
   }
 
@@ -1763,6 +1788,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     _osdBackFocusNode.dispose();
     _errorRetryFocusNode.dispose();
     _unlockFocusNode.dispose();
+    _currentPartFocusNode.dispose();
+    _partsScrollController.dispose();
     super.dispose();
   }
 
@@ -2126,14 +2153,46 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
     final pl = widget.playlist;
     if (pl != null && pl.length > 1) {
-      return pl.where((e) => e.id != _currentEpisode.id).take(12).toList();
+      // In-player episode selector: keep every playlist episode (including
+      // the one currently playing) so it can be focused/scrolled into view.
+      return List<CatalogEpisode>.from(pl);
     }
     return const [];
+  }
+
+  bool get _isPlaylistEpisodeSelector {
+    final explicit = widget.recommendations;
+    return (explicit == null || explicit.isEmpty) &&
+        widget.playlist != null &&
+        widget.playlist!.length > 1;
   }
 
   Future<void> _showRecommendationsSheet() {
     _osdTimer?.cancel();
     final recs = _effectiveRecommendations;
+    final isEpisodeSelector = _isPlaylistEpisodeSelector;
+    // Playlist-backed episode selector includes the current episode: focus
+    // and scroll to it on open. Recommendations exclude it, so fall back to
+    // the first recommendation there.
+    String? focusEpisodeId =
+        isEpisodeSelector && recs.any((e) => e.id == _currentEpisode.id)
+            ? _currentEpisode.id
+            : null;
+    final sheetController = ScrollController();
+    final sheetFocusNode = FocusNode(debugLabel: 'player_recommendations_entry');
+    final sheetItemKey = GlobalKey();
+    focusEpisodeId ??= recs.isNotEmpty ? recs.first.id : null;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Second frame: the sheet route is inserted after this callback is
+      // registered, so wait one more frame for its items to mount.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final ctx = sheetItemKey.currentContext;
+        if (ctx != null) {
+          scrollItemIntoView(ctx);
+          if (DeviceProfile().isTvDevice) sheetFocusNode.requestFocus();
+        }
+      });
+    });
     return showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -2180,7 +2239,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             Icon(Icons.auto_awesome_outlined, color: _playerAccentOnDark, size: 20),
                             const SizedBox(width: 8),
                             Text(
-                              '${widget.recommendationsTitle} (${recs.length})',
+                              isEpisodeSelector
+                                  ? '選集 (${recs.length})'
+                                  : '${widget.recommendationsTitle} (${recs.length})',
                               style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 16,
@@ -2199,6 +2260,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                     const SizedBox(height: 8),
                     Flexible(
                       child: ListView.separated(
+                        controller: sheetController,
                         shrinkWrap: true,
                         itemCount: recs.length,
                         separatorBuilder: (_, _) => const SizedBox(height: 8),
@@ -2208,12 +2270,24 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             if (rec.showName.isNotEmpty) rec.showName,
                             if (rec.date.isNotEmpty) rec.date,
                           ].join(' · ');
+                          final isEntry = rec.id == focusEpisodeId;
+                          final isCurrent =
+                              isEpisodeSelector && rec.id == _currentEpisode.id;
                           return Material(
-                            color: const Color(0xFF2A2A2A),
+                            key: isEntry ? sheetItemKey : null,
+                            color: isCurrent
+                                ? _playerAccent.withValues(alpha: 0.22)
+                                : const Color(0xFF2A2A2A),
                             borderRadius: BorderRadius.circular(12),
                             clipBehavior: Clip.antiAlias,
                             child: InkWell(
+                              focusNode: isEntry ? sheetFocusNode : null,
+                              autofocus: isEntry && DeviceProfile().isTvDevice,
                               onTap: () {
+                                if (isCurrent) {
+                                  Navigator.of(ctx).pop();
+                                  return;
+                                }
                                 Navigator.of(ctx).pop();
                                 final cb = widget.onRecommendationSelected;
                                 if (cb != null) {
@@ -2283,7 +2357,29 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                       ),
                                     ),
                                     const SizedBox(width: 8),
-                                    Icon(Icons.play_circle_outline_rounded, color: _playerAccentOnDark, size: 22),
+                                    if (isCurrent) ...[
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: _playerAccent,
+                                          borderRadius: BorderRadius.circular(999),
+                                        ),
+                                        child: Text(
+                                          '播放中',
+                                          style: TextStyle(
+                                            color: _playerOnAccent,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    Icon(
+                                      isCurrent ? Icons.play_circle_fill_rounded : Icons.play_circle_outline_rounded,
+                                      color: _playerAccentOnDark,
+                                      size: 22,
+                                    ),
                                   ],
                                 ),
                               ),
@@ -2300,6 +2396,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         );
       },
     ).then((_) {
+      sheetFocusNode.dispose();
+      sheetController.dispose();
       if (mounted) _resetOsdTimer();
     });
   }
@@ -4131,6 +4229,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                     // Parts Selector
                                     if (parts.length > 1) ...[
                                       SingleChildScrollView(
+                                        controller: _partsScrollController,
                                         scrollDirection: Axis.horizontal,
                                         child: Row(
                                           children: [
@@ -4143,8 +4242,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                               final p = parts[idx];
                                               final isSelected = idx == _currentPartIndex;
                                               return Padding(
+                                                key: isSelected ? _currentPartKey : null,
                                                 padding: const EdgeInsets.only(right: 8.0),
                                                 child: TvFocusableButton(
+                                                  focusNode: isSelected ? _currentPartFocusNode : null,
                                                   focusScale: 1.05,
                                                   borderRadius: BorderRadius.circular(4),
                                                   onPressed: () => _switchPart(idx),
