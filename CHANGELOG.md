@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.36.0](https://github.com/dylansalim3/dTVSteams/compare/v1.35.1...v1.36.0) (2026-12-12)
+
+
+### Features
+
+* **player:** focus current episode in selector and polish web controls ([98ac7fb](https://github.com/dylansalim3/dTVSteams/commit/98ac7fbd726c528888432fceba435d26f0180d98))
+
+
+### Bug Fixes
+
+* **tv-app:** add JVM-safe Base64 fallback for Duboku and increase Kazumi rule timeout ([5ff2910](https://github.com/dylansalim3/dTVSteams/commit/5ff2910cd4eefd057921235065ff6990a0edb11e))
+
 ## [1.35.1](https://github.com/dylansalim3/dTVSteams/compare/v1.35.0...v1.35.1) (2026-12-11)
 
 
