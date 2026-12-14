@@ -161,6 +161,17 @@ export const SHOW_CHANNELS: ShowChannelMeta[] = [
       },
     ],
   },
+  { id: "entertainment_100", name: "娛樂百分百", englishName: "100% Entertainment", emoji: "🎤", poster: "./media/thumb-default.png", tagline: "娛樂話題・遊戲與精彩訪談", fallbackEpisodes: [] },
+  { id: "variety_gathering", name: "綜藝大集合", englishName: "Variety Gathering", emoji: "🎉", poster: "./media/thumb-default.png", tagline: "走訪各地・熱鬧遊戲大集合", fallbackEpisodes: [] },
+  { id: "master_chef", name: "型男大主廚", englishName: "Stylish Chef", emoji: "🍳", poster: "./media/thumb-default.png", tagline: "明星下廚・美食料理大挑戰", fallbackEpisodes: [] },
+  { id: "variety_new_era", name: "綜藝新時代", englishName: "Variety New Era", emoji: "🌟", poster: "./media/thumb-default.png", tagline: "體驗各行各業・探索在地故事", fallbackEpisodes: [] },
+  { id: "hi_come_in", name: "嗨! 營業中", englishName: "Hi, Come In", emoji: "🏠", poster: "./media/thumb-default.png", tagline: "攜手經營・迎接挑戰", fallbackEpisodes: [] },
+  { id: "guo_guang", name: "國光幫幫忙", englishName: "Guo Guang", emoji: "🎙️", poster: "./media/thumb-default.png", tagline: "經典訪談・話題回顧", fallbackEpisodes: [] },
+  { id: "queen", name: "女人我最大", englishName: "Queen", emoji: "💄", poster: "./media/thumb-default.png", tagline: "時尚美妝・生活新知", fallbackEpisodes: [] },
+  { id: "wto_sisters", name: "WTO姐妹會", englishName: "WTO Sister Show", emoji: "🌏", poster: "./media/thumb-default.png", tagline: "各國文化・生活趣談", fallbackEpisodes: [] },
+  { id: "super_taste", name: "食尚玩家", englishName: "Super Taste", emoji: "🍜", poster: "./media/thumb-default.png", tagline: "走訪各地・探索美食", fallbackEpisodes: [] },
+  { id: "all_star_guide", name: "全民星攻略", englishName: "All Star Guide", emoji: "🧩", poster: "./media/thumb-default.png", tagline: "明星答題・知識挑戰", fallbackEpisodes: [] },
+  { id: "dee_girls_talk", name: "小姐不熙娣", englishName: "Dee Girls Talk", emoji: "💬", poster: "./media/thumb-default.png", tagline: "小S主持・犀利話題", fallbackEpisodes: [] },
 ];
 
 const KNOWN_LOCATIONS = [

@@ -99,6 +99,17 @@ pub fn show_meta(show_id: &str) -> (&'static str, &'static str) {
         "all_stars" => ("all_stars", "全明星運動會"),
         "super_ent" => ("super_ent", "小明星大跟班"),
         "hot_shop" => ("hot_shop", "11點熱吵店"),
+        "entertainment_100" => ("entertainment_100", "娛樂百分百"),
+        "variety_gathering" => ("variety_gathering", "綜藝大集合"),
+        "master_chef" => ("master_chef", "型男大主廚"),
+        "variety_new_era" => ("variety_new_era", "綜藝新時代"),
+        "hi_come_in" => ("hi_come_in", "嗨! 營業中"),
+        "guo_guang" => ("guo_guang", "國光幫幫忙"),
+        "queen" => ("queen", "女人我最大"),
+        "wto_sisters" => ("wto_sisters", "WTO姐妹會"),
+        "super_taste" => ("super_taste", "食尚玩家"),
+        "all_star_guide" => ("all_star_guide", "全民星攻略"),
+        "dee_girls_talk" => ("dee_girls_talk", "小姐不熙娣"),
         _ => ("mr_player", "綜藝玩很大"),
     }
 }
@@ -106,6 +117,17 @@ pub fn show_meta(show_id: &str) -> (&'static str, &'static str) {
 pub fn build_channel_page_url(show_id: &str, page: u32) -> String {
     let safe_page = page.max(1);
     let (norm_id, show_name) = show_meta(show_id);
+    let slug = match norm_id {
+        "entertainment_100" => "yu-le-bai-fen-bai",
+        "variety_gathering" => "variety-gathering",
+        "master_chef" => "xing-nan-da-zhu-chu",
+        "hi_come_in" => "來吧-營業中",
+        "guo_guang" => "guo-guang-bang-bang-mang",
+        "queen" => "queen",
+        "wto_sisters" => "wto",
+        "super_taste" => "super-taste",
+        _ => show_name,
+    };
     if norm_id == "mr_player" {
         format!(
             "https://srgoideas.com/%e7%b6%9c%e8%97%9d%e7%8e%a9%e5%be%88%e5%a4%a7-2026-11-08-%e5%8f%b0%e5%8c%97-%e6%90%97%e8%9b%8b%e9%ac%bc%e5%88%b0%e4%bd%a0%e5%ae%b6/?lcp_page0={}#lcp_instance_0",
@@ -114,12 +136,12 @@ pub fn build_channel_page_url(show_id: &str, page: u32) -> String {
     } else if safe_page <= 1 {
         format!(
             "https://srgoideas.com/category/variety-show/{}/",
-            urlencoding::encode(show_name)
+            urlencoding::encode(slug)
         )
     } else {
         format!(
             "https://srgoideas.com/category/variety-show/{}/page/{}/",
-            urlencoding::encode(show_name),
+            urlencoding::encode(slug),
             safe_page
         )
     }
@@ -156,10 +178,11 @@ fn build_overview(show_id: &str, location: &str) -> String {
         "all_stars" => "紅藍兩隊頂尖對決！挑戰各項體育極限，爭奪榮譽總冠軍！".to_string(),
         "super_ent" => "憲哥與Sandy父女聯手主持！麻辣話題與演藝圈八卦獨家大揭密！".to_string(),
         "hot_shop" => "沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！".to_string(),
-        _ => format!(
+        "mr_player" => format!(
             "玩很大全員前進{}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！",
             if location.is_empty() { "台灣" } else { location }
         ),
+        _ => format!("{}精彩節目，歡迎收看！", show_meta(show_id).1),
     }
 }
 
@@ -526,6 +549,32 @@ mod tests {
             "https://srgoideas.com/category/variety-show/%E9%A3%A2%E9%A4%93%E9%81%8A%E6%88%B2/"
         );
         assert!(build_channel_page_url("hot_shop", 3).ends_with("/page/3/"));
+    }
+
+    #[test]
+    fn expanded_shows_use_their_own_catalog_and_episode_identity() {
+        for (id, name, slug) in [
+            ("entertainment_100", "娛樂百分百", "yu-le-bai-fen-bai"),
+            ("variety_gathering", "綜藝大集合", "variety-gathering"),
+            ("master_chef", "型男大主廚", "xing-nan-da-zhu-chu"),
+            ("variety_new_era", "綜藝新時代", "綜藝新時代"),
+            ("hi_come_in", "嗨! 營業中", "來吧-營業中"),
+            ("guo_guang", "國光幫幫忙", "guo-guang-bang-bang-mang"),
+            ("queen", "女人我最大", "queen"),
+            ("wto_sisters", "WTO姐妹會", "wto"),
+            ("super_taste", "食尚玩家", "super-taste"),
+            ("all_star_guide", "全民星攻略", "全民星攻略"),
+            ("dee_girls_talk", "小姐不熙娣", "小姐不熙娣"),
+        ] {
+            let expected = format!("https://srgoideas.com/category/variety-show/{}/page/2/", urlencoding::encode(slug));
+            assert_eq!(build_channel_page_url(id, 2), expected);
+            let html = format!(r#"<h2 class="entry-title"><a href="https://srgoideas.com/episode/">{} 2026-12-01</a></h2>"#, name);
+            let episodes = parse_episodes_html(&html, id);
+            assert_eq!(episodes.len(), 1, "{}", id);
+            assert_eq!(episodes[0].show_id, id);
+            assert_eq!(episodes[0].show_name, name);
+            assert!(!episodes[0].overview.contains("玩很大"));
+        }
     }
 
     #[test]

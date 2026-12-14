@@ -153,7 +153,8 @@ object Parser {
                 title.contains("全明星運動會") -> "紅藍兩隊頂尖對決！挑戰各項體育極限，爭奪榮譽總冠軍！"
                 title.contains("小明星大跟班") -> "憲哥與Sandy父女聯手主持！麻辣話題與演藝圈八卦獨家大揭密！"
                 title.contains("11點熱吵店") -> "沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！"
-                else -> "玩很大全員前進${location}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！"
+                epShowId == "mr_player" -> "玩很大全員前進${location}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！"
+                else -> "${epShowName}精彩節目，歡迎收看！"
             }
 
             result.add(

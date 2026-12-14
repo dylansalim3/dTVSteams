@@ -124,7 +124,9 @@ describe("Video.js v10 React Implementation (https://videojs.org/docs/guides/ins
   });
 
   it("matches mobile channel helpers and keeps trimmed BoardUI header controls", () => {
-    expect(SHOW_CHANNELS.length).toBe(5);
+    expect(SHOW_CHANNELS.map((channel) => channel.id)).toEqual(
+      expect.arrayContaining(["mr_player", "hunger_games", "queen", "super_taste", "hi_come_in"]),
+    );
     expect(LATEST_APK_RELEASE_URL).toBe(
       "https://github.com/dylansalim3/dTVSteams/releases/latest"
     );

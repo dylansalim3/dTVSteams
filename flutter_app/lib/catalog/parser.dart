@@ -377,8 +377,10 @@ class CatalogParser {
         overview = '憲哥與Sandy父女聯手主持！麻辣話題與演藝圈八卦獨家大揭密！';
       } else if (title.contains('11點熱吵店')) {
         overview = '沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！';
-      } else {
+      } else if (epShowId == 'mr_player') {
         overview = '玩很大全員前進$location展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！';
+      } else {
+        overview = '$epShowName精彩節目，歡迎收看！';
       }
 
       out.add(CatalogEpisode(

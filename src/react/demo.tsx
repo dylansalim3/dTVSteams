@@ -1367,7 +1367,7 @@ function AppRouterInner() {
     return episodes[0] || currentChannel.fallbackEpisodes[0];
   }, [episodes, selectedEpId, currentChannel]);
 
-  const parts = activeEp.parts?.length ? activeEp.parts : currentChannel.fallbackEpisodes[0].parts;
+  const parts = activeEp?.parts ?? [];
   const safePartIndex = partIndex < parts.length ? partIndex : 0;
   const activePart = parts[safePartIndex] || parts[0];
 
@@ -1397,7 +1397,7 @@ function AppRouterInner() {
       if (isTyping || e.ctrlKey || e.metaKey || e.altKey) return;
       if (activePortal === "tv" && (e.key === "1" || e.key === "2" || e.key === "3")) {
         const idx = Number(e.key) - 1;
-        if (idx < parts.length && isTheaterOpen) {
+        if (activeEp && idx < parts.length && isTheaterOpen) {
           openTvWatchPage(activeEp.id, idx, { replace: true });
         }
       }
@@ -1405,11 +1405,11 @@ function AppRouterInner() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [parts.length, activePortal, activeEp.id, isTheaterOpen, isLibraryModalOpen, isDesktopSettingsOpen, stateBgUrl]);
+  }, [parts.length, activePortal, activeEp?.id, isTheaterOpen, isLibraryModalOpen, isDesktopSettingsOpen, stateBgUrl]);
 
   useEffect(() => {
     setStreamRetryLevel(0);
-  }, [activeEp.id, safePartIndex]);
+  }, [activeEp?.id, safePartIndex]);
 
   useEffect(() => {
     if (!desktopRuntime || !activeEp?.id || !activeEp?.url) return;
@@ -1436,7 +1436,7 @@ function AppRouterInner() {
     return () => {
       cancelled = true;
     };
-  }, [desktopRuntime, activeEp.id, activeEp.url]);
+  }, [desktopRuntime, activeEp?.id, activeEp?.url]);
 
   const handleToggleFavorite = (ep: EpisodeItem) => {
     const exists = favorites.some((f) => f.id === ep.id);
@@ -1682,8 +1682,8 @@ function AppRouterInner() {
 
   const sameShowOtherEpisodes = useMemo(() => {
     const pool = filteredEpisodes.length > 1 ? filteredEpisodes : episodes;
-    return pool.filter((ep) => ep.id !== activeEp.id);
-  }, [filteredEpisodes, episodes, activeEp.id]);
+    return pool.filter((ep) => ep.id !== activeEp?.id);
+  }, [filteredEpisodes, episodes, activeEp?.id]);
 
   const renderTvEpisodeCard = (ep: EpisodeItem, idx: number) => {
     const showMeta = detectShowChannel(ep);
@@ -1692,7 +1692,7 @@ function AppRouterInner() {
     const resume = getStoredResume(ep.id);
     const isCompleted = Boolean(resume?.completed);
     const isFav = favorites.some((f) => f.id === ep.id);
-    const isSelected = ep.id === activeEp.id;
+    const isSelected = ep.id === activeEp?.id;
     const epPartsList = ep.parts?.length ? ep.parts : [{ label: "Part 1" }];
     const downloadedPartsCount = desktopRuntime
       ? epPartsList.filter((p, pIdx) =>
@@ -2376,7 +2376,7 @@ function AppRouterInner() {
           )}
         >
           {/* Dedicated Video Player Page on both Desktop & Web when an episode is selected; otherwise TV Shows List Page */}
-          {isTheaterOpen ? (
+          {isTheaterOpen && activeEp && activePart ? (
             <>
             <section
               aria-label="影片播放器"

@@ -3,11 +3,24 @@ const SHOW_META = {
   hunger_games: { name: "飢餓遊戲", english: "HUNGER GAMES", subtitle: "飢餓五主 · 美食淘汰戰" },
   all_stars: { name: "全明星運動會", english: "ALL STARS", subtitle: "紅藍對決 · 運動實境" },
   super_ent: { name: "小明星大跟班", english: "SUPER ENT.", subtitle: "憲哥與Sandy · 爆笑話題" },
-  hot_shop: { name: "11點熱吵店", english: "HOT SHOP", subtitle: "沈玉琳與Melody · 辛辣開講" }
+  hot_shop: { name: "11點熱吵店", english: "HOT SHOP", subtitle: "沈玉琳與Melody · 辛辣開講" },
+  entertainment_100: { name: "娛樂百分百", english: "100% ENTERTAINMENT", subtitle: "娛樂話題 · 精彩訪談" },
+  variety_gathering: { name: "綜藝大集合", english: "VARIETY GATHERING", subtitle: "走訪各地 · 熱鬧遊戲" },
+  master_chef: { name: "型男大主廚", english: "STYLISH CHEF", subtitle: "明星下廚 · 美食料理" },
+  variety_new_era: { name: "綜藝新時代", english: "VARIETY NEW ERA", subtitle: "體驗工作 · 探索在地" },
+  hi_come_in: { name: "嗨! 營業中", english: "HI, COME IN", subtitle: "攜手經營 · 迎接挑戰" },
+  guo_guang: { name: "國光幫幫忙", english: "GUO GUANG", subtitle: "經典訪談 · 話題回顧" },
+  queen: { name: "女人我最大", english: "QUEEN", subtitle: "時尚美妝 · 生活新知" },
+  wto_sisters: { name: "WTO姐妹會", english: "WTO SISTER SHOW", subtitle: "各國文化 · 生活趣談" },
+  super_taste: { name: "食尚玩家", english: "SUPER TASTE", subtitle: "走訪各地 · 探索美食" },
+  all_star_guide: { name: "全民星攻略", english: "ALL STAR GUIDE", subtitle: "明星答題 · 知識挑戰" },
+  dee_girls_talk: { name: "小姐不熙娣", english: "DEE GIRLS TALK", subtitle: "小S主持 · 犀利話題" }
 };
 
 function detectShowMeta(showParam, title) {
   if (showParam && SHOW_META[showParam]) return SHOW_META[showParam];
+  const match = Object.values(SHOW_META).find((meta) => title.includes(meta.name));
+  if (match) return match;
   if (title.includes("飢餓遊戲")) return SHOW_META.hunger_games;
   if (title.includes("全明星運動會")) return SHOW_META.all_stars;
   if (title.includes("小明星大跟班")) return SHOW_META.super_ent;

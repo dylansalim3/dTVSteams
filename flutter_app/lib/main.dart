@@ -352,11 +352,8 @@ class _HomeScreenState extends State<HomeScreen> {
       }
     } catch (_) {}
 
-    final fallback = List<CatalogEpisode>.from(
-      currentChannel.fallbackEpisodes.isNotEmpty
-          ? currentChannel.fallbackEpisodes
-          : ShowChannels.defaultChannel.fallbackEpisodes,
-    )..sort(CatalogParser.compareDateDescending);
+    final fallback = List<CatalogEpisode>.from(currentChannel.fallbackEpisodes)
+      ..sort(CatalogParser.compareDateDescending);
     setState(() {
       allEpisodes = fallback;
       _pageCache[1] = fallback;

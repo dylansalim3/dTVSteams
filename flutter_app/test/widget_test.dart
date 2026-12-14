@@ -5,6 +5,14 @@ import 'package:dtvsteams/catalog/parser.dart';
 import 'package:dtvsteams/catalog/show_channel.dart';
 
 void main() {
+  testWidgets('a channel without cached episodes does not show another show', (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: HomeScreen(autoRefresh: false, initialChannelId: 'queen'),
+    ));
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Part 1'), findsNothing);
+  });
+
   testWidgets('Smoke and YouTube 1-by-1 feed verification for HomeScreen', (
     WidgetTester tester,
   ) async {

@@ -232,6 +232,17 @@ class ShowChannels {
     allStars,
     superEnt,
     hotShop,
+    ShowChannel(id: 'entertainment_100', name: '娛樂百分百', englishName: '100% Entertainment', categorySlug: 'yu-le-bai-fen-bai', iconEmoji: '🎤', iconAsset: defaultThumbAsset, tagline: '娛樂話題・遊戲與精彩訪談'),
+    ShowChannel(id: 'variety_gathering', name: '綜藝大集合', englishName: 'Variety Gathering', categorySlug: 'variety-gathering', iconEmoji: '🎉', iconAsset: defaultThumbAsset, tagline: '走訪各地・熱鬧遊戲大集合'),
+    ShowChannel(id: 'master_chef', name: '型男大主廚', englishName: 'Stylish Chef', categorySlug: 'xing-nan-da-zhu-chu', iconEmoji: '🍳', iconAsset: defaultThumbAsset, tagline: '明星下廚・美食料理大挑戰'),
+    ShowChannel(id: 'variety_new_era', name: '綜藝新時代', englishName: 'Variety New Era', categorySlug: '綜藝新時代', iconEmoji: '🌟', iconAsset: defaultThumbAsset, tagline: '體驗各行各業・探索在地故事'),
+    ShowChannel(id: 'hi_come_in', name: '嗨! 營業中', englishName: 'Hi, Come In', categorySlug: '來吧-營業中', iconEmoji: '🏠', iconAsset: defaultThumbAsset, tagline: '攜手經營・迎接挑戰'),
+    ShowChannel(id: 'guo_guang', name: '國光幫幫忙', englishName: 'Guo Guang', categorySlug: 'guo-guang-bang-bang-mang', iconEmoji: '🎙️', iconAsset: defaultThumbAsset, tagline: '經典訪談・話題回顧'),
+    ShowChannel(id: 'queen', name: '女人我最大', englishName: 'Queen', categorySlug: 'queen', iconEmoji: '💄', iconAsset: defaultThumbAsset, tagline: '時尚美妝・生活新知'),
+    ShowChannel(id: 'wto_sisters', name: 'WTO姐妹會', englishName: 'WTO Sister Show', categorySlug: 'wto', iconEmoji: '🌏', iconAsset: defaultThumbAsset, tagline: '各國文化・生活趣談'),
+    ShowChannel(id: 'super_taste', name: '食尚玩家', englishName: 'Super Taste', categorySlug: 'super-taste', iconEmoji: '🍜', iconAsset: defaultThumbAsset, tagline: '走訪各地・探索美食'),
+    ShowChannel(id: 'all_star_guide', name: '全民星攻略', englishName: 'All Star Guide', categorySlug: '全民星攻略', iconEmoji: '🧩', iconAsset: defaultThumbAsset, tagline: '明星答題・知識挑戰'),
+    ShowChannel(id: 'dee_girls_talk', name: '小姐不熙娣', englishName: 'Dee Girls Talk', categorySlug: '小姐不熙娣', iconEmoji: '💬', iconAsset: defaultThumbAsset, tagline: '小S主持・犀利話題'),
   ];
 
   static ShowChannel get defaultChannel => mrPlayer;

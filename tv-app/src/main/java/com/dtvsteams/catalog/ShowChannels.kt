@@ -203,7 +203,18 @@ object ShowChannels {
         hungerGames,
         allStars,
         superEnt,
-        hotShop
+        hotShop,
+        ShowChannel("entertainment_100", "娛樂百分百", "100% Entertainment", "yu-le-bai-fen-bai", "🎤", "娛樂話題・遊戲與精彩訪談"),
+        ShowChannel("variety_gathering", "綜藝大集合", "Variety Gathering", "variety-gathering", "🎉", "走訪各地・熱鬧遊戲大集合"),
+        ShowChannel("master_chef", "型男大主廚", "Stylish Chef", "xing-nan-da-zhu-chu", "🍳", "明星下廚・美食料理大挑戰"),
+        ShowChannel("variety_new_era", "綜藝新時代", "Variety New Era", "綜藝新時代", "🌟", "體驗各行各業・探索在地故事"),
+        ShowChannel("hi_come_in", "嗨! 營業中", "Hi, Come In", "來吧-營業中", "🏠", "攜手經營・迎接挑戰"),
+        ShowChannel("guo_guang", "國光幫幫忙", "Guo Guang", "guo-guang-bang-bang-mang", "🎙️", "經典訪談・話題回顧"),
+        ShowChannel("queen", "女人我最大", "Queen", "queen", "💄", "時尚美妝・生活新知"),
+        ShowChannel("wto_sisters", "WTO姐妹會", "WTO Sister Show", "wto", "🌏", "各國文化・生活趣談"),
+        ShowChannel("super_taste", "食尚玩家", "Super Taste", "super-taste", "🍜", "走訪各地・探索美食"),
+        ShowChannel("all_star_guide", "全民星攻略", "All Star Guide", "全民星攻略", "🧩", "明星答題・知識挑戰"),
+        ShowChannel("dee_girls_talk", "小姐不熙娣", "Dee Girls Talk", "小姐不熙娣", "💬", "小S主持・犀利話題")
     )
 
     val defaultChannel: ShowChannel get() = mrPlayer

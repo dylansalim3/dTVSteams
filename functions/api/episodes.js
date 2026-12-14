@@ -6,6 +6,28 @@ const SHOW_SLUGS = {
   all_stars: "全明星運動會",
   super_ent: "小明星大跟班",
   hot_shop: "11點熱吵店",
+  entertainment_100: "娛樂百分百",
+  variety_gathering: "綜藝大集合",
+  master_chef: "型男大主廚",
+  variety_new_era: "綜藝新時代",
+  hi_come_in: "嗨! 營業中",
+  guo_guang: "國光幫幫忙",
+  queen: "女人我最大",
+  wto_sisters: "WTO姐妹會",
+  super_taste: "食尚玩家",
+  all_star_guide: "全民星攻略",
+  dee_girls_talk: "小姐不熙娣",
+};
+
+const CATEGORY_SLUGS = {
+  entertainment_100: "yu-le-bai-fen-bai",
+  variety_gathering: "variety-gathering",
+  master_chef: "xing-nan-da-zhu-chu",
+  hi_come_in: "來吧-營業中",
+  guo_guang: "guo-guang-bang-bang-mang",
+  queen: "queen",
+  wto_sisters: "wto",
+  super_taste: "super-taste",
 };
 
 const KNOWN_LOCATIONS = [
@@ -47,13 +69,14 @@ function buildOverview(showId, location) {
   if (showId === "hot_shop") {
     return "沈玉琳與Melody瘋狂開講！熱門辛辣話題、生活爆笑日常大解密！";
   }
-  return `玩很大全員前進${location || "台灣"}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！`;
+  if (showId === "mr_player") return `玩很大全員前進${location || "台灣"}展開精采冒險！黃隊與黑隊宿命對決，爆笑遊戲與緊張刺激的命運金球爭奪戰！`;
+  return `${SHOW_SLUGS[showId]}精彩節目，歡迎收看！`;
 }
 
 function parseUpstreamEpisodes(html, showId, showName) {
   const lcpMatch = html.match(/<ul\s+class=["'][^"']*lcp_catlist[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i);
   const articleMatches = !lcpMatch
-    ? html.match(/<(?:h2|h3)[^>]*class=["'][^"']*entry-title[^"']*["'][^>]*>[\s\S]*?<\/(?:h2|h3)>/gi)
+    ? html.match(/<(?:h1|h2|h3)[^>]*class=["'][^"']*entry-title[^"']*["'][^>]*>[\s\S]*?<\/(?:h1|h2|h3)>/gi)
     : null;
   const targetHtml = lcpMatch
     ? lcpMatch[1]
@@ -110,13 +133,14 @@ export async function onRequestGet(context) {
   const rawShow = (url.searchParams.get("show") || "mr_player").trim();
   const showId = SHOW_SLUGS[rawShow] ? rawShow : "mr_player";
   const showName = SHOW_SLUGS[showId];
+  const categorySlug = CATEGORY_SLUGS[showId] || showName;
 
   try {
     const upstreamUrl = showId === "mr_player"
       ? `https://srgoideas.com/%e7%b6%9c%e8%97%9d%e7%8e%a9%e5%be%88%e5%a4%a7-2026-11-08-%e5%8f%b0%e5%8c%97-%e6%90%97%e8%9b%8b%e9%ac%bc%e5%88%b0%e4%bd%a0%e5%ae%b6/?lcp_page0=${page}#lcp_instance_0`
       : (page <= 1
-          ? `https://srgoideas.com/category/variety-show/${encodeURIComponent(showName)}/`
-          : `https://srgoideas.com/category/variety-show/${encodeURIComponent(showName)}/page/${page}/`);
+          ? `https://srgoideas.com/category/variety-show/${encodeURIComponent(categorySlug)}/`
+          : `https://srgoideas.com/category/variety-show/${encodeURIComponent(categorySlug)}/page/${page}/`);
 
     const res = await fetch(upstreamUrl, {
       headers: { "User-Agent": USER_AGENT }
