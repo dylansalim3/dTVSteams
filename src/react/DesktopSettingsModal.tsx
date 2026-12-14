@@ -606,7 +606,7 @@ export const DesktopSettingsModal: React.FC<DesktopSettingsModalProps> = ({
                     安裝 App 與各平台下載教學
                   </div>
                   <p className="text-caption-1-regular text-text-secondary">
-                    可安裝網頁 App (PWA)，或下載 Android 手機 / 電視盒專用 APK、iOS 未簽章 IPA（含 SideStore / AltStore 安裝步驟）與桌面版安裝檔。
+                    可安裝網頁 App (PWA)，或下載 Android 手機 / 電視盒專用 APK、iOS 未簽章 IPA（含 BariStore 免電腦安裝與加入來源教學）與桌面版安裝檔。
                   </p>
                 </div>
                 <Button

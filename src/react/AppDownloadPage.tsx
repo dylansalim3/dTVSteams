@@ -5,6 +5,7 @@ import {
   RiAppleLine,
   RiArrowLeftLine,
   RiCheckLine,
+  RiClipboardLine,
   RiComputerLine,
   RiDownloadCloud2Line,
   RiDownloadLine,
@@ -16,6 +17,7 @@ import {
   RiShareForwardLine,
   RiShieldCheckLine,
   RiSmartphoneLine,
+  RiStore2Line,
   RiTv2Line,
   RiWifiLine,
 } from "@remixicon/react";
@@ -71,6 +73,10 @@ interface ResolvedReleaseAssets {
 const GITHUB_REPO = "dylansalim3/dTVSteams";
 const RELEASES_LATEST_API = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases/latest`;
+/** Canonical dTVSteams AltSource (BariStore / SideStore / AltStore format). */
+const DTVSTEAMS_IOS_SOURCE_URL = "https://dtvsteams.pages.dev/ios/source.json";
+const BARISTORE_SITE_URL = "https://barismd.github.io/BariStore/";
+const BARISTORE_INSTALL_CMD = "curl -fsSL https://barismd.github.io/BariStore/install.sh | sh";
 
 function classifyReleaseAssets(data: {
   tag_name?: string;
@@ -168,6 +174,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
     () => initialTab ?? detectDevicePlatform(),
   );
   const [installNotice, setInstallNotice] = useState<string | null>(null);
+  const [sourceCopied, setSourceCopied] = useState(false);
   useEffect(() => {
     if (initialTab) {
       setActiveTab(initialTab);
@@ -231,6 +238,16 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
     if (!onPromptInstall) return;
     const accepted = await onPromptInstall();
     setInstallNotice(accepted ? "已開始安裝 dTVSteams 網頁 App" : null);
+  };
+
+  const handleCopySourceUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(DTVSTEAMS_IOS_SOURCE_URL);
+      setSourceCopied(true);
+      window.setTimeout(() => setSourceCopied(false), 2000);
+    } catch {
+      setSourceCopied(false);
+    }
   };
 
   const iosIpaDownloadUrl =
@@ -308,7 +325,7 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
               下載 dTVSteams 到您的裝置
             </h1>
             <p className="text-body-2-regular text-text-secondary">
-              支援 iPhone / iPad（免費 Apple ID 透過 SideStore 或 AltStore 安裝）、Android 電視盒專用版、Android 手機與桌面電腦。
+              支援 iPhone / iPad（免費 Apple ID 透過 BariStore 免電腦安裝）、Android 電視盒專用版、Android 手機與桌面電腦。
             </p>
           </div>
           {isLoadingRelease ? <Spinner size="sm" aria-label="載入最新版本" /> : null}
@@ -371,10 +388,10 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
         </SegmentedControl>
       </div>
 
-      {/* iOS Tab — Prioritizing SideStore & AltStore Step-by-Step */}
+      {/* iOS Tab — BariStore first (no computer), then add the dTVSteams source */}
       {activeTab === "ios" ? (
         <div className="flex flex-col gap-4">
-          {/* Direct IPA Download Card */}
+          {/* Direct IPA Download Card + dTVSteams source URL */}
           <section className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 flex-1 items-start gap-3">
@@ -384,16 +401,18 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-title-3-semibold text-text-primary">
-                      dTVSteams iOS 未簽章安裝檔 (.ipa)
+                      dTVSteams iOS 官方來源（BariStore / SideStore / AltStore）
                     </h2>
                     <Chip variant="caption" color="neutral">
                       iOS 15.0+
                     </Chip>
                   </div>
                   <p className="mt-1 text-body-2-regular text-text-secondary">
-                    無需購買 Apple 付費開發者帳號（$99/年），先下載下方 <InlineCode>.ipa</InlineCode>，再使用下方的{" "}
-                    <strong className="font-semibold text-text-primary">SideStore（首選）</strong> 或{" "}
-                    <strong className="font-semibold text-text-primary">AltStore</strong> 簽章安裝。
+                    無需購買 Apple 付費開發者帳號（$99/年）。把下方來源網址加入{" "}
+                    <strong className="font-semibold text-text-primary">BariStore</strong>，
+                    就能在商店內一鍵安裝最新版 <InlineCode>dTVSteams-ios-unsigned.ipa</InlineCode>，
+                    之後有新版也會在 BariStore 提示更新；也可以直接下載下方未簽章{" "}
+                    <InlineCode>.ipa</InlineCode> 手動匯入。
                   </p>
                   <p className="mt-1 break-words text-caption-1-regular tabular-nums text-text-tertiary">
                     {release.iosUnsignedIpa
@@ -430,16 +449,40 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
 
             <Divider className="my-4" />
 
-            {/* Free Apple ID Rules & Dual-Device Warning */}
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {/* dTVSteams source URL (paste into BariStore Sources) */}
+            <div className="rounded-2xl border border-accent-500/35 bg-background-primary-default p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-body-2-medium font-semibold text-text-primary">
+                  <RiStore2Line className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                  <span>dTVSteams 來源網址（複製後貼到 BariStore）</span>
+                </div>
+                <Button
+                  variant="secondary"
+                  size="small"
+                  leadingIcon={sourceCopied ? RiCheckLine : RiClipboardLine}
+                  onClick={() => void handleCopySourceUrl()}
+                >
+                  {sourceCopied ? "已複製" : "複製來源網址"}
+                </Button>
+              </div>
+              <p className="mt-2 break-all rounded-lg bg-background-tertiary-default px-2.5 py-2 text-caption-1-regular text-text-primary" dir="ltr">
+                {DTVSTEAMS_IOS_SOURCE_URL}
+              </p>
+              <p className="mt-2 text-caption-1-regular text-text-secondary">
+                完整網址務必貼完整（以 <InlineCode>source.json</InlineCode> 結尾），只貼網域或檔案頁面連結會顯示「不是 AltSource」。
+                下面的「方法二」有逐步教學。
+              </p>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2">
               <div className="rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
                 <div className="flex items-center gap-2 text-body-2-medium font-semibold text-text-primary">
                   <RiShieldCheckLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
                   <span>免費 Apple ID 使用須知</span>
                 </div>
                 <ul className="mt-2 list-disc space-y-1 ps-5 text-caption-1-regular text-text-secondary">
-                  <li>每台裝置上限安裝 <strong>3 個自簽 App</strong>（SideStore 或 AltStore 本身佔用 1 格，剩 2 格給 dTVSteams 等 App）。</li>
-                  <li>免費開發憑證每 <strong>7 天到期</strong>，須在到期前點一下「Refresh」續簽。</li>
+                  <li>每台裝置上限安裝 <strong>3 個自簽 App</strong>（BariStore 本身跑在 a-Shell 內，不佔這 3 格；若改用 SideStore / AltStore 安裝，它本身會佔 1 格）。</li>
+                  <li>免費開發憑證每 <strong>7 天到期</strong>，須在到期前重新整理續簽（BariStore 有「全部重新整理」與每日自動續簽的捷徑，見方法一第 5 步）。</li>
                   <li>每個帳號每週最多註冊 <strong>10 個 App ID</strong>（安裝單一 App 通常只用 1 個）。</li>
                 </ul>
               </div>
@@ -450,18 +493,18 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                   <span>同時擁有 iPhone + iPad 必看！</span>
                 </div>
                 <p className="mt-2 text-caption-1-regular text-text-secondary">
-                  同一組免費 Apple ID 同時只能保留 1 張開發者憑證。若您用同一個帳號替第二台裝置設定 SideStore / AltStore，第一台裝置的憑證會被撤銷。
+                  同一組免費 Apple ID 的開發憑證同一時間只能在一台裝置上有效。用 BariStore 時，請在第一台裝置的「選項 › Apple ID › 憑證」匯出憑證，再到第二台裝置匯入，兩台就不會互相撤銷。
                 </p>
                 <p className="mt-1.5 text-caption-1-semibold text-text-primary">
-                  建議解法：iPhone 與 iPad 在 SideStore / AltStore 內分別登入「兩組不同的免費 Apple ID」（系統原本的 iCloud 與 App Store 不必登出）。
+                  若改用 SideStore / AltStore，請在兩部裝置分別登入「兩組不同的免費 Apple ID」（系統原本的 iCloud 與 App Store 不必登出）。
                 </p>
               </div>
             </div>
           </section>
 
-          {/* Priority 1: SideStore Step-by-Step Guide */}
+          {/* Method 1: Install BariStore (no computer) */}
           <section
-            aria-label="SideStore 優先安裝教學"
+            aria-label="BariStore 安裝教學"
             className="rounded-3xl border border-accent-500/50 bg-background-secondary-default p-4 shadow-card sm:p-5"
           >
             <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -472,24 +515,24 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <h2 className="text-title-3-semibold text-text-primary">
-                      方法一（首選）：使用 SideStore 安裝與無線自動續簽
+                      方法一（首選）：在 iPhone / iPad 上安裝 BariStore（免電腦）
                     </h2>
                     <Chip variant="caption" color="lime">
-                      推薦・初次設定後免電腦
+                      推薦・免電腦
                     </Chip>
                   </div>
                   <p className="mt-0.5 text-caption-1-regular text-text-secondary">
-                    只需第一次在 Windows / Mac 用 USB 配對，之後直接在 iPhone / iPad 上透過 Wi‑Fi 完成 7 天自動續簽。
+                    只需在同一部 iPhone / iPad 上完成，約幾分鐘。需要 iOS 27 或以上、連上 Wi‑Fi，並準備一組免費 Apple ID。
                   </p>
                 </div>
               </div>
               <a
-                href="https://sidestore.io/"
+                href={BARISTORE_SITE_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
               >
-                <span>SideStore 官網</span>
+                <span>BariStore 官網</span>
                 <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
               </a>
             </div>
@@ -497,35 +540,31 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
             <ol className="mt-4 space-y-3">
               {[
                 {
-                  title: "準備電腦環境與下載配對檔工具",
-                  body: "Windows 請從 Apple 官網下載「傳統桌面版 iTunes 與 iCloud」（切勿使用 Microsoft Store 版本）；於電腦安裝 SideStore 官方提供的 AltServer 與 Pairing 工具（建議參考 sidestore.io 指南）。",
+                  title: "從 App Store 安裝 a-Shell 與 Clash Mi",
+                  body: "在 iPhone / iPad 的 App Store 安裝 a-Shell（或較小的 a-Shell mini，兩者皆可），以及 Clash Mi。BariStore 就跑在 a-Shell 裡面，不佔用 3 個自簽 App 名額。",
                 },
                 {
-                  title: "USB 連接 iPhone / iPad 安裝 SideStore",
-                  body: "開啟 AltServer → 按住 Shift 點擊系統列 AltServer 圖示（Mac 請按住 Option）→ 選擇「Install SideStore」至您的裝置，並輸入您的免費 Apple ID。",
+                  title: "把 Clash Mi 設定成 loopback VPN",
+                  body: "連上 Wi‑Fi 後開啟 Clash Mi，點「Add to Clash Mi」加入 BariStore 的設定檔並連線；若連結沒反應，請在 Clash Mi 用「Add Profile Link」手動貼上 BariStore 官網提供的 loopback.yaml 網址。已經有 LocalDevVPN 等 loopback VPN 也可以直接沿用。",
                 },
                 {
-                  title: "開啟「開發者模式」並信任憑證",
-                  body: "iOS 16 以上請到 iPhone/iPad「設定 → 隱私權與安全性 → 開發者模式」開啟並重開機；再到「設定 → 一般 → VPN 與裝置管理」點擊您的 Apple ID 信任開發者憑證。",
-                },
-                {
-                  title: "安裝並啟動 StosVPN 與匯入配對檔",
+                  title: "在 a-Shell 貼上安裝指令",
                   body: (
                     <>
-                      於電腦用 jitterbugpair 產生 <InlineCode>.mobiledevicepairing</InlineCode>{" "}
-                      配對檔傳至手機；從 App Store 安裝 StosVPN 並開啟連線 → 打開 SideStore App 匯入該配對檔並點「Refresh All」。
+                      打開 a-Shell，將下面這行貼上執行：
+                      <span className="mt-1 block break-all rounded-lg bg-background-tertiary-default px-2.5 py-2 text-caption-1-regular text-text-primary" dir="ltr">
+                        {BARISTORE_INSTALL_CMD}
+                      </span>
                     </>
                   ),
                 },
                 {
-                  title: "匯入 dTVSteams-ios-unsigned.ipa 開始觀看",
-                  body: (
-                    <>
-                      用 Safari 點上方按鈕下載 <InlineCode>.ipa</InlineCode>{" "}
-                      檔案 → 在「檔案」App 選擇分享到「SideStore」（或在 SideStore 右上角「＋」選取{" "}
-                      <InlineCode>.ipa</InlineCode>）即可簽章安裝。日後只要開著 Wi‑Fi + StosVPN，在 SideStore 內點續簽或搭配 iOS「捷徑自動化」即可完全免電腦。
-                    </>
-                  ),
+                  title: "輸入 baristore，跟著引導完成設定",
+                  body: "在 a-Shell 輸入 baristore 並按 Enter，商店會一步步引導開啟開發者模式、完成配對並登入免費 Apple ID。過程中請保持 a-Shell 在前景畫面（iOS 會在背景停掉它）。iOS 16 以上也記得在「設定 → 隱私權與安全性 → 開發者模式」開啟並重新開機。",
+                },
+                {
+                  title: "把 BariStore 加到主畫面並設定自動續簽",
+                  body: "依 BariStore 官網「Shortcuts」教學，用捷徑建立「BariStore」主畫面圖示與「Refresh all」自動續簽（每天自動執行），之後開商店、續簽都不必再開電腦。使用期間請保持 Clash Mi 的 loopback VPN 連線並連上 Wi‑Fi；a-Shell 閃退時，重新輸入 baristore 即可回到商店。",
                 },
               ].map((step, i) => (
                 <li
@@ -548,71 +587,65 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
             </ol>
           </section>
 
-          {/* Priority 2: AltStore Step-by-Step Guide */}
+          {/* Method 2: Add the dTVSteams source in BariStore */}
           <section
-            aria-label="AltStore 安裝教學"
-            className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5"
+            aria-label="在 BariStore 加入 dTVSteams 來源教學"
+            className="rounded-3xl border border-accent-500/50 bg-background-secondary-default p-4 shadow-card sm:p-5"
           >
-            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
-                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-tertiary-default text-body-2-medium font-bold text-text-primary">
-                  2
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-title-3-semibold text-text-primary">
-                      方法二：使用 AltStore 安裝（家中常開電腦自動續簽）
-                    </h2>
-                    <Chip variant="caption" color="cyan">
-                      Wi‑Fi 同網自動續簽
-                    </Chip>
-                  </div>
-                  <p className="mt-0.5 text-caption-1-regular text-text-secondary">
-                    適合平常會開啟 Windows / Mac 電腦的使用者，只要電腦與 iPhone/iPad 在同一條 Wi‑Fi 即會背景續簽。
-                  </p>
+            <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent-500 text-body-2-medium font-bold text-[var(--color-text-on-accent)]">
+                2
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-title-3-semibold text-text-primary">
+                    方法二：在 BariStore 加入 dTVSteams 來源（新增教學）
+                  </h2>
+                  <Chip variant="caption" color="lime">
+                    加一次・之後自動更新
+                  </Chip>
                 </div>
+                <p className="mt-0.5 text-caption-1-regular text-text-secondary">
+                  來源就是一個商店目錄位址。加入一次之後，dTVSteams 會出現在 BariStore 的「精選」裡，新版本發佈時也會在「更新」提示你一鍵更新，不必每次手動下載 .ipa。
+                </p>
               </div>
-              <a
-                href="https://altstore.io/"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
-              >
-                <span>AltStore 官網</span>
-                <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
-              </a>
             </div>
 
             <ol className="mt-4 space-y-3">
               {[
                 {
-                  title: "在電腦安裝 AltServer（並設定 Windows iTunes / iCloud）",
-                  body: "從 altstore.io 下載安裝 AltServer。若使用 Windows，請同樣先安裝官方傳統桌機版 iTunes 與 iCloud（勿裝 Microsoft Store 版）。",
-                },
-                {
-                  title: "透過 USB 將 AltStore 安裝進 iPhone / iPad",
-                  body: "插上 USB 傳輸線並在手機點擊「信任此電腦」→ 點擊電腦工作列 AltServer →「Install AltStore」→ 輸入免費 Apple ID 與密碼。",
-                },
-                {
-                  title: "開啟開發者模式與信任開發憑證",
-                  body: "前往「設定 → 隱私權與安全性 → 開發者模式」開啟，並在「一般 → VPN 與裝置管理」信任自己的 Apple ID。",
-                },
-                {
-                  title: "下載 .ipa 並在 AltStore「My Apps」安裝",
+                  title: "複製 dTVSteams 來源網址",
                   body: (
                     <>
-                      確認電腦 AltServer 保持開啟且手機連上同一組 Wi‑Fi → 用 Safari 下載{" "}
-                      <InlineCode>dTVSteams-ios-unsigned.ipa</InlineCode> → 於 AltStore「My Apps」按左上角「＋」選取{" "}
-                      <InlineCode>.ipa</InlineCode> 安裝完成。
+                      先複製上方「dTVSteams 來源網址」那段完整網址（以 <InlineCode>source.json</InlineCode> 結尾）：
+                      <span className="mt-1 block break-all rounded-lg bg-background-tertiary-default px-2.5 py-2 text-caption-1-regular text-text-primary" dir="ltr">
+                        {DTVSTEAMS_IOS_SOURCE_URL}
+                      </span>
                     </>
                   ),
+                },
+                {
+                  title: "打開 BariStore 的「來源」頁面",
+                  body: "開啟 BariStore 後，點上方工具列的「來源」圖示（多層圖示），或到「精選」頁往下找到「來源」入口，進入來源列表頁面。",
+                },
+                {
+                  title: "在「添加來源」貼上網址並點「添加來源」",
+                  body: "在「添加來源」欄位貼上剛才複製的完整網址，點「添加來源」按鈕（或直接按 Enter）。成功時會提示「已添加來源。正在載入它的 App…」，欄位會清空。",
+                },
+                {
+                  title: "回「精選」找到 dTVSteams 並點「安裝」",
+                  body: "等載入完成後回到「精選」，搜尋或捲動找到「dTVSteams」，點進去確認版本為最新版後點「安裝」。第一次安裝會請你選擇簽章方式（Apple ID 或憑證），選你的免費 Apple ID 即可。安裝中的步驟請保持 a-Shell 在前景。",
+                },
+                {
+                  title: "之後在「我的 App」續簽、在「更新」升級",
+                  body: "安裝完成後，回到主畫面開啟 dTVSteams 即可觀看。免費 Apple ID 仍是 7 天到期，請在到期前到「我的 App」點「全部重新整理」續簽（或用方法一設定的每日自動續簽捷徑）；有新版時「更新」頁會顯示，點「更新」或「全部更新」即可（會保留 App 資料）。",
                 },
               ].map((step, i) => (
                 <li
                   key={step.title}
                   className="flex items-start gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-3.5"
                 >
-                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-separator-border bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-secondary">
+                  <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-accent-500/40 bg-accent-500/15 text-caption-1-semibold tabular-nums text-[var(--color-accent-foreground)]">
                     {i + 1}
                   </span>
                   <div className="min-w-0 flex-1">
@@ -626,9 +659,110 @@ export const AppDownloadPage: React.FC<AppDownloadPageProps> = ({
                 </li>
               ))}
             </ol>
+
+            <div className="mt-4 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
+              <div className="flex items-center gap-2 text-body-2-medium font-semibold text-text-primary">
+                <RiErrorWarningLine className="size-4 text-[var(--color-accent-foreground)]" aria-hidden="true" />
+                <span>加入來源失敗時先檢查這三點</span>
+              </div>
+              <ul className="mt-2 list-disc space-y-1 ps-5 text-caption-1-regular text-text-secondary">
+                <li>網址有沒有貼完整：必須是完整網址並以 <InlineCode>source.json</InlineCode> 結尾，只貼網域會顯示「不是 AltSource」。</li>
+                <li>先確認已連上 Wi‑Fi 並連線 Clash Mi 的 loopback VPN，再回「來源」頁重新整理一次。</li>
+                <li>提示「你已經有這個來源了」代表已加入過，回到「精選」搜尋 dTVSteams 即可，不必重複加入；想移除時在來源頁左滑該列點「刪除」（已安裝的 App 不會被刪）。</li>
+              </ul>
+              <p className="mt-2 text-caption-1-regular text-text-secondary">
+                這個來源同樣適用於 SideStore 與 AltStore：在它們的「來源 / Sources」加入同一條網址即可。若 BariStore 裡找不到 dTVSteams，也可以直接點上方「下載 iOS .ipa」，再在 BariStore 點「Add IPA」選取該檔案安裝。
+              </p>
+            </div>
           </section>
 
-          {/* Method 3: Safari PWA */}
+          {/* Fallback: SideStore / AltStore manual IPA (still supported) */}
+          <section
+            aria-label="SideStore 與 AltStore 備用安裝教學"
+            className="rounded-3xl border border-border-button-default bg-background-secondary-default p-4 shadow-card sm:p-5"
+          >
+            <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex min-w-0 flex-1 items-start gap-2.5 sm:items-center">
+                <span className="flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-button-default bg-background-tertiary-default text-body-2-medium font-bold text-text-primary">
+                  3
+                </span>
+                <div className="min-w-0 flex-1">
+                  <h2 className="text-title-3-semibold text-text-primary">
+                    備用方法：SideStore / AltStore 手動匯入 .ipa
+                  </h2>
+                  <p className="mt-0.5 text-caption-1-regular text-text-secondary">
+                    電腦環境已就緒、或 iOS 版本低於 BariStore 需求時再用這招。第一次需要用電腦 USB 配對一次，之後即可在裝置上續簽。
+                  </p>
+                </div>
+              </div>
+              <div className="flex shrink-0 flex-wrap items-center gap-2">
+                <a
+                  href="https://sidestore.io/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
+                >
+                  <span>SideStore 官網</span>
+                  <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
+                </a>
+                <a
+                  href="https://altstore.io/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border-button-default bg-background-primary-default px-3 py-1.5 text-caption-1-semibold text-text-primary hover:border-border-button-hover"
+                >
+                  <span>AltStore 官網</span>
+                  <RiExternalLinkLine className="size-3.5" aria-hidden="true" />
+                </a>
+              </div>
+            </div>
+
+            <ol className="mt-4 space-y-3">
+              <li className="flex items-start gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-separator-border bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-secondary">
+                  1
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-2-medium font-semibold text-text-primary">
+                    在電腦安裝 AltServer 並用 USB 裝好 SideStore 或 AltStore
+                  </div>
+                  <p className="mt-1 text-caption-1-regular text-text-secondary">
+                    Windows 請先從 Apple 官網安裝「傳統桌面版 iTunes 與 iCloud」（勿使用 Microsoft Store 版本），Mac 直接安裝 AltServer。用 USB 連接 iPhone / iPad，透過 AltServer 的「Install SideStore」或「Install AltStore」裝進裝置並輸入免費 Apple ID。SideStore 還需依官網指南產生配對檔並安裝 StosVPN。
+                  </p>
+                </div>
+              </li>
+              <li className="flex items-start gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-separator-border bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-secondary">
+                  2
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-2-medium font-semibold text-text-primary">
+                    開啟開發者模式並信任憑證
+                  </div>
+                  <p className="mt-1 text-caption-1-regular text-text-secondary">
+                    iOS 16 以上請到「設定 → 隱私權與安全性 → 開發者模式」開啟並重開機；再到「設定 → 一般 → VPN 與裝置管理」信任自己的 Apple ID。
+                  </p>
+                </div>
+              </li>
+              <li className="flex items-start gap-3 rounded-2xl border border-separator-border bg-background-primary-default p-3.5">
+                <span className="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border border-separator-border bg-background-secondary-default text-caption-1-semibold tabular-nums text-text-secondary">
+                  3
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="text-body-2-medium font-semibold text-text-primary">
+                    匯入 .ipa（或加入同一個來源網址）
+                  </div>
+                  <p className="mt-1 text-caption-1-regular text-text-secondary">
+                    把 dTVSteams 的來源網址（上方那條）加入 SideStore / AltStore 的來源列表後直接安裝；或用 Safari 下載{" "}
+                    <InlineCode>dTVSteams-ios-unsigned.ipa</InlineCode>，在「檔案」分享到 SideStore，或在 AltStore「My Apps」按「＋」選取{" "}
+                    <InlineCode>.ipa</InlineCode> 安裝。AltStore 續簽時電腦的 AltServer 要保持開啟，SideStore 續簽時保持 Wi‑Fi 與 StosVPN 連線。
+                  </p>
+                </div>
+              </li>
+            </ol>
+          </section>
+
+          {/* Safari PWA (no expiry) */}
           <section className="rounded-3xl border border-separator-border bg-background-secondary-default p-4">
             <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex min-w-0 flex-1 items-start gap-3">

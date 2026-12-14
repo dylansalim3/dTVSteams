@@ -1,0 +1,40 @@
+{
+  "name": "dTVSteams",
+  "identifier": "com.dtvsteams.dtvsteams.source",
+  "subtitle": "dTVSteams 官方來源 — iOS 未簽章安裝檔",
+  "description": "dTVSteams iOS 版（未簽章 .ipa）。在 BariStore（或 SideStore / AltStore）加入此來源後，即可在商店內一鍵安裝並接收後續更新；免費 Apple ID 仍適用 7 天續簽規則。需 iOS 15.0 或以上。",
+  "iconURL": "https://dtvsteams.pages.dev/ios/icon-512.png",
+  "tintColor": "E11D48",
+  "website": "https://dtvsteams.pages.dev/apps",
+  "apps": [
+    {
+      "name": "dTVSteams",
+      "bundleIdentifier": "com.dtvsteams.dtvsteams",
+      "developerName": "dTVSteams",
+      "subtitle": "影視串流播放器（iOS）",
+      "localizedDescription": "整合多個影視來源的串流播放器，支援離線下載與跨平台觀看。此為最新正式版 iOS 未簽章安裝檔，下載後由 BariStore 以您的免費 Apple ID 簽章安裝。",
+      "iconURL": "https://dtvsteams.pages.dev/ios/icon-512.png",
+      "tintColor": "E11D48",
+      "category": "entertainment",
+      "versions": [
+        {
+          "version": "1.35.1",
+          "buildVersion": "1.35.1",
+          "date": "2026-12-11",
+          "size": 10731647,
+          "sha256": "3304a22c3b90597856cab659714f1db30767478dbd8265f8e0735eee1780a3f0",
+          "minOSVersion": "15.0",
+          "localizedDescription": "dTVSteams v1.35.1 iOS 未簽章版，指向 GitHub 最新正式版安裝檔，之後的版本也會自動更新到這裡。",
+          "downloadURL": "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-ios-unsigned.ipa"
+        }
+      ],
+      "appPermissions": {
+        "entitlements": [],
+        "privacy": {
+          "NSPhotoLibraryUsageDescription": "dTVSteams 需要存取相簿以保存截圖與海報圖片。",
+          "NSCameraUsageDescription": "dTVSteams 需要使用相機掃描電視配對 QR Code。"
+        }
+      }
+    }
+  ]
+}

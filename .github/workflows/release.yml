@@ -4,6 +4,24 @@ on:
   push:
     branches:
       - main
+    # Docs/guide-only merges (e.g. the iOS BariStore guide + /ios/source.json)
+    # must still reach the live site. Scoping the push trigger by path keeps
+    # everyday main pushes (Flutter/Tauri/CI-only) from firing a full release
+    # run; the deploy-web job below only runs when web files actually changed.
+    paths:
+      - "src/react/**"
+      - "functions/**"
+      - "public/**"
+      - "catalog-core/**"
+      - "scripts/build.mjs"
+      - "scripts/build-videojs10.mjs"
+      - "scripts/thumbnail-generator.mjs"
+      - "wrangler.toml"
+      - "package.json"
+      - "package-lock.json"
+      - "tsconfig.json"
+      - "postcss.config.mjs"
+      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       force_build:
@@ -477,7 +495,10 @@ jobs:
   deploy-web:
     name: Deploy Web (Cloudflare Pages on Web Changes)
     needs: release-please
-    if: ${{ (needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) && (needs.release-please.outputs.web_changed == 'true' || inputs.force_web_deploy == true) }}
+    # Also deploy on a plain web-path push to main (docs/guide-only merges have
+    # no release_created): github.event_name == 'push' with no new release means
+    # this run was triggered by a web file change, so deploy without a version bump.
+    if: ${{ ((needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) && (needs.release-please.outputs.web_changed == 'true' || inputs.force_web_deploy == true)) || (github.event_name == 'push' && needs.release-please.outputs.release_created != 'true' && inputs.force_build != true) }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code

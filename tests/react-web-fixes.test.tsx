@@ -728,7 +728,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     window.matchMedia = originalMatchMedia;
   });
 
-  it("opens dedicated cross-platform Download & Setup Center from Web header with SideStore-prioritized iOS guide, Android TV/Phone APKs, and Desktop installers", async () => {
+  it("opens dedicated cross-platform Download & Setup Center from Web header with BariStore-first iOS guide, Android TV/Phone APKs, and Desktop installers", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL) => {
@@ -805,7 +805,8 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     });
     expect(window.location.pathname).toBe("/apps");
 
-    // Verify iOS tab prioritizes SideStore first, then AltStore, and explains iPhone + iPad dual-Apple-ID setup
+    // Verify iOS tab leads with BariStore (no computer), then the add-a-source
+    // guide, keeps SideStore/AltStore as fallback, and explains iPhone + iPad setup
     const iosRadio = screen.getByRole("radio", { name: /iOS/ });
     const androidRadio = screen.getByRole("radio", { name: /Android/ });
     const desktopRadio = screen.getByRole("radio", { name: /桌面版/ });
@@ -813,10 +814,13 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
     expect(androidRadio.className).toContain("min-w-0");
     expect(desktopRadio.className).toContain("min-w-0");
     fireEvent.click(iosRadio);
-    expect(screen.getByText(/方法一（首選）：使用 SideStore/)).toBeTruthy();
-    expect(screen.getByText(/方法二：使用 AltStore/)).toBeTruthy();
+    expect(screen.getByText(/方法一（首選）：在 iPhone \/ iPad 上安裝 BariStore/)).toBeTruthy();
+    expect(screen.getByText(/方法二：在 BariStore 加入 dTVSteams 來源/)).toBeTruthy();
+    expect(screen.getByText(/備用方法：SideStore \/ AltStore 手動匯入/)).toBeTruthy();
+    expect(screen.getAllByText(/dtvsteams\.pages\.dev\/ios\/source\.json/).length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText(/同時擁有 iPhone \+ iPad 必看/)).toBeTruthy();
     expect(screen.getByRole("link", { name: /下載 iOS \.ipa/ })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /複製來源網址/ })).toBeTruthy();
     expect(screen.queryByText(/\*\*SideStore/)).toBeNull();
     expect(screen.queryByText(/`\.ipa`/)).toBeNull();
 

@@ -69,6 +69,8 @@ if (fs.existsSync(distSwPath)) {
 // and serves .well-known App Links / Universal Links descriptors as JSON
 const cfHeaders = `/sw.js
   Cache-Control: no-cache, no-store, must-revalidate
+/ios/source.json
+  Cache-Control: public, max-age=300
 /index.html
   Cache-Control: no-cache, must-revalidate
 /bundle.js
@@ -83,6 +85,8 @@ const cfHeaders = `/sw.js
 fs.writeFileSync(path.join(dist, "_headers"), cfHeaders, "utf-8");
 copyDirSync(path.join(publicDir, "media"), path.join(dist, "media"));
 copyDirSync(path.join(publicDir, ".well-known"), path.join(dist, ".well-known"));
+// BariStore/SideStore/AltStore AltSource (public/ios/source.json + icon)
+copyDirSync(path.join(publicDir, "ios"), path.join(dist, "ios"));
 console.log("✓ Hydrated dist/ with public catalog, media, favicons, .well-known, and PWA assets");
 
 // 3. Copy Cloudflare Pages Functions once into dist/functions
