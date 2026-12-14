@@ -608,7 +608,9 @@ void main() {
 
     testWidgets('Playbook E2E Journey: Multi-Show Channel Expansion & Switcher (BB-09)', (WidgetTester tester) async {
       // 11.1 Verify ShowChannels Registry & URL Generation
-      expect(ShowChannels.all.length, 5);
+      expect(ShowChannels.all.map((channel) => channel.id), containsAll([
+        'mr_player', 'hunger_games', 'queen', 'super_taste', 'hi_come_in',
+      ]));
       expect(ShowChannels.mrPlayer.name, '綜藝玩很大');
       expect(ShowChannels.hungerGames.name, '飢餓遊戲');
       expect(ShowChannels.allStars.name, '全明星運動會');

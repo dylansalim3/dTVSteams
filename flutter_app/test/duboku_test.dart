@@ -667,6 +667,8 @@ media_1.ts
       expect(find.text('獨播庫'), findsOneWidget);
 
       // Tapping 獨播庫 navigates to DubokuScreen
+      await tester.ensureVisible(find.byKey(const Key('duboku_entry_button')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('duboku_entry_button')));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
