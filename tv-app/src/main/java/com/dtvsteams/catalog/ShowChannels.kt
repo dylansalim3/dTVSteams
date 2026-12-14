@@ -254,6 +254,17 @@ object ShowChannels {
         "all_stars" -> R.drawable.show_all_stars
         "super_ent" -> R.drawable.show_super_ent
         "hot_shop" -> R.drawable.show_hot_shop
+        "entertainment_100" -> R.drawable.show_entertainment_100
+        "variety_gathering" -> R.drawable.show_variety_gathering
+        "master_chef" -> R.drawable.show_master_chef
+        "variety_new_era" -> R.drawable.show_variety_new_era
+        "hi_come_in" -> R.drawable.show_hi_come_in
+        "guo_guang" -> R.drawable.show_guo_guang
+        "queen" -> R.drawable.show_queen
+        "wto_sisters" -> R.drawable.show_wto_sisters
+        "super_taste" -> R.drawable.show_super_taste
+        "all_star_guide" -> R.drawable.show_all_star_guide
+        "dee_girls_talk" -> R.drawable.show_dee_girls_talk
         else -> R.drawable.thumb_default
     }
 

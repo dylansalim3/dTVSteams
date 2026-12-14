@@ -1,6 +1,17 @@
 import { test } from 'vitest';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { SHOW_CHANNELS } from '../src/react/channels.ts';
 import { onRequestGet } from '../functions/api/episodes.js';
+
+test('every show channel ships a real poster icon (no generic thumbnail fallback)', () => {
+  for (const ch of SHOW_CHANNELS) {
+    assert.match(ch.poster, /^\.\/media\/shows\/[a-z0-9_]+\.jpg$/, `${ch.id} poster should be a show icon`);
+    assert.equal(fs.existsSync(new URL(`../public/${ch.poster.slice(2)}`, import.meta.url)), true, `${ch.id} icon missing on disk`);
+    assert.equal(fs.existsSync(new URL(`../flutter_app/assets/media/shows/${ch.id}.jpg`, import.meta.url)), true, `${ch.id} flutter icon missing`);
+    assert.equal(fs.existsSync(new URL(`../tv-app/src/main/res/drawable/show_${ch.id}.jpg`, import.meta.url)), true, `${ch.id} tv drawable missing`);
+  }
+});
 
 test('new shows fetch their own category and return matching episodes', async () => {
   const originalFetch = globalThis.fetch;
