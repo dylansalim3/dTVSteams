@@ -32,8 +32,8 @@ import java.net.URI
 
 class ParityFeaturesTest {
     @Test
-    fun showChannels_matchAll5VarietyShows() {
-        assertEquals(5, ShowChannels.all.size)
+    fun showChannels_includeExistingAndExpandedVarietyShows() {
+        assertTrue(ShowChannels.all.map { it.id }.containsAll(listOf("mr_player", "hunger_games", "queen", "super_taste", "hi_come_in")))
         assertEquals("mr_player", ShowChannels.defaultChannel.id)
         assertEquals("🎬", ShowChannels.getEmoji("dbku"))
         assertEquals("🎥", ShowChannels.getEmoji("kubb"))
