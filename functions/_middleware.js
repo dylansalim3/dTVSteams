@@ -3,6 +3,11 @@ const SHORT_DOWNLOAD_REDIRECTS = {
   "/tv.apk": "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-tv-release.apk",
   "/apk": "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-release.apk",
   "/ipa": "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-ios-unsigned.ipa",
+  // BariStore / SideStore / AltStore source (AltSource JSON). The short
+  // paths just help people find the canonical https://dtvsteams.pages.dev/ios/source.json.
+  "/ios": "https://dtvsteams.pages.dev/ios/source.json",
+  "/ios-source": "https://dtvsteams.pages.dev/ios/source.json",
+  "/source.json": "https://dtvsteams.pages.dev/ios/source.json",
 };
 
 const ASSET_LINKS_JSON = JSON.stringify(

@@ -123,4 +123,19 @@ describe("ShareLinkModal & Deep Link helpers", () => {
     const aasaBody = await aasaRes.json();
     expect(aasaBody.applinks.details[0].appIDs).toContain("com.dtvsteams.dtvsteams");
   });
+
+  it("redirects /ios and /ios-source short paths to the canonical AltSource", async () => {
+    // @ts-expect-error untyped JS Cloudflare Pages middleware
+    const { onRequest } = (await import("../functions/_middleware.js")) as {
+      onRequest: (ctx: { request: Request; next: () => Response }) => Promise<Response>;
+    };
+    for (const p of ["/ios", "/ios-source", "/source.json"]) {
+      const res = await onRequest({
+        request: new Request(`https://dtvsteams.pages.dev${p}`),
+        next: () => new Response("next"),
+      });
+      expect(res.status).toBe(302);
+      expect(res.headers.get("location")).toBe("https://dtvsteams.pages.dev/ios/source.json");
+    }
+  });
 });

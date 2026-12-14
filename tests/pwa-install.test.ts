@@ -42,6 +42,48 @@ describe("PWA install platform detection", () => {
     expect(resolvePwaPlatform(undefined)).toBe("desktop");
   });
 
+  it("publishes a valid dTVSteams AltSource for BariStore (bundle, latest IPA, min iOS)", () => {
+    const raw = fs.readFileSync(path.resolve("public/ios/source.json"), "utf-8");
+    const doc = JSON.parse(raw) as {
+      name?: string;
+      identifier?: string;
+      iconURL?: string;
+      apps?: Array<{
+        name?: string;
+        bundleIdentifier?: string;
+        iconURL?: string;
+        versions?: Array<{
+          version?: string;
+          buildVersion?: string;
+          size?: number;
+          sha256?: string;
+          minOSVersion?: string;
+          downloadURL?: string;
+        }>;
+      }>;
+    };
+    expect(doc.name).toBe("dTVSteams");
+    expect(doc.identifier).toBeTruthy();
+    expect(doc.iconURL).toContain("https://dtvsteams.pages.dev/ios/icon-512.png");
+    expect(doc.apps).toHaveLength(1);
+    const app = doc.apps![0];
+    // Must match the Flutter iOS bundle id, or BariStore cannot install/update it.
+    expect(app.bundleIdentifier).toBe("com.dtvsteams.dtvsteams");
+    expect(app.versions).toHaveLength(1);
+    const v = app.versions![0];
+    // BariStore compares version strings for updates: must NOT carry the "v" prefix.
+    expect(v.version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(v.buildVersion).toBe(v.version);
+    expect(v.minOSVersion).toBe("15.0");
+    expect(v.size).toBeGreaterThan(0);
+    expect(v.sha256).toMatch(/^[0-9a-f]{64}$/);
+    // Stable-parameter download URL so the source always points at the newest release.
+    expect(v.downloadURL).toBe(
+      "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-ios-unsigned.ipa",
+    );
+    expect(fs.existsSync(path.resolve("public/ios/icon-512.png"))).toBe(true);
+  });
+
   it("configures sw.js for network-first bundle updates and auto-bumps cache in build.mjs", () => {
     const sw = fs.readFileSync(path.resolve("public/sw.js"), "utf-8");
     expect(sw).toContain('url.pathname === "/bundle.js"');
