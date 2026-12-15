@@ -2519,13 +2519,13 @@ function AppRouterInner() {
                             openTvWatchPage(activeEp.id, next, { replace: true });
                           }
                         }}
-                        className="min-w-0 flex-1"
+                        className="min-w-0 basis-full sm:basis-auto sm:flex-1"
                       >
                         {parts.map((part, idx) => (
                           <SegmentedControlItem
                             key={part.label + idx}
                             id={String(idx)}
-                            className="flex-1"
+                            className="min-h-11 min-w-0 flex-1"
                           >
                             {part.label}
                           </SegmentedControlItem>

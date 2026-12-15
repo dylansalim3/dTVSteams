@@ -1626,6 +1626,7 @@ export const VideoJs10Player: React.FC<VideoJs10PlayerProps> = ({
       >
         <VideoPlayer title={title} poster={poster}>
           <VideoSkin
+            className="dark"
             style={
               {
                 width: "100%",
