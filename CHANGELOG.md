@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.36.1](https://github.com/dylansalim3/dTVSteams/compare/v1.36.0...v1.36.1) (2026-12-16)
+
+
+### Bug Fixes
+
+* download real video for HLS streams without .m3u8 URLs ([94ac1f9](https://github.com/dylansalim3/dTVSteams/commit/94ac1f95f4dad13817dc66646e35dbefcd4bc4e5))
+* download real video for HLS streams without .m3u8 URLs ([300fb59](https://github.com/dylansalim3/dTVSteams/commit/300fb591381d6ffbed22a0294a2506e71cef34fd))
+
 ## [1.36.0](https://github.com/dylansalim3/dTVSteams/compare/v1.35.1...v1.36.0) (2026-12-16)
 
 
