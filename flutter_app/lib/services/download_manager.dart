@@ -247,7 +247,13 @@ class DownloadManager extends ChangeNotifier {
   }
 
   void _syncBackgroundDownloadService() {
-    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return;
+    // Android: foreground service. iOS: UIApplication background task, so a
+    // download keeps going for a while after the app is backgrounded.
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
     final active = activeDownloads;
     final queued = queuedDownloads;
     final shouldRun = active.isNotEmpty || queued.isNotEmpty;
@@ -743,6 +749,7 @@ class DownloadManager extends ChangeNotifier {
           final seenPaths = <String>{};
           for (final raw in list) {
             final item = DownloadItem.fromJson(raw as Map<String, dynamic>);
+            _rebaseStalePath(item, downloadDir.path);
             final dedupKey = _itemDedupKey(item);
             if (!seenPaths.add(dedupKey)) {
               continue;
@@ -793,6 +800,23 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// iOS moves the app's data container (new UUID in the path) when the IPA
+  /// is reinstalled or updated, so absolute paths saved in the manifest go
+  /// stale. When the saved path is gone but a file with the same name sits in
+  /// the current download directory, point the item at it.
+  void _rebaseStalePath(DownloadItem item, String downloadDirPath) {
+    final path = item.localFilePath;
+    if (path.isEmpty) return;
+    if (File(path).existsSync() || Directory('$path.hls_parts').existsSync()) return;
+    final name = path.split(RegExp(r'[/\\]')).last;
+    if (name.isEmpty) return;
+    final candidate = '$downloadDirPath${Platform.pathSeparator}$name';
+    if (candidate == path) return;
+    if (File(candidate).existsSync() || Directory('$candidate.hls_parts').existsSync()) {
+      item.localFilePath = candidate;
+    }
+  }
+
   /// Scans download directory to register any video files on disk
   Future<void> _scanDirectoryForFiles(Directory downloadDir) async {
     try {
@@ -813,7 +837,7 @@ class DownloadManager extends ChangeNotifier {
 
           // Parse pattern: ({showId}_)?{date}_{sanitizedTitle}_{partLabel}.mp4/.ts
           final matchWithShow = RegExp(
-                  r'^([a-z_]+)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part[\s_]*\d+)\.(?:mp4|ts)$',
+                  r'^([a-z][a-z0-9_]*)_([0-9]{4}-[0-9]{2}-[0-9]{2})_(.+)_(Part[\s_]*\d+)\.(?:mp4|ts)$',
                   caseSensitive: false)
               .firstMatch(fileName);
           final matchWithoutShow = RegExp(
@@ -1807,7 +1831,9 @@ class DownloadManager extends ChangeNotifier {
           late StreamSubscription<List<int>> subscription;
           final completer = Completer<void>();
 
-          subscription = streamedResponse.stream.listen(
+          // Idle timeout: a socket can stall silently (e.g. after iOS suspends
+          // the app) and would otherwise hang the download forever.
+          subscription = streamedResponse.stream.timeout(const Duration(seconds: 45)).listen(
             (chunk) {
               if (cancelToken.isCancelled ||
                   currentItem.status == DownloadStatus.paused ||

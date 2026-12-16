@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../services/download_manager.dart';
 import '../services/storage_service.dart';
@@ -168,7 +169,10 @@ class StorageLocationHelper {
                                 Divider(color: AppColors.borderSubtle, height: 1),
                               ],
 
-                              // Option 4: Custom Directory Picker / Input
+                              // Option 4: Custom Directory Picker / Input.
+                              // iOS apps are sandboxed and have no folder picker
+                              // channel, so the option would do nothing there.
+                              if (defaultTargetPlatform != TargetPlatform.iOS)
                               ListTile(
                                 dense: true,
                                 contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.md, vertical: AppSpacing.xs),
