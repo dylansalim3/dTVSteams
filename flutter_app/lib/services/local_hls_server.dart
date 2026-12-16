@@ -18,8 +18,35 @@ class LocalHlsServer {
   static final LocalHlsServer instance = LocalHlsServer._();
 
   /// Whether a local file must be routed through this server to be playable.
-  static bool needsLocalHls(File file) =>
-      (Platform.isIOS || Platform.isMacOS) && file.path.toLowerCase().endsWith('.ts');
+  ///
+  /// Checks the bytes, not only the extension: older downloads of HLS
+  /// streams whose URL lacked `.m3u8` were saved as `.mp4` but hold MPEG-TS.
+  static bool needsLocalHls(File file) {
+    if (!(Platform.isIOS || Platform.isMacOS)) return false;
+    if (file.path.toLowerCase().endsWith('.ts')) return true;
+    return looksLikeMpegTs(file);
+  }
+
+  /// True when [file] starts with MPEG-TS packets (sync byte 0x47 every 188
+  /// bytes), allowing a short junk prefix such as a fake image header.
+  static bool looksLikeMpegTs(File file) {
+    try {
+      final raf = file.openSync();
+      try {
+        final head = raf.readSync(_tsPacket * 8);
+        for (var start = 0; start < _tsPacket && start + _tsPacket * 3 <= head.length; start++) {
+          if (head[start] == 0x47 && head[start + _tsPacket] == 0x47 && head[start + _tsPacket * 2] == 0x47) {
+            return true;
+          }
+        }
+        return false;
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
 
   HttpServer? _server;
   Future<HttpServer>? _starting;
@@ -249,7 +276,8 @@ List<TsSegment> indexTsFile(String path, {double minSegmentSeconds = 4}) {
                 if (isVideo) videoPid ??= pid;
                 firstPesPid ??= pid;
                 if ((buf[p + 7] & 0x80) != 0) {
-                  final pts = ((buf[p + 9] >> 1) & 0x07) << 30 |
+                  final pts =
+                      ((buf[p + 9] >> 1) & 0x07) << 30 |
                       buf[p + 10] << 22 |
                       (buf[p + 11] >> 1) << 15 |
                       buf[p + 12] << 7 |

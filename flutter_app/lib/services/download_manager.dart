@@ -770,6 +770,15 @@ class DownloadManager extends ChangeNotifier {
             } else if (exists) {
               final len = await file.length();
               if (len <= 0) continue;
+              if (isHlsPlaylistFile(file)) {
+                // An HLS stream whose URL lacked `.m3u8` was saved as its
+                // playlist text: it cannot play offline, so offer a re-download.
+                item.status = DownloadStatus.failed;
+                item.downloadedBytes = 0;
+                item.error = '下載內容不完整（僅存到串流清單），請重新下載';
+                _items[_buildKey(item.episodeId, item.partLabel)] = item;
+                continue;
+              }
               item.downloadedBytes = len;
               if (item.totalBytes <= 0) item.totalBytes = len;
               item.status = DownloadStatus.completed;
@@ -1359,6 +1368,22 @@ class DownloadManager extends ChangeNotifier {
     }
   }
 
+  /// True when [file] holds an HLS playlist (text) instead of video data.
+  static bool isHlsPlaylistFile(File file) {
+    try {
+      if (!file.existsSync() || file.lengthSync() > 4 * 1024 * 1024) return false;
+      final raf = file.openSync(mode: FileMode.read);
+      try {
+        final head = String.fromCharCodes(raf.readSync(64));
+        return head.replaceFirst('\uFEFF', '').trimLeft().startsWith('#EXTM3U');
+      } finally {
+        raf.closeSync();
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+
   bool _isValidPartialFile(File file) {
     if (!file.existsSync()) return false;
     final len = file.lengthSync();
@@ -1371,6 +1396,7 @@ class DownloadManager extends ChangeNotifier {
         if (head.startsWith('<html') ||
             head.startsWith('<!doc') ||
             head.startsWith('<?xml') ||
+            head.startsWith('#extm3u') ||
             head.startsWith('{')) {
           return false;
         }
@@ -1754,7 +1780,12 @@ class DownloadManager extends ChangeNotifier {
             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; sdk_gphone64_x86_64)',
           };
 
-          if (streamUrl.toLowerCase().contains('.m3u8')) {
+          // Some sources serve HLS from URLs without a `.m3u8` suffix; those
+          // are detected below (by Content-Type or by the downloaded bytes)
+          // and routed here too, so the saved file is real video rather than
+          // a playlist that still points at the remote server.
+          final resolvedStreamUrl = streamUrl;
+          Future<bool> downloadAsHls() async {
             if (targetPath.endsWith('.mp4')) {
               targetPath = targetPath.replaceFirst(RegExp(r'\.mp4$'), '.ts');
               targetFile = File(targetPath);
@@ -1764,7 +1795,7 @@ class DownloadManager extends ChangeNotifier {
               client: activeClient,
               key: activeKey,
               cancelToken: cancelToken,
-              playlistUrl: streamUrl,
+              playlistUrl: resolvedStreamUrl,
               headers: streamHeaders,
               targetFile: targetFile,
               currentItem: currentItem,
@@ -1781,6 +1812,10 @@ class DownloadManager extends ChangeNotifier {
               activeClient.close();
             }
             return hlsOk;
+          }
+
+          if (streamUrl.toLowerCase().contains('.m3u8')) {
+            return await downloadAsHls();
           }
 
           // Re-check partial file validity before sending Range request
@@ -1813,6 +1848,13 @@ class DownloadManager extends ChangeNotifier {
           if (streamedResponse.statusCode != 200 && streamedResponse.statusCode != 206) {
             await streamedResponse.stream.drain<void>().catchError((_) {});
             throw _DownloadHttpException(streamedResponse.statusCode);
+          }
+
+          final contentType = (streamedResponse.headers['content-type'] ?? '').toLowerCase();
+          if (contentType.contains('mpegurl')) {
+            await streamedResponse.stream.drain<void>().catchError((_) {});
+            _deleteFileQuietly(targetFile);
+            return await downloadAsHls();
           }
 
           final FileMode writeMode = streamedResponse.statusCode == 206 ? FileMode.append : FileMode.write;
@@ -1885,6 +1927,14 @@ class DownloadManager extends ChangeNotifier {
           await sink.flush();
           await sink.close();
           sink = null;
+
+          if (!cancelToken.isCancelled &&
+              identical(_items[activeKey], currentItem) &&
+              isHlsPlaylistFile(targetFile)) {
+            _deleteFileQuietly(targetFile);
+            return await downloadAsHls();
+          }
+
           _activeClients.remove(activeKey);
           if (_activeCancelTokens[activeKey] == cancelToken) {
             _activeCancelTokens.remove(activeKey);

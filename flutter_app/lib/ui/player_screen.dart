@@ -1028,6 +1028,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       }
     }
 
+    Object? localPlaybackError;
     if (fileToPlay != null) {
       try {
         final options = VideoPlayerOptions(
@@ -1073,7 +1074,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         return;
       } catch (e) {
         debugPrint('Playing local file error, falling back to online: $e');
+        localPlaybackError = e;
       }
+    }
+
+    // Offline there is nothing to fall back to: surface why the downloaded
+    // file failed instead of a confusing stream-resolution error.
+    if (localPlaybackError != null && !await _downloadManager.isNetworkAvailable()) {
+      if (mounted) {
+        setState(() {
+          _isLoading = false;
+          _errorMessage = '離線檔案無法播放：$localPlaybackError\n(請連線後重新下載此集)';
+        });
+      }
+      return;
     }
 
     String? targetStreamUrl;
