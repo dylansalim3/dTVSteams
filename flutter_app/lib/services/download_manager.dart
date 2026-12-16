@@ -927,6 +927,7 @@ class DownloadManager extends ChangeNotifier {
           }
 
           final epId = date.isNotEmpty ? '${date}_$title' : title;
+          final isPlaylist = isHlsPlaylistFile(entity);
           final item = DownloadItem(
             episodeId: epId,
             episodeTitle: title,
@@ -938,7 +939,8 @@ class DownloadManager extends ChangeNotifier {
             date: date,
             totalBytes: fileSize,
             downloadedBytes: fileSize,
-            status: DownloadStatus.completed,
+            status: isPlaylist ? DownloadStatus.failed : DownloadStatus.completed,
+            error: isPlaylist ? '下載內容不完整（僅存到串流清單），請重新下載' : null,
           );
 
           _items[_buildKey(epId, partLabel)] = item;
@@ -2053,29 +2055,36 @@ class DownloadManager extends ChangeNotifier {
     int segmentConcurrency = 3,
   }) async {
     var mediaUri = Uri.parse(playlistUrl);
-    final res = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+    // Segment paths resolve against the URL the playlist was finally served
+    // from: kkys20's svip.xgplay20.com redirects to another host whose
+    // root-relative `/redirect/...` segments 404 on the original one.
+    var fetched = await fetchCompletePlaylist(client, mediaUri, headers);
+    var playlistBody = fetched.body;
+    mediaUri = fetched.uri;
     if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
       return false;
     }
-    if (res.statusCode != 200) {
-      throw _DownloadHttpException(res.statusCode);
-    }
 
-    var playlist = DubokuService.parseHlsPlaylist(res.body, mediaUri);
+    var playlist = DubokuService.parseHlsPlaylist(playlistBody, mediaUri);
     if (playlist.isMaster && playlist.variants.isNotEmpty) {
       mediaUri = Uri.parse(playlist.variants.first.url);
-      final variantRes = await client.get(mediaUri, headers: headers).timeout(const Duration(seconds: 15));
+      fetched = await fetchCompletePlaylist(client, mediaUri, headers);
+      playlistBody = fetched.body;
+      mediaUri = fetched.uri;
       if (cancelToken.isCancelled || !identical(_items[key], currentItem)) {
         return false;
       }
-      if (variantRes.statusCode != 200) {
-        throw _DownloadHttpException(variantRes.statusCode);
-      }
-      playlist = DubokuService.parseHlsPlaylist(variantRes.body, mediaUri);
+      playlist = DubokuService.parseHlsPlaylist(playlistBody, mediaUri);
     }
 
+    if (!playlistBody.trimLeft().startsWith('#EXTM3U')) {
+      throw Exception('無效的 HLS 串流清單');
+    }
     if (playlist.hasUnsupportedEncryption) {
       throw Exception('目前不支援加密 HLS 串流下載');
+    }
+    if (playlistBody.contains('#EXT-X-MAP:') || playlistBody.contains('#EXT-X-BYTERANGE:')) {
+      throw Exception('目前不支援此 HLS 分段格式的離線下載');
     }
     final segments = playlist.segmentUrls;
     if (segments.isEmpty) {
@@ -2240,6 +2249,51 @@ class DownloadManager extends ChangeNotifier {
     await _saveManifest();
     notifyListeners();
     return true;
+  }
+
+  /// Fetches an HLS playlist, retrying when the server cuts the body short.
+  ///
+  /// kkys20's CDN (an ad-insertion proxy) usually closes the chunked response
+  /// after ~140 KB, so most requests return only the start of a long VOD
+  /// playlist. Downloading that would save a fraction of the episode, so a
+  /// truncated body is only accepted once it holds `#EXT-X-ENDLIST`.
+  ///
+  /// Returns the body and the final URL after redirects.
+  @visibleForTesting
+  static Future<({String body, Uri uri})> fetchCompletePlaylist(
+    http.Client client,
+    Uri uri,
+    Map<String, String> headers, {
+    int maxAttempts = 12,
+  }) async {
+    Object? lastTruncation;
+    for (var attempt = 1; attempt <= maxAttempts; attempt++) {
+      final request = http.Request('GET', uri)..headers.addAll(headers);
+      final res = await client.send(request).timeout(const Duration(seconds: 15));
+      if (res.statusCode != 200) {
+        await res.stream.drain<void>().catchError((_) {});
+        throw _DownloadHttpException(res.statusCode);
+      }
+      final bytes = <int>[];
+      Object? truncation;
+      try {
+        await for (final chunk in res.stream.timeout(const Duration(seconds: 20))) {
+          bytes.addAll(chunk);
+        }
+      } on http.ClientException catch (e) {
+        truncation = e;
+      } on HttpException catch (e) {
+        truncation = e;
+      }
+      final text = utf8.decode(bytes, allowMalformed: true);
+      if (truncation == null || text.contains('#EXT-X-ENDLIST')) {
+        final finalUri = res is http.BaseResponseWithUrl ? (res as http.BaseResponseWithUrl).url : uri;
+        return (body: text, uri: finalUri);
+      }
+      lastTruncation = truncation;
+      debugPrint('HLS playlist truncated (${bytes.length} bytes, attempt $attempt/$maxAttempts): $truncation');
+    }
+    throw Exception('HLS 播放清單下載不完整，請稍後重試 ($lastTruncation)');
   }
 
   bool _isValidSegmentBytes(File file) {

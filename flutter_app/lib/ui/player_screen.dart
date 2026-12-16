@@ -44,6 +44,7 @@ class NativePlayerScreen extends StatefulWidget {
   final CatalogEpisode episode;
   final int initialPartIndex;
   final File? localFile;
+  final bool offlineOnly;
   final List<CatalogEpisode>? playlist;
   final List<CatalogEpisode>? recommendations;
   final String recommendationsTitle;
@@ -55,6 +56,7 @@ class NativePlayerScreen extends StatefulWidget {
     required this.episode,
     this.initialPartIndex = 0,
     this.localFile,
+    this.offlineOnly = false,
     this.playlist,
     this.recommendations,
     this.recommendationsTitle = '相關推薦',
@@ -1030,6 +1032,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
     Object? localPlaybackError;
     if (fileToPlay != null) {
+      VideoPlayerController? localController;
       try {
         final options = VideoPlayerOptions(
           allowBackgroundPlayback: !DeviceProfile().isTvDevice,
@@ -1043,6 +1046,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 videoPlayerOptions: options,
               )
             : VideoPlayerController.file(fileToPlay, videoPlayerOptions: options);
+        localController = controller;
         if (!mounted || _isExiting) {
           await controller.dispose();
           return;
@@ -1073,18 +1077,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
         }
         return;
       } catch (e) {
-        debugPrint('Playing local file error, falling back to online: $e');
+        await localController?.dispose();
+        debugPrint('Playing local file error: $e');
         localPlaybackError = e;
       }
     }
 
-    // Offline there is nothing to fall back to: surface why the downloaded
-    // file failed instead of a confusing stream-resolution error.
-    if (localPlaybackError != null && !await _downloadManager.isNetworkAvailable()) {
+    // An explicitly downloaded item, or a failed local file, must never
+    // silently resolve and play a remote stream.
+    if (widget.offlineOnly || localPlaybackError != null) {
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = '離線檔案無法播放：$localPlaybackError\n(請連線後重新下載此集)';
+          _isAutoAdvancing = false;
+          _errorMessage = localPlaybackError == null
+              ? '找不到離線檔案，請重新下載此集'
+              : '離線檔案無法播放：$localPlaybackError\n(請重新下載此集)';
         });
       }
       return;

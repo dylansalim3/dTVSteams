@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../catalog/parser.dart';
@@ -1577,18 +1579,16 @@ class _DownloadShowEpisodesScreenState extends State<DownloadShowEpisodesScreen>
   }
 
   void _playItem(CatalogEpisode fullEpisode, int partIndex, DownloadItem item) {
-    final localFile = _manager.getLocalFile(
-      fullEpisode.id,
-      item.partLabel,
-      showId: fullEpisode.showId,
-      title: fullEpisode.title,
-    );
+    final localFile = item.status == DownloadStatus.completed && item.localFilePath.isNotEmpty
+        ? File(item.localFilePath)
+        : null;
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => NativePlayerScreen(
           episode: fullEpisode,
           initialPartIndex: partIndex,
           localFile: localFile,
+          offlineOnly: true,
         ),
       ),
     );
