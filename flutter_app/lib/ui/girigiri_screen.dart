@@ -1540,6 +1540,8 @@ class _GirigiriDetailScreenState extends State<GirigiriDetailScreen> {
         SnackBar(
           content: Text('已加入下載：${ep.label}'),
           behavior: SnackBarBehavior.floating,
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: '下載庫',
             textColor: AppColors.accentForeground,

@@ -3246,6 +3246,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       messenger.showSnackBar(
         SnackBar(
           content: Text('已下載至本機：${_currentEpisode.title} - ${part.label}'),
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: '前往下載庫',
             textColor: _playerAccentOnDark,
@@ -3272,6 +3274,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       messenger.showSnackBar(
         SnackBar(
           content: Text('正在下載中 ($pct $sizeLabel)：${part.label}'),
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: '查看進度',
             textColor: _playerAccentOnDark,
@@ -3292,6 +3296,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       messenger.showSnackBar(
         SnackBar(
           content: Text('已在下載佇列等待中：${part.label}'),
+          duration: const Duration(seconds: 5),
+          persist: false,
           action: SnackBarAction(
             label: '查看進度',
             textColor: _playerAccentOnDark,
@@ -3315,6 +3321,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           style: TextStyle(color: AppColors.onAccent),
         ),
         backgroundColor: AppColors.accent,
+        duration: const Duration(seconds: 5),
+        persist: false,
         action: SnackBarAction(
           label: '查看進度',
           textColor: AppColors.onAccent,
@@ -3343,6 +3351,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                 style: TextStyle(color: AppColors.textPrimary),
               ),
               backgroundColor: AppColors.warningSurface,
+              duration: const Duration(seconds: 5),
+              persist: false,
               action: SnackBarAction(
                 label: '重試',
                 textColor: AppColors.warning,

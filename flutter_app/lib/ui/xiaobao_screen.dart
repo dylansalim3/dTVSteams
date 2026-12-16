@@ -1764,6 +1764,8 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                                 ? '已停止並刪除 ${ep.label}（釋出 ${_downloadManager.formatBytes(freed)}）'
                                 : '已停止並刪除 ${ep.label}',
                           ),
+                          duration: const Duration(seconds: 5),
+                          persist: false,
                           action: SnackBarAction(
                             label: '下載庫',
                             textColor: AppColors.accentForeground,
@@ -2205,6 +2207,8 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                                       rootMessenger.showSnackBar(
                                         SnackBar(
                                           content: Text('已排入 ${targetParts.length} 集下載任務'),
+                                          duration: const Duration(seconds: 5),
+                                          persist: false,
                                           action: SnackBarAction(
                                             label: '查看進度',
                                             textColor: AppColors.accentForeground,

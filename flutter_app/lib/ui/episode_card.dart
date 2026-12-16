@@ -341,6 +341,8 @@ void _startPartDownloadWithFeedback({
         style: TextStyle(color: AppColors.onAccent),
       ),
       backgroundColor: AppColors.accent,
+      duration: const Duration(seconds: 5),
+      persist: false,
       action: SnackBarAction(
         label: '查看進度',
         textColor: AppColors.onAccent,
@@ -369,6 +371,7 @@ void _startPartDownloadWithFeedback({
             ),
             backgroundColor: AppColors.warningSurface,
             duration: const Duration(seconds: 5),
+            persist: false,
             action: SnackBarAction(
               label: '重試',
               textColor: AppColors.warning,
@@ -642,6 +645,8 @@ void showDownloadSelectionSheet(
                                   style: TextStyle(color: AppColors.onAccent),
                                 ),
                                 backgroundColor: AppColors.accent,
+                                duration: const Duration(seconds: 5),
+                                persist: false,
                                 action: SnackBarAction(
                                   label: '查看進度',
                                   textColor: AppColors.onAccent,
