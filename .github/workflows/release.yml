@@ -4,24 +4,6 @@ on:
   push:
     branches:
       - main
-    # Docs/guide-only merges (e.g. the iOS BariStore guide + /ios/source.json)
-    # must still reach the live site. Scoping the push trigger by path keeps
-    # everyday main pushes (Flutter/Tauri/CI-only) from firing a full release
-    # run; the deploy-web job below only runs when web files actually changed.
-    paths:
-      - "src/react/**"
-      - "functions/**"
-      - "public/**"
-      - "catalog-core/**"
-      - "scripts/build.mjs"
-      - "scripts/build-videojs10.mjs"
-      - "scripts/thumbnail-generator.mjs"
-      - "wrangler.toml"
-      - "package.json"
-      - "package-lock.json"
-      - "tsconfig.json"
-      - "postcss.config.mjs"
-      - ".github/workflows/release.yml"
   workflow_dispatch:
     inputs:
       force_build:
@@ -49,6 +31,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       upload_url: ${{ steps.release.outputs['flutter_app--upload_url'] || steps.release.outputs.upload_url }}
       web_changed: ${{ steps.webcheck.outputs.web_changed }}
+      push_web_changed: ${{ steps.webcheck.outputs.push_web_changed }}
     steps:
       - name: Checkout Code
         uses: actions/checkout@v4
@@ -84,6 +67,8 @@ jobs:
       - name: Detect Web Changes Since Previous Release
         id: webcheck
         shell: bash
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
         run: |
           CURRENT_TAG="${{ steps.meta.outputs.tag }}"
           PREV_TAG=$(git tag --sort=-v:refname | grep -Fxv "$CURRENT_TAG" | head -n1 || true)
@@ -101,6 +86,16 @@ jobs:
             "tsconfig.json"
             "postcss.config.mjs"
           )
+
+          if [ -n "$PUSH_BEFORE" ] && git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null; then
+            if [ -n "$(git diff --name-only "$PUSH_BEFORE..HEAD" -- "${WEB_PATHS[@]}")" ]; then
+              echo "push_web_changed=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "push_web_changed=false" >> "$GITHUB_OUTPUT"
+            fi
+          else
+            echo "push_web_changed=false" >> "$GITHUB_OUTPUT"
+          fi
 
           if [ -z "$PREV_TAG" ]; then
             echo "No previous release tag found before $CURRENT_TAG; marking web_changed=true"
@@ -495,10 +490,8 @@ jobs:
   deploy-web:
     name: Deploy Web (Cloudflare Pages on Web Changes)
     needs: release-please
-    # Also deploy on a plain web-path push to main (docs/guide-only merges have
-    # no release_created): github.event_name == 'push' with no new release means
-    # this run was triggered by a web file change, so deploy without a version bump.
-    if: ${{ ((needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) && (needs.release-please.outputs.web_changed == 'true' || inputs.force_web_deploy == true)) || (github.event_name == 'push' && needs.release-please.outputs.release_created != 'true' && inputs.force_build != true) }}
+    # A non-release web change should deploy, while mobile-only pushes still run release-please.
+    if: ${{ ((needs.release-please.outputs.release_created == 'true' || inputs.force_build == true) && (needs.release-please.outputs.web_changed == 'true' || inputs.force_web_deploy == true)) || (github.event_name == 'push' && needs.release-please.outputs.push_web_changed == 'true') || inputs.force_web_deploy == true }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout Code
