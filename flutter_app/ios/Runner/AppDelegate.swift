@@ -14,6 +14,9 @@ import UIKit
   private var isNetworkCurrentlyAvailable: Bool = true
   private var hasSeenNetworkLoss: Bool = false
   private var hiddenVolumeView: MPVolumeView?
+  private var downloadBgTask: UIBackgroundTaskIdentifier = .invalid
+  private var downloadsWereActive = false
+  private var foregroundObserver: NSObjectProtocol?
 
   override func application(
     _ application: UIApplication,
@@ -188,6 +191,7 @@ import UIKit
       )
       downloadChannel = channel
       startNetworkMonitoring()
+      observeForegroundForDownloads()
       channel.setMethodCallHandler { [weak self] call, result in
         guard let self = self else {
           result(nil)
@@ -196,11 +200,15 @@ import UIKit
         switch call.method {
         case "isNetworkAvailable":
           result(self.isNetworkCurrentlyAvailable)
+        case "startOrUpdateDownloadService":
+          DispatchQueue.main.async { self.beginDownloadBackgroundTask() }
+          result(true)
+        case "stopDownloadService":
+          DispatchQueue.main.async { self.endDownloadBackgroundTask(keepPending: false) }
+          result(true)
         case "isIgnoringBatteryOptimizations",
              "requestIgnoreBatteryOptimizations",
-             "requestNotificationPermission",
-             "startOrUpdateDownloadService",
-             "stopDownloadService":
+             "requestNotificationPermission":
           result(true)
         default:
           result(FlutterMethodNotImplemented)
@@ -347,6 +355,38 @@ import UIKit
       slider.sendActions(for: .touchUpInside)
     }
     return true
+  }
+
+  /// iOS suspends the app shortly after it is backgrounded, killing in-flight
+  /// downloads. A background task buys extra time (about 30s) to finish or
+  /// reach a resumable point.
+  private func beginDownloadBackgroundTask() {
+    downloadsWereActive = true
+    guard downloadBgTask == .invalid else { return }
+    downloadBgTask = UIApplication.shared.beginBackgroundTask(withName: "dtvsteams.downloads") { [weak self] in
+      self?.endDownloadBackgroundTask(keepPending: true)
+    }
+  }
+
+  private func endDownloadBackgroundTask(keepPending: Bool) {
+    if !keepPending { downloadsWereActive = false }
+    if downloadBgTask != .invalid {
+      UIApplication.shared.endBackgroundTask(downloadBgTask)
+      downloadBgTask = .invalid
+    }
+  }
+
+  /// Downloads interrupted by suspension resume when the app returns.
+  private func observeForegroundForDownloads() {
+    guard foregroundObserver == nil else { return }
+    foregroundObserver = NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification,
+      object: nil,
+      queue: .main
+    ) { [weak self] _ in
+      guard let self = self, self.downloadsWereActive else { return }
+      self.downloadChannel?.invokeMethod("onNetworkRestored", arguments: nil)
+    }
   }
 
   private func startNetworkMonitoring() {

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -14,6 +15,7 @@ import '../nunuyy/nunuyy_service.dart';
 import '../xiaobao/xiaobao_service.dart';
 import '../services/download_manager.dart';
 import '../services/favorites_manager.dart';
+import '../services/local_hls_server.dart';
 import '../services/pip_manager.dart';
 import '../services/playback_bridge.dart';
 import '../services/playback_history_manager.dart';
@@ -1028,12 +1030,22 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
 
     if (fileToPlay != null) {
       try {
-        final controller = VideoPlayerController.file(
-          fileToPlay,
-          videoPlayerOptions: VideoPlayerOptions(
-            allowBackgroundPlayback: !DeviceProfile().isTvDevice,
-          ),
+        final options = VideoPlayerOptions(
+          allowBackgroundPlayback: !DeviceProfile().isTvDevice,
         );
+        // AVPlayer (iOS/macOS) cannot open a raw .ts file; serve offline HLS
+        // downloads as a local byte-range HLS playlist instead.
+        final controller = LocalHlsServer.needsLocalHls(fileToPlay)
+            ? VideoPlayerController.networkUrl(
+                await LocalHlsServer.instance.playlistUriFor(fileToPlay),
+                formatHint: VideoFormat.hls,
+                videoPlayerOptions: options,
+              )
+            : VideoPlayerController.file(fileToPlay, videoPlayerOptions: options);
+        if (!mounted || _isExiting) {
+          await controller.dispose();
+          return;
+        }
         await controller.initialize();
         if (!mounted || _isExiting) {
           await controller.dispose();
@@ -4011,7 +4023,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                                         },
                                       ),
 
-                                      // PiP (Picture-in-Picture) Button in OSD
+                                      // PiP (Picture-in-Picture) Button in OSD.
+                                      // Native PiP is Android-only; iOS has no
+                                      // handler, so the button would do nothing.
+                                      if (defaultTargetPlatform == TargetPlatform.android)
                                       TvFocusableIconButton(
                                         tooltip: '子母畫面 (Picture-in-Picture)',
                                         size: 40,

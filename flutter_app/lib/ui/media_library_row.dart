@@ -305,7 +305,9 @@ class _MediaLibraryRowState extends State<MediaLibraryRow> {
                           fit: BoxFit.cover,
                           loadingBuilder: (ctx, child, loadingProgress) {
                             if (loadingProgress == null) return child;
-                            return Container(color: AppColors.surfaceInteractive);
+                            // Show the show artwork while the poster loads, so a
+                            // slow or offline network never leaves a blank tile.
+                            return _buildFallbackThumb();
                           },
                           errorBuilder: (_, _, _) => _buildFallbackThumb(),
                         )

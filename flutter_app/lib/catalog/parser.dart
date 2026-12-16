@@ -1,5 +1,6 @@
 import 'package:html/parser.dart' as html_parser;
 import '../duboku/duboku_service.dart';
+import 'show_channel.dart';
 
 class CatalogEpisode {
   final String id;
@@ -266,7 +267,22 @@ class CatalogParser {
     if (lower.contains('giri_') || lower.contains('girigiri') || s.contains('ギリギリ')) return 'girigiri';
     if (lower.contains('kzmi_') || lower.contains('kazumi') || lower.contains('bgm.tv')) return 'kazumi';
     if (lower.contains('xfan_') || lower.contains('xifanacg') || s.contains('稀飯') || s.contains('稀饭')) return 'xifanacg';
-    return '';
+    return _matchTvChannel(s, lower)?.id ?? '';
+  }
+
+  /// Matches any TV show channel (not just the hard-coded ones above) by its
+  /// Chinese name, or by its id in the `{id}_{yyyy-mm-dd}` download file-name
+  /// form. Without this, downloads of the newer shows lost their show id
+  /// whenever metadata had to be re-derived (e.g. when iOS moved the app
+  /// container and files were re-scanned), so their show icon disappeared.
+  static ShowChannel? _matchTvChannel(String s, String lower) {
+    for (final c in ShowChannels.all) {
+      if (c.name.isNotEmpty && s.contains(c.name)) return c;
+    }
+    for (final c in ShowChannels.all) {
+      if (RegExp('(^|[/\\s])${RegExp.escape(c.id)}_\\d{4}-\\d{2}-\\d{2}').hasMatch(lower)) return c;
+    }
+    return null;
   }
 
   /// Helper to detect showName from title, url, or showId
@@ -290,7 +306,7 @@ class CatalogParser {
     if (lower.contains('giri_') || lower.contains('girigiri') || s.contains('ギリギリ')) return 'GiriGiri愛';
     if (lower.contains('kzmi_') || lower.contains('kazumi') || lower.contains('bgm.tv')) return 'Kazumi';
     if (lower.contains('xfan_') || lower.contains('xifanacg') || s.contains('稀飯') || s.contains('稀饭')) return '稀飯動漫';
-    return '';
+    return _matchTvChannel(s, lower)?.name ?? '';
   }
 
   /// Removes redundant [showName] (with optional brackets or separators)
