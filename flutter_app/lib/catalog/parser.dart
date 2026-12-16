@@ -453,6 +453,10 @@ class CatalogParser {
         return src.replaceAll('&amp;', '&');
       }
     }
+    final video = document.querySelector('#playerdiv video[src]') ??
+        document.querySelector('video[src]');
+    final videoSrc = video?.attributes['src']?.trim() ?? '';
+    if (videoSrc.isNotEmpty) return videoSrc;
     final regexMatch = RegExp(r"""<source[^>]+src=['"]([^'"]+)['"]""", caseSensitive: false)
         .firstMatch(html);
     final rawSrc = regexMatch?.group(1);

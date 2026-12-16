@@ -1272,6 +1272,81 @@ void main() {
       expect(kubbPaused.status, DownloadStatus.paused);
     });
 
+    test('disk scan does not report a saved remote playlist as downloaded', () async {
+      manager.setDirectoryForTesting(tempDir.path);
+      final file = File('${tempDir.path}/kubb_2026-12-16_Example_Part 1.mp4')
+        ..writeAsStringSync('#EXTM3U\n#EXTINF:5,\nhttps://cdn.example/segment.ts\n');
+      await manager.refreshDisk();
+      final item = manager.items.values.firstWhere((item) => item.localFilePath == file.path);
+      expect(item.status, DownloadStatus.failed);
+      expect(manager.isDownloaded(item.episodeId, item.partLabel, showId: item.showId, title: item.episodeTitle), isFalse);
+    });
+
+    test('unsupported HLS layouts cannot be marked as completed downloads', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (call) async => tempDir.path);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+        SettingsManager().resetForTesting();
+        manager.resetInitializedForTesting();
+      });
+      SettingsManager().resetForTesting(customDownloadPath: tempDir.path);
+      manager.setDirectoryForTesting(tempDir.path);
+      for (final tag in ['#EXT-X-MAP:URI="init.mp4"', '#EXT-X-BYTERANGE:100@0']) {
+        final ep = CatalogEpisode(id: 'https://example.com/${tag.hashCode}', title: tag, date: '',
+          url: 'https://example.com/video', showId: 'kubb',
+          parts: [CatalogPart(label: 'Part 1', url: '', streamUrl: 'https://cdn.example/playlist.m3u8')]);
+        final client = MockClient((request) async => request.url.path.endsWith('.m3u8')
+            ? http.Response('#EXTM3U\n$tag\n#EXTINF:5,\nsegment.ts\n#EXT-X-ENDLIST\n', 200)
+            : http.Response.bytes(List.filled(188 * 4, 0x47), 200));
+        expect(await manager.startDownload(ep, ep.parts.first, client: client, retryDelay: Duration.zero), isFalse);
+        expect(manager.isDownloaded(ep.id, 'Part 1', showId: ep.showId, title: ep.title), isFalse);
+      }
+    });
+
+    test('each source downloads HLS media, including playlists without a file extension', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), (call) async => tempDir.path);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(const MethodChannel('plugins.flutter.io/path_provider'), null);
+        SettingsManager().resetForTesting();
+        manager.resetInitializedForTesting();
+      });
+      SettingsManager().resetForTesting(customDownloadPath: tempDir.path);
+      manager.setDirectoryForTesting(tempDir.path);
+      final segment = List<int>.generate(188 * 4, (i) => i % 188 == 0 ? 0x47 : 0x55);
+      const sources = ['mr_player', 'dbku', 'kubb', 'xiaobao', 'nunuyy', 'huarenok', 'kkys20', 'girigiri', 'kazumi', 'xifanacg'];
+      for (final source in sources) {
+        for (final mode in ['suffix', 'mime', 'body']) {
+          final playlistPath = mode == 'suffix' ? 'stream.m3u8' : 'stream';
+          final day = mode == 'suffix' ? '01' : mode == 'mime' ? '02' : '03';
+          final ep = CatalogEpisode(
+            id: 'https://example.com/$source/$mode', title: '$source $mode', date: '2026-12-$day',
+            url: 'https://example.com/$source/$mode', showId: source,
+            parts: [CatalogPart(label: 'Part 1', url: '', streamUrl: 'https://cdn.example.com/$playlistPath')],
+          );
+          var fetchedSegment = false;
+          final client = MockClient((request) async {
+            if (request.url.path.endsWith('/segment.ts')) {
+              fetchedSegment = true;
+              return http.Response.bytes(segment, 200);
+            }
+            return http.Response('#EXTM3U\n#EXTINF:4,\nsegment.ts\n#EXT-X-ENDLIST\n', 200,
+                headers: {'content-type': mode == 'mime' ? 'application/vnd.apple.mpegurl' : 'text/plain'});
+          });
+          expect(await manager.startDownload(ep, ep.parts.first, client: client, retryDelay: Duration.zero), isTrue,
+              reason: '$source $mode');
+          expect(fetchedSegment, isTrue, reason: '$source $mode');
+          final file = manager.getLocalFile(ep.id, 'Part 1', showId: source, title: ep.title);
+          expect(file, isNotNull, reason: '$source $mode');
+          expect(await file!.readAsBytes(), segment, reason: '$source $mode');
+          expect(DownloadManager.isHlsPlaylistFile(file), isFalse);
+        }
+      }
+    });
+
     test('HLS partial .hls_parts bytes are preserved in downloadedBytes across network drop and init() reload',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

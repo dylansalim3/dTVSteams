@@ -70,19 +70,28 @@ export async function onRequest(context) {
 
   if (normalizedPath === "/ios/source.json") {
     try {
-      const releaseResponse = await fetch("https://api.github.com/repos/dylansalim3/dTVSteams/releases/latest", {
+      // Scan recent releases instead of only /releases/latest: while a new
+      // release is still building, its IPA is not attached yet, and the source
+      // must keep serving the previous verified IPA rather than failing.
+      const releasesResponse = await fetch("https://api.github.com/repos/dylansalim3/dTVSteams/releases?per_page=10", {
         headers: { Accept: "application/vnd.github+json", "User-Agent": "dTVSteams-AltSource" },
         cf: { cacheEverything: true, cacheTtl: 60 },
       });
-      if (!releaseResponse.ok) throw new Error(`GitHub release API returned ${releaseResponse.status}`);
-      const release = await releaseResponse.json();
-      const asset = release.assets?.find((item) => item.name === "dTVSteams-ios-unsigned.ipa");
-      const version = release.tag_name?.replace(/^v/, "");
-      const sha256 = asset?.digest?.match(/^sha256:([a-f0-9]{64})$/i)?.[1];
-      const expectedUrl = `https://github.com/dylansalim3/dTVSteams/releases/download/${encodeURIComponent(release.tag_name)}/dTVSteams-ios-unsigned.ipa`;
-      if (!/^\d+\.\d+\.\d+$/.test(version || "") || !sha256 || !Number.isSafeInteger(asset?.size) || asset.size <= 0 || asset.browser_download_url !== expectedUrl || !/^\d{4}-\d{2}-\d{2}T/.test(release.published_at || "")) {
-        throw new Error("Latest release has no verifiable iOS IPA metadata");
-      }
+      if (!releasesResponse.ok) throw new Error(`GitHub release API returned ${releasesResponse.status}`);
+      const releases = await releasesResponse.json();
+      const verified = (Array.isArray(releases) ? releases : [])
+        .filter((release) => !release.draft && !release.prerelease)
+        .map((release) => {
+          const asset = release.assets?.find((item) => item.name === "dTVSteams-ios-unsigned.ipa");
+          const version = release.tag_name?.replace(/^v/, "");
+          const sha256 = asset?.digest?.match(/^sha256:([a-f0-9]{64})$/i)?.[1];
+          const expectedUrl = `https://github.com/dylansalim3/dTVSteams/releases/download/${encodeURIComponent(release.tag_name)}/dTVSteams-ios-unsigned.ipa`;
+          const ok = /^\d+\.\d+\.\d+$/.test(version || "") && sha256 && Number.isSafeInteger(asset?.size) && asset.size > 0 && asset.browser_download_url === expectedUrl && /^\d{4}-\d{2}-\d{2}T/.test(release.published_at || "");
+          return ok ? { release, asset, version, sha256, expectedUrl } : null;
+        })
+        .find(Boolean);
+      if (!verified) throw new Error("No recent release has verifiable iOS IPA metadata");
+      const { release, asset, version, sha256, expectedUrl } = verified;
       const sourceResponse = await context.next();
       if (!sourceResponse.ok) throw new Error("iOS source template unavailable");
       const source = await sourceResponse.json();

@@ -47,6 +47,11 @@ void main() {
       expect(CatalogParser.parseStreamUrl(encodedHtml), 'https://example.xyz/vplay.mp4?st=abc&e=123');
     });
 
+    test('parseStreamUrl supports the current TV page video src', () {
+      const html = '<div id="playerdiv"><video-player><video id="video" src="https://cdn.example/video.mp4?st=abc&#038;e=123" playsinline></video></video-player></div>';
+      expect(CatalogParser.parseStreamUrl(html), 'https://cdn.example/video.mp4?st=abc&e=123');
+    });
+
     test('extractLocation identifies known Taiwan and overseas destinations', () {
       expect(CatalogParser.extractLocation('綜藝玩很大 2026-11-08 台北 搗蛋鬼到你家'), '台北');
       expect(CatalogParser.extractLocation('綜藝玩很大 2026-10-25 宜蘭 心機搶孤賽'), '宜蘭');
