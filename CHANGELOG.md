@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.36.2](https://github.com/dylansalim3/dTVSteams/compare/v1.36.1...v1.36.2) (2026-12-16)
+
+
+### Bug Fixes
+
+* make iOS offline downloads work for every source ([764af20](https://github.com/dylansalim3/dTVSteams/commit/764af2015adc9ad42a762ceb2fd1380ea870bf11))
+* make iOS offline downloads work for every source ([42b647f](https://github.com/dylansalim3/dTVSteams/commit/42b647fef8aefbf9b1d6afb3be7b1191ded1d532))
+
 ## [1.36.1](https://github.com/dylansalim3/dTVSteams/compare/v1.36.0...v1.36.1) (2026-12-16)
 
 
