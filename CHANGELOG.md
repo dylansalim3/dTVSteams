@@ -1,5 +1,25 @@
 # Changelog
 
+## [1.36.0](https://github.com/dylansalim3/dTVSteams/compare/v1.35.1...v1.36.0) (2026-12-16)
+
+
+### Features
+
+* expand TV show catalog across platforms ([04ca27e](https://github.com/dylansalim3/dTVSteams/commit/04ca27e1cb8d0c75b0325f6f27182557019cecf7))
+* **media:** scrape Google logo icons for 11 new TV shows ([2a19dac](https://github.com/dylansalim3/dTVSteams/commit/2a19daca9923c4038244aa04c9f96c71b9dd1872))
+* **media:** wire new show icons into web/flutter/tv channels ([2ca01a2](https://github.com/dylansalim3/dTVSteams/commit/2ca01a2b6c699c5915fdd35c941e86b0f8138b36))
+* **player:** focus current episode in selector and polish web controls ([98ac7fb](https://github.com/dylansalim3/dTVSteams/commit/98ac7fbd726c528888432fceba435d26f0180d98))
+
+
+### Bug Fixes
+
+* align web player controls with mobile ([2921dc5](https://github.com/dylansalim3/dTVSteams/commit/2921dc5ca87a1fb580b963ba00d03186d838486c))
+* improve iOS downloads and offline playback ([6052820](https://github.com/dylansalim3/dTVSteams/commit/605282005a6e5c90c0232fc3693ff82811cb9750))
+* keep iOS source metadata in sync ([eb1f61a](https://github.com/dylansalim3/dTVSteams/commit/eb1f61a6845d0c87a316364cc4b3c965a2f58708))
+* release complete mobile channel catalog ([af04279](https://github.com/dylansalim3/dTVSteams/commit/af042794eec06871cee6f13f60575e5ea5281188))
+* release complete mobile channel catalog ([96bb086](https://github.com/dylansalim3/dTVSteams/commit/96bb086be14b804b23cc67b3fac591adaa2fa46f))
+* **tv-app:** add JVM-safe Base64 fallback for Duboku and increase Kazumi rule timeout ([5ff2910](https://github.com/dylansalim3/dTVSteams/commit/5ff2910cd4eefd057921235065ff6990a0edb11e))
+
 ## [1.35.1](https://github.com/dylansalim3/dTVSteams/compare/v1.35.0...v1.35.1) (2026-12-11)
 
 
