@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:dtvsteams/services/download_manager.dart';
 import 'package:dtvsteams/services/local_hls_server.dart';
 
 /// Builds a 188-byte TS packet. When [pts] is given the packet starts a
@@ -14,7 +15,15 @@ List<int> _packet(int pid, {bool pusi = false, int? pts}) {
   p[3] = 0x10; // payload only
   if (pts != null) {
     final pes = [
-      0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5,
+      0,
+      0,
+      1,
+      0xE0,
+      0,
+      0,
+      0x80,
+      0x80,
+      5,
       0x21 | ((pts >> 29) & 0x0e),
       (pts >> 22) & 0xff,
       ((pts >> 14) & 0xfe) | 1,
@@ -108,5 +117,21 @@ void main() {
     } finally {
       client.close(force: true);
     }
+  });
+
+  test('detects MPEG-TS content regardless of extension', () {
+    final ts = File('${dir.path}/a.mp4')..writeAsBytesSync([...List.filled(30, 0x89), ..._segment(0, 4)]);
+    final mp4 = File('${dir.path}/b.mp4')
+      ..writeAsBytesSync([0, 0, 0, 0x20, ...'ftypisom'.codeUnits, ...List.filled(1000, 0)]);
+    expect(LocalHlsServer.looksLikeMpegTs(ts), isTrue);
+    expect(LocalHlsServer.looksLikeMpegTs(mp4), isFalse);
+  });
+
+  test('flags downloads that saved an HLS playlist instead of video', () {
+    final playlist = File('${dir.path}/p.mp4')
+      ..writeAsStringSync('#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nhttps://cdn.example/seg0.ts\n');
+    final video = File('${dir.path}/v.ts')..writeAsBytesSync(_segment(0, 4));
+    expect(DownloadManager.isHlsPlaylistFile(playlist), isTrue);
+    expect(DownloadManager.isHlsPlaylistFile(video), isFalse);
   });
 }
