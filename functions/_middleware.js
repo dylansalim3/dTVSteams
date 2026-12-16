@@ -68,6 +68,36 @@ export async function onRequest(context) {
   const url = new URL(context.request.url);
   const normalizedPath = url.pathname.replace(/\/+$/, "").toLowerCase() || "/";
 
+  if (normalizedPath === "/ios/source.json") {
+    try {
+      const releaseResponse = await fetch("https://api.github.com/repos/dylansalim3/dTVSteams/releases/latest", {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "dTVSteams-AltSource" },
+        cf: { cacheEverything: true, cacheTtl: 60 },
+      });
+      if (!releaseResponse.ok) throw new Error(`GitHub release API returned ${releaseResponse.status}`);
+      const release = await releaseResponse.json();
+      const asset = release.assets?.find((item) => item.name === "dTVSteams-ios-unsigned.ipa");
+      const version = release.tag_name?.replace(/^v/, "");
+      const sha256 = asset?.digest?.match(/^sha256:([a-f0-9]{64})$/i)?.[1];
+      const expectedUrl = `https://github.com/dylansalim3/dTVSteams/releases/download/${encodeURIComponent(release.tag_name)}/dTVSteams-ios-unsigned.ipa`;
+      if (!/^\d+\.\d+\.\d+$/.test(version || "") || !sha256 || !Number.isSafeInteger(asset?.size) || asset.size <= 0 || asset.browser_download_url !== expectedUrl || !/^\d{4}-\d{2}-\d{2}T/.test(release.published_at || "")) {
+        throw new Error("Latest release has no verifiable iOS IPA metadata");
+      }
+      const sourceResponse = await context.next();
+      if (!sourceResponse.ok) throw new Error("iOS source template unavailable");
+      const source = await sourceResponse.json();
+      const entry = source.apps[0].versions[0];
+      Object.assign(entry, { version, date: release.published_at.slice(0, 10), size: asset.size, sha256, downloadURL: expectedUrl,
+        localizedDescription: `dTVSteams v${version} iOS 未簽章版。` });
+      // The GitHub release API does not expose the IPA's CFBundleVersion.
+      delete entry.buildVersion;
+      return Response.json(source, { headers: { "Cache-Control": "public, max-age=60", "Access-Control-Allow-Origin": "*" } });
+    } catch (error) {
+      console.error("Unable to produce iOS source:", error);
+      return new Response("iOS source temporarily unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
+    }
+  }
+
   if (normalizedPath === "/.well-known/assetlinks.json") {
     return new Response(ASSET_LINKS_JSON, {
       status: 200,

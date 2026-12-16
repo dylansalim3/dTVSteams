@@ -73,7 +73,7 @@ describe("PWA install platform detection", () => {
     const v = app.versions![0];
     // BariStore compares version strings for updates: must NOT carry the "v" prefix.
     expect(v.version).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(v.buildVersion).toBe(v.version);
+    expect(v.buildVersion).toMatch(/^\d+$/);
     expect(v.minOSVersion).toBe("15.0");
     expect(v.size).toBeGreaterThan(0);
     expect(v.sha256).toMatch(/^[0-9a-f]{64}$/);

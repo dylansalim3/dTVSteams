@@ -19,10 +19,10 @@
       "versions": [
         {
           "version": "1.35.1",
-          "buildVersion": "1.35.1",
+          "buildVersion": "40",
           "date": "2026-12-11",
-          "size": 10731647,
-          "sha256": "3304a22c3b90597856cab659714f1db30767478dbd8265f8e0735eee1780a3f0",
+          "size": 10730358,
+          "sha256": "a825b706cd0d93ba132c30685a29735993cba0c1ce19f3bdc4e75d70b8ef8e1c",
           "minOSVersion": "15.0",
           "localizedDescription": "dTVSteams v1.35.1 iOS 未簽章版，指向 GitHub 最新正式版安裝檔，之後的版本也會自動更新到這裡。",
           "downloadURL": "https://github.com/dylansalim3/dTVSteams/releases/latest/download/dTVSteams-ios-unsigned.ipa"
