@@ -2,6 +2,7 @@ package com.dtvsteams.catalog
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.InputStreamReader
@@ -49,5 +50,25 @@ class ParserTest {
 
         assertNotNull(videoUrl)
         assertTrue(videoUrl!!.startsWith("https://example.xyz/vplay-001.mp4"))
+    }
+
+    @Test
+    fun parseEmbed_findsYouTubeAndDailymotionPlayersOnly() {
+        val youtube = Parser.parseEmbed(
+            """<div id="playerdiv"><iframe src="https://www.youtube.com/embed/aV3ojhw0Cn0?autoplay=1&#038;rel=0"></iframe></div>"""
+        )
+        assertEquals("https://www.youtube.com/watch?v=aV3ojhw0Cn0", youtube?.watchUrl)
+
+        val dailymotion = Parser.parseEmbed(
+            """<div id="playerdiv"><span data-iframe="&lt;iframe src=&quot;https://geo.dailymotion.com/player/xtv3w.html?video=k38AeJsGmWKi5NCAS84&quot;&gt;"></span></div>"""
+        )
+        assertEquals("Dailymotion", dailymotion?.providerName)
+        assertEquals("k38AeJsGmWKi5NCAS84", dailymotion?.videoId)
+
+        assertNull(
+            Parser.parseEmbed(
+                """<div id="playerdiv"><video src="a.mp4"></video></div><aside><iframe src="https://www.youtube.com/embed/aV3ojhw0Cn0"></iframe></aside>"""
+            )
+        )
     }
 }

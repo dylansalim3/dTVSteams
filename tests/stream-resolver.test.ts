@@ -31,6 +31,30 @@ it("follows the TV episode's dynamic player before resolving its video", async (
   }
 });
 
+it("reports the YouTube player of an embed-only episode", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(
+    '<div id="playerdiv"><div class="youtube-player"><iframe src="https://www.youtube.com/embed/aV3ojhw0Cn0?autoplay=1&#038;rel=0"></iframe></div></div>' +
+      '<aside><iframe src="https://www.dailymotion.com/embed/video/xSidebar1"></iframe></aside>',
+  )));
+  try {
+    const request = new Request(
+      "http://localhost/api/resolve-stream?url=https%3A%2F%2Fsrgoideas.com%2Fall-star-guide-2026-12-16%2F",
+    );
+    const response = await onRequestGet({ request });
+    expect(response.status).toBe(404);
+    expect(await response.json()).toMatchObject({
+      ok: false,
+      embed: {
+        provider: "youtube",
+        watchUrl: "https://www.youtube.com/watch?v=aV3ojhw0Cn0",
+        embedUrl: "https://www.youtube-nocookie.com/embed/aV3ojhw0Cn0",
+      },
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 describe("Live Stream Resolution & Self-Healing Token Proxy", () => {
   function resolveStreamUrl(part: { streamUrl?: string; url?: string; fallbackStreamUrl?: string }, isHttp = true) {
     if (!part) return "./media/sample-part1.mp4";

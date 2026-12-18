@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
-import { resolveSrgoStream } from "../functions/_lib/srgo-stream.js";
+import { parseEmbed, resolveSrgoStream } from "../functions/_lib/srgo-stream.js";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
 import { onRequestGet as dubokuGet } from "../functions/api/duboku.js";
 import { onRequestGet as girigiriGet } from "../functions/api/girigiri.js";
@@ -313,8 +313,10 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({ ok: true, streamUrl: freshUrl }));
         return;
       }
+      const page = await fetch(targetUrl, { headers: { "User-Agent": USER_AGENT } });
+      const embed = page.ok ? parseEmbed(await page.text()) : null;
       res.writeHead(404, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
-      res.end(JSON.stringify({ ok: false, error: "No video source found in page" }));
+      res.end(JSON.stringify({ ok: false, error: "No video source found in page", embed }));
     } catch (err) {
       res.writeHead(500, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" });
       res.end(JSON.stringify({ ok: false, error: err.message }));

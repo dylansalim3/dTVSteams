@@ -101,6 +101,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             catalog::fetch_channel_page,
             catalog::resolve_part_stream,
+            catalog::resolve_part_embed,
             catalog::fetch_episode_parts,
             portals::fetch_duboku_home,
             portals::fetch_duboku_updates,

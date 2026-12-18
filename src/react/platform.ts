@@ -544,6 +544,49 @@ export async function desktopFetchChannelPage(
   );
 }
 
+/** A YouTube/Dailymotion player that a catalog part is published as. */
+export interface PartEmbed {
+  provider: "youtube" | "dailymotion";
+  videoId: string;
+  watchUrl: string;
+  embedUrl: string;
+}
+
+/**
+ * Some srgoideas shows (e.g. 全民星攻略) only embed a YouTube/Dailymotion
+ * player, so there is no stream for the video element. Returns that embed,
+ * or null when the part has a normal stream or could not be checked.
+ */
+export async function resolvePartEmbed(pageUrl: string): Promise<PartEmbed | null> {
+  if (!pageUrl.includes("srgoideas.com")) return null;
+  try {
+    let embed: unknown;
+    if (isTauri()) {
+      embed = await invoke<unknown>("resolve_part_embed", { pageUrl });
+    } else {
+      const res = await fetch(`/api/resolve-stream?url=${encodeURIComponent(pageUrl)}`);
+      if (res.ok) return null;
+      embed = ((await res.json()) as { embed?: unknown }).embed;
+    }
+    const candidate = embed as Partial<PartEmbed> | null | undefined;
+    return typeof candidate?.embedUrl === "string" && typeof candidate.watchUrl === "string"
+      ? (candidate as PartEmbed)
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Opens a URL in the system browser/app (Tauri) or a new tab (web). */
+export async function openExternalUrl(url: string): Promise<void> {
+  if (isTauri()) {
+    const { openUrl } = await import("@tauri-apps/plugin-opener");
+    await openUrl(url);
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
 export async function desktopResolvePartStream(
   pageUrl: string,
   forceRefresh = false,

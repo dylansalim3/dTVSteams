@@ -167,6 +167,9 @@ import {
   formatDownloadEta,
   formatSpeedCompact,
   isTauri,
+  openExternalUrl,
+  type PartEmbed,
+  resolvePartEmbed,
 } from "./platform.js";
 import {
   MiniCastBar,
@@ -1370,6 +1373,18 @@ function AppRouterInner() {
   const parts = activeEp?.parts ?? [];
   const safePartIndex = partIndex < parts.length ? partIndex : 0;
   const activePart = parts[safePartIndex] || parts[0];
+  const activePartUrl = activePart?.url || "";
+  const [partEmbed, setPartEmbed] = useState<{ url: string; embed: PartEmbed } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    void resolvePartEmbed(activePartUrl).then((embed) => {
+      if (!cancelled) setPartEmbed(embed ? { url: activePartUrl, embed } : null);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activePartUrl]);
+  const activeEmbed = partEmbed?.url === activePartUrl ? partEmbed.embed : null;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -2424,6 +2439,32 @@ function AppRouterInner() {
 
                 return (
                   <div className="flex flex-col gap-3">
+                    {activeEmbed && !completedOffline ? (
+                      <div className="flex flex-col gap-2">
+                        <div className="aspect-video overflow-hidden rounded-xl border border-separator-border bg-black">
+                          <iframe
+                            className="h-full w-full"
+                            src={activeEmbed.embedUrl}
+                            title={`${activeEp.title} · ${activePart.label}`}
+                            allow="autoplay; encrypted-media; fullscreen; picture-in-picture"
+                            referrerPolicy="strict-origin-when-cross-origin"
+                            allowFullScreen
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-3">
+                          <p className="text-body-2-regular text-text-secondary">
+                            此集由 {activeEmbed.provider === "youtube" ? "YouTube" : "Dailymotion"} 提供，無法下載。
+                          </p>
+                          <button
+                            type="button"
+                            className="rounded-full border border-border-button-default px-4 py-2 text-body-2-medium text-text-primary outline-none hover:border-border-button-hover focus-visible:ring-2 focus-visible:ring-border-focus-ring"
+                            onClick={() => void openExternalUrl(activeEmbed.watchUrl)}
+                          >
+                            在 {activeEmbed.provider === "youtube" ? "YouTube" : "Dailymotion"} 觀看
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
                     <div className="overflow-hidden rounded-xl border border-separator-border bg-black">
                       <VideoJs10Player
                         className="rounded-xl"
@@ -2507,6 +2548,7 @@ function AppRouterInner() {
                         }}
                       />
                     </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2">
                       <SegmentedControl

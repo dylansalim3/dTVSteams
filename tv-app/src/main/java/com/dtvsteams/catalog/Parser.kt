@@ -248,6 +248,33 @@ object Parser {
         return parseStreamUrl(markup)
     }
 
+    /** A third-party player (YouTube or Dailymotion) that ExoPlayer cannot play. */
+    data class Embed(val provider: String, val videoId: String) {
+        val providerName: String get() = if (provider == YOUTUBE) "YouTube" else "Dailymotion"
+        val watchUrl: String
+            get() = if (provider == YOUTUBE) "https://www.youtube.com/watch?v=$videoId"
+            else "https://www.dailymotion.com/video/$videoId"
+
+        companion object {
+            const val YOUTUBE = "youtube"
+            const val DAILYMOTION = "dailymotion"
+        }
+    }
+
+    private val dailymotionId = Regex("""dailymotion\.com/(?:embed/video/|video/|player/[^"'\s<>]*?[?&](?:amp;)?video=)([A-Za-z0-9]+)""")
+    private val youtubeId = Regex("""(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})""")
+
+    /**
+     * Finds a YouTube/Dailymotion embed in the page's player area. srgoideas
+     * publishes shows such as 全民星攻略 only as YouTube embeds.
+     */
+    fun parseEmbed(html: String): Embed? {
+        val scope = Jsoup.parse(html).selectFirst("#playerdiv")?.outerHtml() ?: html
+        dailymotionId.find(scope)?.let { return Embed(Embed.DAILYMOTION, it.groupValues[1]) }
+        youtubeId.find(scope)?.let { return Embed(Embed.YOUTUBE, it.groupValues[1]) }
+        return null
+    }
+
     private fun resolveUrl(href: String, base: String): String {
         if (href.startsWith("http://") || href.startsWith("https://")) return href
         return runCatching { URI(base).resolve(href).toString() }.getOrDefault(base)

@@ -145,6 +145,8 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var errorLayer: LinearLayout
     private lateinit var errorText: TextView
     private lateinit var errorRetryBtn: TextView
+    /** Set when the current part is only available as a YouTube/Dailymotion embed. */
+    private var externalEmbed: Parser.Embed? = null
     private lateinit var lockBanner: TextView
     private lateinit var skipIntroBtn: TextView
     private lateinit var stallFallbackHud: LinearLayout
@@ -424,7 +426,8 @@ class PlayerActivity : AppCompatActivity() {
             addView(errorText)
             val errBtns = LinearLayout(this@PlayerActivity).apply { orientation = LinearLayout.HORIZONTAL }
             errorRetryBtn = UiHelpers.makeFocusableButton(this@PlayerActivity, "↻ 重試播放", selected = true) {
-                initPlayerForPart(currentPartIndex, forceLiveResolve = true)
+                val embed = externalEmbed
+                if (embed != null) openExternalEmbed(embed) else initPlayerForPart(currentPartIndex, forceLiveResolve = true)
             }
             errBtns.addView(errorRetryBtn)
             errBtns.addView(UiHelpers.makeSecondaryButton(this@PlayerActivity, "切換分段") {
@@ -872,7 +875,13 @@ class PlayerActivity : AppCompatActivity() {
             }
             if (isFinishing || isExiting) return@launch
             if (streamUrl.isNullOrEmpty()) {
-                showErrorState("尚未取得可播放之串流連結\n請檢查網路連線、嘗試重試或切換分段")
+                val embed = externalEmbed
+                if (embed != null) {
+                    showErrorState("此集僅提供 ${embed.providerName} 版本，無法在 App 內播放")
+                    errorRetryBtn.text = "▶ 在 ${embed.providerName} 觀看"
+                } else {
+                    showErrorState("尚未取得可播放之串流連結\n請檢查網路連線、嘗試重試或切換分段")
+                }
                 return@launch
             }
             val headers = buildStreamHeaders(part, streamUrl)
@@ -880,7 +889,15 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
+    private fun openExternalEmbed(embed: Parser.Embed) {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(embed.watchUrl))
+        runCatching { startActivity(intent) }.onFailure {
+            Toast.makeText(this, "無法開啟 ${embed.watchUrl}", Toast.LENGTH_LONG).show()
+        }
+    }
+
     private fun showErrorState(message: String) {
+        errorRetryBtn.text = "↻ 重試播放"
         hideOsd()
         bufferingStartMs = 0L
         stallFallbackHud.visibility = View.GONE
@@ -891,6 +908,7 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private suspend fun resolvePartStreamUrl(part: CatalogPart?, forceLiveResolve: Boolean): String? {
+        externalEmbed = null
         if (!forceLiveResolve && part != null && part.streamUrl.isNotEmpty()) {
             return part.streamUrl
         }
@@ -916,7 +934,10 @@ class PlayerActivity : AppCompatActivity() {
                             mapOf("User-Agent" to HttpClientProvider.DEFAULT_MOBILE_UA),
                             timeoutSec = 10L
                         )
-                        if (code == 200) Parser.resolveStreamFromHtml(body, url)?.let { return it }
+                        if (code == 200) {
+                            Parser.resolveStreamFromHtml(body, url)?.let { return it }
+                            externalEmbed = Parser.parseEmbed(body)
+                        }
                     }
                 }
             }
