@@ -1,3 +1,5 @@
+import { resolveSrgoStream } from "../_lib/srgo-stream.js";
+
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
 const streamCache = new Map();
@@ -17,13 +19,8 @@ async function resolveFreshStreamUrl(pageUrl, bypassCache = false) {
     });
     if (!res.ok) return null;
     const html = await res.text();
-    const match =
-      html.match(/id=["']playerdiv["'][\s\S]*?<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
-      html.match(/<video[\s\S]*?<source[^>]+src=['"]([^'"]+)['"]/i) ||
-      html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) ||
-      html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
-    if (match && match[1]) {
-      const freshUrl = match[1].trim().replace(/&amp;/g, "&");
+    const freshUrl = await resolveSrgoStream(html, pageUrl, { "User-Agent": USER_AGENT });
+    if (freshUrl) {
       streamCache.set(pageUrl, { streamUrl: freshUrl, timestamp: Date.now() });
       return freshUrl;
     }
