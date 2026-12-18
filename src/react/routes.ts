@@ -194,7 +194,8 @@ export function buildPortalDetailPath(
 ): string {
   const cleanId = extractPortalIdFromEpisodeId(vodId);
   const sp = new URLSearchParams();
-  if (typeof opts?.groupIdx === "number" && opts.groupIdx > 0) {
+  if (typeof opts?.groupIdx === "number" &&
+      (opts.groupIdx > 0 || (mode === "kkys20" && opts.groupIdx === 0))) {
     sp.set("g", String(opts.groupIdx));
   }
   if (typeof opts?.epIdx === "number" && opts.epIdx > 0) {
@@ -216,7 +217,7 @@ export interface ParsedPortalRoute {
   filters: Record<string, string>;
   query: string;
   vodId: string;
-  groupIdx: number;
+  groupIdx?: number;
   partIdx?: number;
   lineSite?: string;
 }
@@ -257,7 +258,9 @@ export function parsePortalRoute(pathname: string, search: string): ParsedPortal
       filters: {},
       query: "",
       vodId: extractPortalIdFromEpisodeId(safeDecode(segs[2])),
-      groupIdx: Number.isFinite(rawGroup) && rawGroup >= 0 ? rawGroup : 0,
+      groupIdx: mode === "kkys20" && !sp.has("g")
+        ? undefined
+        : Number.isFinite(rawGroup) && rawGroup >= 0 ? rawGroup : 0,
       partIdx,
       lineSite: sp.get("line")?.trim() || undefined,
     };

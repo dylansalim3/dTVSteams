@@ -170,34 +170,38 @@ function orderedXifanBases() {
 }
 
 async function rpcPost(fnName, body) {
-  let lastErr;
-  for (const base of orderedXifanBases()) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10000);
-    try {
+  const controller = new AbortController();
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
+  const cancelDelays = [];
+  try {
+    return await Promise.any(orderedXifanBases().map(async (base, index) => {
+      // Give the primary a head start. A slow mirror should not block the catalog.
+      if (index > 0) {
+        await new Promise((resolve) => {
+          const timer = setTimeout(resolve, index * 400);
+          cancelDelays.push(() => {
+            clearTimeout(timer);
+            resolve();
+          });
+        });
+      }
+      signal.throwIfAborted();
       const res = await fetch(`${base}/rest/v1/rpc/${fnName}`, {
         method: "POST",
         headers: xifanHeaders(),
         body: JSON.stringify(body),
-        signal: controller.signal,
+        signal,
       });
-      if (res.status === 429) {
-        rpcCooldownUntil.set(base, Date.now() + 60_000);
-        lastErr = new Error(`XifanACG HTTP 429 (${base})`);
-        continue;
-      }
-      if (!res.ok) {
-        lastErr = new Error(`XifanACG HTTP ${res.status}`);
-        continue;
-      }
-      return await res.json();
-    } catch (err) {
-      lastErr = err;
-    } finally {
-      clearTimeout(timer);
-    }
+      if (res.status === 429) rpcCooldownUntil.set(base, Date.now() + 60_000);
+      if (!res.ok) throw new Error(`XifanACG HTTP ${res.status}`);
+      return res.json();
+    }));
+  } catch (error) {
+    throw error.errors?.[0] || error;
+  } finally {
+    controller.abort();
+    for (const cancelDelay of cancelDelays) cancelDelay();
   }
-  throw lastErr || new Error("All XifanACG mirrors failed");
 }
 
 async function handleHome() {

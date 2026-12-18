@@ -177,7 +177,6 @@ const XIAOBAO_CATEGORIES: PortalCategoryDef[] = [
   { id: "1", label: "電影" },
   { id: "3", label: "綜藝" },
   { id: "4", label: "動漫" },
-  { id: "5", label: "短劇" },
 ];
 
 const DUBOKU_SORT_OPTIONS = [
@@ -1317,9 +1316,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           // kkys20's default 4K line is APP-only (empty streamUrl). Auto-advance
           // to the next source group in Tauri Desktop just like Web.
           if (isKkys20 && !playRes.streamUrl) {
-            const nextGroupIdx = groupIdx + 1;
             const nextSkip = autoSkip + 1;
-            if (nextGroupIdx < detail.sourceGroups.length && nextSkip < detail.sourceGroups.length) {
+            if (nextSkip < detail.sourceGroups.length) {
+              const nextGroupIdx = (groupIdx + 1) % detail.sourceGroups.length;
               const nextGroup = detail.sourceGroups[nextGroupIdx];
               const nextEpIdx = Math.min(epIdx, Math.max(0, (nextGroup?.episodes.length || 1) - 1));
               showToast(`此線路僅限 APP，已自動切換：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`);
@@ -1358,9 +1357,9 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           // `autoSkip` counter is threaded through the recursion so it stops
           // after trying every line exactly once.
           if (isKkys20 && (!data.ok || !data.streamUrl)) {
-            const nextGroupIdx = groupIdx + 1;
             const nextSkip = autoSkip + 1;
-            if (nextGroupIdx < detail.sourceGroups.length && nextSkip < detail.sourceGroups.length) {
+            if (nextSkip < detail.sourceGroups.length) {
+              const nextGroupIdx = (groupIdx + 1) % detail.sourceGroups.length;
               const nextGroup = detail.sourceGroups[nextGroupIdx];
               const nextEpIdx = Math.min(epIdx, Math.max(0, (nextGroup?.episodes.length || 1) - 1));
               showToast(`此線路僅限 APP，已自動切換：${nextGroup?.name || `線路 ${nextGroupIdx + 1}`}`);
@@ -1383,33 +1382,42 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
           setNunuyyLines(canUseMultiLines ? rawLines : []);
 
           let chosenIdx = 0;
+          let probedUrl = "";
           const forcedIdx =
             canUseMultiLines && preferredLineSite
               ? rawLines.findIndex((l) => l.site === preferredLineSite)
               : -1;
           if (forcedIdx >= 0) {
             chosenIdx = forcedIdx;
-          } else if (isNunuyy && rawLines.length > 1) {
-            const topCandidates = rawLines.slice(0, 3);
-            const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
+          } else if (isNunuyy && data.isHls && rawLines.length > 1) {
+            const topCandidates = rawLines.slice(0, 3).flatMap((line, idx) =>
+              [...new Set([line.streamUrl, line.proxyUrl])].flatMap((url) =>
+                url ? [{ idx, url }] : [],
+              ),
+            );
+            const ctrl = new AbortController();
             let timerId: ReturnType<typeof setTimeout> | null = null;
             try {
               const raceWin = Promise.any(
-                topCandidates.map(async (line, idx) => {
-                  const res = await fetch(line.streamUrl || "", { signal: ctrl?.signal });
+                topCandidates.map(async (candidate) => {
+                  const res = await fetch(candidate.url, { signal: ctrl.signal });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   const txt = await res.text();
-                  if (!txt.includes("#EXTM3U")) throw new Error("Not M3U8");
-                  return idx;
+                  if (!txt.trimStart().startsWith("#EXTM3U")) throw new Error("Not M3U8");
+                  return candidate;
                 }),
               );
-              const timeout = new Promise<number>((resolve) => {
-                timerId = setTimeout(() => resolve(0), 1400);
+              const timeout = new Promise<null>((resolve) => {
+                timerId = setTimeout(() => resolve(null), 1400);
               });
-              chosenIdx = await Promise.race([raceWin.catch(() => 0), timeout]);
+              const winner = await Promise.race([raceWin.catch(() => null), timeout]);
+              if (winner) {
+                chosenIdx = winner.idx;
+                probedUrl = winner.url;
+              }
             } finally {
               if (timerId !== null) clearTimeout(timerId);
-              ctrl?.abort();
+              ctrl.abort();
             }
             if (playRequestSeqRef.current !== reqId) return;
           }
@@ -1435,14 +1443,12 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
                 !String(effectiveStreamUrl).includes("playxf.top"))) &&
             typeof effectiveStreamUrl === "string" &&
             effectiveStreamUrl.startsWith("http");
-          const primary = preferDirect
+          const primary = probedUrl || (preferDirect
             ? effectiveStreamUrl
-            : effectiveProxyUrl || effectiveStreamUrl || "";
-          const alternate = preferDirect
-            ? backupLine?.streamUrl || effectiveProxyUrl || ""
-            : effectiveStreamUrl && effectiveStreamUrl !== primary
-              ? effectiveStreamUrl
-              : "";
+            : effectiveProxyUrl || effectiveStreamUrl || "");
+          const alternate =
+            [effectiveProxyUrl, effectiveStreamUrl, backupLine?.proxyUrl, backupLine?.streamUrl]
+              .find((url) => url && url !== primary) || "";
           setResolvedAlternateUrl(alternate);
           setResolvedStreamUrl(primary);
         }
@@ -1500,12 +1506,15 @@ export const PortalBrowser: React.FC<PortalBrowserProps> = ({
         setSelectedDetail(detail);
 
         const stored = getStoredResume(makePortalEpisodeId(mode, detail.id), resumeStorageKey);
+        const preferredKkysGroup = isKkys20
+          ? detail.sourceGroups.findIndex((group) => /^[蓝藍]光\s*1$/u.test(group.name.trim()))
+          : -1;
         const startGroup =
           typeof opts?.overrideGroupIdx === "number" &&
           opts.overrideGroupIdx >= 0 &&
           opts.overrideGroupIdx < detail.sourceGroups.length
             ? opts.overrideGroupIdx
-            : 0;
+            : Math.max(0, preferredKkysGroup);
         const maxEps = detail.sourceGroups[startGroup]?.episodes.length || 1;
         const startEp =
           typeof opts?.overridePartIndex === "number" &&
