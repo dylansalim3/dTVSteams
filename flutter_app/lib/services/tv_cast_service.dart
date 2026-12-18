@@ -92,7 +92,7 @@ class TvCastPayload {
       final raw = KubbService.extractVodKey(url);
       if (raw.isNotEmpty) return (GlobalSearchSourceId.kubb, raw);
     }
-    if (lowerUrl.contains('xiaobaotv.tv')) {
+    if (XiaobaoService.isPortalUrl(url)) {
       final raw = XiaobaoService.extractVodId(url);
       if (raw.isNotEmpty) return (GlobalSearchSourceId.xiaobao, raw);
     }
@@ -390,7 +390,7 @@ class TvCastParser {
         );
       }
     }
-    if (lower.contains('xiaobaotv.tv')) {
+    if (XiaobaoService.isPortalUrl(raw)) {
       final id = XiaobaoService.extractVodId(raw);
       if (id.isNotEmpty) {
         return TvCastPayload(

@@ -77,7 +77,8 @@ MediaSourceKind detectMediaSource({
       eid.startsWith('xbtv_') ||
       sname.contains('小寶') ||
       sname.contains('小宝') ||
-      lowerUrl.contains('xiaobaotv.tv')) {
+      lowerUrl.contains('xiaobaotv.tv') ||
+      lowerUrl.contains('ibaotv.com')) {
     return MediaSourceKind.xiaobao;
   }
   if (sid == 'kubb' ||

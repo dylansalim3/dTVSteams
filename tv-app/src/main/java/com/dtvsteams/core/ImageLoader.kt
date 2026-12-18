@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import android.widget.ImageView
+import com.dtvsteams.xiaobao.XiaobaoService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -155,7 +156,7 @@ object ImageLoader {
                 url.contains("dbkk.cc") -> "https://www.dbkk.cc/"
                 url.contains("dbku") || url.contains("dbokutv") -> "https://www.dbku.tv/"
                 url.contains("kubb") -> "https://www.kubb.tv/"
-                url.contains("xiaobao") -> "https://www.xiaobaotv.tv/"
+                XiaobaoService.isPortalUrl(url) -> "${XiaobaoService.BASE_URL}/"
                 url.contains("nunuyy") -> "https://www.nunuyy5.com/"
                 url.contains("huarenok") || url.contains("huavod") -> "https://huarenok.com/"
                 url.contains("kkys20") -> "https://www.kkys20.com/"

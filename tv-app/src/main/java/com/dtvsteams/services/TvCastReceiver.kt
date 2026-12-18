@@ -168,7 +168,7 @@ object TvCastParser {
                 val key = KubbService.extractVodKey(raw)
                 if (key.isNotEmpty()) TvCastPayload(GlobalSearchSourceId.KUBB, key, titleOverride.ifEmpty { "酷播 ($key)" }) else null
             }
-            lower.contains("xiaobaotv.tv") -> {
+            XiaobaoService.isPortalUrl(raw) -> {
                 val id = XiaobaoService.extractVodId(raw)
                 if (id.isNotEmpty()) TvCastPayload(GlobalSearchSourceId.XIAOBAO, id, titleOverride.ifEmpty { "小寶影院 ($id)" }, detailUrl = raw) else null
             }

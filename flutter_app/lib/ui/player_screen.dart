@@ -1108,7 +1108,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           if (kubbStream != null && kubbStream.isNotEmpty) {
             targetStreamUrl = kubbStream;
           }
-        } else if (part.url.contains('xiaobaotv.tv/movie/play/')) {
+        } else if (XiaobaoService.isPlayUrl(part.url)) {
           final xbStream = await XiaobaoService().fetchPlayStreamUrl(part.url);
           if (xbStream != null && xbStream.isNotEmpty) {
             targetStreamUrl = xbStream;
@@ -1148,7 +1148,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           ).timeout(const Duration(seconds: 8));
 
           if (res.statusCode == 200) {
-            final parsed = CatalogParser.parseStreamUrl(res.body);
+            final parsed = await CatalogParser.resolveStreamFromHtml(res.body, part.url);
             if (parsed != null && parsed.isNotEmpty) {
               targetStreamUrl = parsed;
             }
@@ -1184,8 +1184,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final isKubb = (part?.url.contains('kubb.tv') ?? false) ||
           targetStreamUrl.contains('kubb.tv') ||
           widget.episode.showId == 'kubb';
-      final isXiaobao = (part?.url.contains('xiaobaotv.tv') ?? false) ||
-          targetStreamUrl.contains('xiaobaotv.tv') ||
+      final isXiaobao = XiaobaoService.isPortalUrl(part?.url ?? '') ||
+          XiaobaoService.isPortalUrl(targetStreamUrl) ||
           widget.episode.showId == 'xiaobao';
       final isNunuyy = (part?.url.contains('nunuyy') ?? false) ||
           targetStreamUrl.contains('nunuyy') ||
@@ -1218,7 +1218,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       final referer = isKubb
           ? 'https://www.kubb.tv/'
           : (isXiaobao
-              ? 'https://www.xiaobaotv.tv/'
+              ? '${XiaobaoService.baseUrl}/'
               : (isNunuyy
                   ? 'https://www.nunuyy5.com/'
                   : (isHuarenok

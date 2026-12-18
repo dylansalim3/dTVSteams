@@ -12,8 +12,7 @@ object XiaobaoCategories {
         XiaobaoCategory(2, "電視劇", "Drama"),
         XiaobaoCategory(1, "電影", "Movies"),
         XiaobaoCategory(3, "綜藝", "Variety"),
-        XiaobaoCategory(4, "動漫", "Anime"),
-        XiaobaoCategory(5, "短劇", "Shorts")
+        XiaobaoCategory(4, "動漫", "Anime")
     )
 
     val defaultCategory: XiaobaoCategory = all.first()

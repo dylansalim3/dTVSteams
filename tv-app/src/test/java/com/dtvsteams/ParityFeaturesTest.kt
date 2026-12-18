@@ -116,8 +116,11 @@ class ParityFeaturesTest {
     @Test
     fun xiaobao_urlsAndPlayerDataParseCorrectly() {
         val url = XiaobaoService.categoryUrl(202, page = 2, filter = XiaobaoFilterState(sortBy = 1, area = "香港"))
-        assertTrue(url.contains("/movie/show/202/"))
+        assertTrue(url.startsWith("https://ibaotv.com/index.php/vod/show/id/34/"))
         assertTrue(url.contains("/by/hits/page/2.html"))
+        val playPath = "/index.php/vod/play/id/84755/sid/1/nid/2.html"
+        assertEquals("ibao_84755", XiaobaoService.extractVodId(playPath))
+        assertTrue(XiaobaoService.isPlayUrl(XiaobaoService.playUrl(playPath)))
 
         val playHtml = """
             <script>var player_aaaa={"url":"https://x.example.com/stream.m3u8","encrypt":0};</script>

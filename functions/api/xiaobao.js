@@ -1,6 +1,12 @@
 import { handleHlsProxy } from "./duboku.js";
 
-const XIAOBAO_BASE = "https://www.xiaobaotv.tv";
+const XIAOBAO_BASE = "https://ibaotv.com";
+const LEGACY_BASE = "https://www.xiaobaotv.tv";
+const VOD_PATH = "/index.php/vod";
+const CURRENT_DETAIL = /\/vod\/detail\/id\/(\d+)\.html/;
+const LEGACY_DETAIL = /\/movie\/detail\/(\d+)\.html/;
+const CURRENT_PLAY = /\/vod\/play\/id\/(\d+)\/sid\/(\d+)\/nid\/(\d+)\.html/;
+const LEGACY_PLAY = /\/movie\/play\/(\d+)-(\d+)-(\d+)\.html/;
 
 const DEFAULT_HEADERS = {
   "User-Agent":
@@ -64,20 +70,26 @@ function resolveAbsoluteUrl(raw) {
 
 export function extractXiaobaoVodId(input) {
   const trimmed = String(input || "").trim();
-  const prefix = trimmed.match(/^xbtv_(\d+)$/);
-  if (prefix) return prefix[1];
-  const detailMatch = trimmed.match(/\/movie\/detail\/(\d+)\.html/);
-  if (detailMatch) return detailMatch[1];
-  const playMatch = trimmed.match(/\/movie\/play\/(\d+)-\d+-\d+\.html/);
-  if (playMatch) return playMatch[1];
-  if (/^\d+$/.test(trimmed)) return trimmed;
-  return trimmed;
+  const current = trimmed.match(CURRENT_DETAIL) || trimmed.match(CURRENT_PLAY);
+  // The catalogs assign different numeric IDs to titles.
+  if (current) return `ibao_${current[1]}`;
+  const legacy = trimmed.match(LEGACY_DETAIL) || trimmed.match(LEGACY_PLAY);
+  return legacy?.[1] ?? trimmed.replace(/^xbtv_/, "");
+}
+
+function extractTypeId(href) {
+  return (href.match(/\/vod\/(?:type|show)\/(?:[^/]+\/)*?id\/(\d+)/) ||
+    href.match(/\/movie\/(?:type|show)\/(\d+)/))?.[1] ?? null;
+}
+
+function isDetailPath(href) {
+  return CURRENT_DETAIL.test(href) || LEGACY_DETAIL.test(href);
 }
 
 function buildCategoryUrl(typeId, page, filter) {
   const safePage = Math.max(1, Number(page) || 1);
   const effectiveId = String(filter.subType || "").trim() || String(typeId || 202);
-  const segments = [`${XIAOBAO_BASE}/movie/show/${effectiveId}`];
+  const segments = [`${XIAOBAO_BASE}${VOD_PATH}/show/id/${effectiveId === "202" ? "34" : effectiveId}`];
   if (filter.area && String(filter.area).trim()) {
     segments.push(`area/${encodeURIComponent(String(filter.area).trim())}`);
   }
@@ -99,16 +111,21 @@ function buildCategoryUrl(typeId, page, filter) {
 function buildDetailUrl(idOrPath) {
   const trimmed = String(idOrPath || "").trim();
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+  if (LEGACY_DETAIL.test(trimmed)) return `${LEGACY_BASE}${trimmed}`;
   if (trimmed.startsWith("/")) return `${XIAOBAO_BASE}${trimmed}`;
   const cleanId = extractXiaobaoVodId(trimmed);
-  return `${XIAOBAO_BASE}/movie/detail/${cleanId}.html`;
+  const current = cleanId.match(/^ibao_(\d+)$/);
+  return current
+    ? `${XIAOBAO_BASE}${VOD_PATH}/detail/id/${current[1]}.html`
+    : `${LEGACY_BASE}/movie/detail/${cleanId}.html`;
 }
 
 function buildPlayUrl(pathOrUrl) {
   const trimmed = String(pathOrUrl || "").trim();
   if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+  if (LEGACY_PLAY.test(trimmed)) return `${LEGACY_BASE}${trimmed}`;
   if (trimmed.startsWith("/")) return `${XIAOBAO_BASE}${trimmed}`;
-  return `${XIAOBAO_BASE}/movie/play/${trimmed}.html`;
+  return `${LEGACY_BASE}/movie/play/${trimmed}.html`;
 }
 
 function extractPosterFromHtml(snippet) {
@@ -137,7 +154,7 @@ function parseVodListItemsFromUl(ulHtml) {
 
     const anchorTag = titleAnchorMatch ? titleAnchorMatch[0] : thumbTag;
     const href = getAttr(anchorTag, "href") || getAttr(thumbTag, "href");
-    if (!href || !href.includes("/movie/detail/")) continue;
+    if (!isDetailPath(href)) continue;
 
     const id = extractXiaobaoVodId(href);
     if (seenIds.has(id)) continue;
@@ -157,7 +174,7 @@ function parseVodListItemsFromUl(ulHtml) {
     items.push({
       id,
       title,
-      detailUrl: resolveAbsoluteUrl(href),
+      detailUrl: buildDetailUrl(href),
       posterUrl: extractPosterFromHtml(thumbTag || li),
       score: scoreM ? stripTags(scoreM[1]) : "",
       status: statusM ? stripTags(statusM[1]) : "",
@@ -184,8 +201,7 @@ export function parseXiaobaoHomeHtml(html) {
 
     const moreMatch = chunk.match(/<a\b[^>]*class=["'][^"']*\bmore\b[^"']*["'][^>]*>/i);
     const moreHref = moreMatch ? getAttr(moreMatch[0], "href") : "";
-    const typeMatch = moreHref.match(/\/movie\/(?:type|show)\/(\d+)/);
-    const typeId = typeMatch ? Number(typeMatch[1]) : null;
+    const typeId = Number(extractTypeId(moreHref)) || null;
 
     const ulMatch = chunk.match(/<ul\b[^>]*class=["'][^"']*myui-vodlist\b(?!__)[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i);
     if (!ulMatch) continue;
@@ -209,8 +225,7 @@ function parseRecentUpdatesHtml(html) {
 
     const moreMatch = chunk.match(/<a\b[^>]*class=["'][^"']*\bmore\b[^"']*["'][^>]*>/i);
     const moreHref = moreMatch ? getAttr(moreMatch[0], "href") : "";
-    const typeMatch = moreHref.match(/\/movie\/(?:type|show)\/(\d+)/);
-    const typeId = typeMatch ? Number(typeMatch[1]) : null;
+    const typeId = Number(extractTypeId(moreHref)) || null;
 
     const ulMatch = chunk.match(/<ul\b[^>]*class=["'][^"']*myui-vodlist__media[^"']*["'][^>]*>([\s\S]*?)<\/ul>/i);
     if (!ulMatch) continue;
@@ -226,7 +241,7 @@ function parseRecentUpdatesHtml(html) {
       const h4Match = li.match(/<h4\b[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)<\/h4>/i);
       const aMatch = h4Match ? h4Match[1].match(/<a\b[^>]*>([\s\S]*?)<\/a>/i) : null;
       const href = getAttr(aMatch ? aMatch[0] : thumbTag, "href") || getAttr(thumbTag, "href");
-      if (!href || !href.includes("/movie/detail/")) continue;
+      if (!isDetailPath(href)) continue;
       const id = extractXiaobaoVodId(href);
       if (seenIds.has(id)) continue;
       seenIds.add(id);
@@ -257,7 +272,7 @@ function parseRecentUpdatesHtml(html) {
       items.push({
         id,
         title: itemTitle,
-        detailUrl: resolveAbsoluteUrl(href),
+        detailUrl: buildDetailUrl(href),
         posterUrl: extractPosterFromHtml(thumbTag || li),
         score: scoreM ? stripTags(scoreM[1]) : "",
         status: statusM ? stripTags(statusM[1]) : "",
@@ -276,8 +291,7 @@ function parseRecentUpdatesHtml(html) {
 
 function extractFilterValueFromHref(href, key) {
   if (key === "type") {
-    const m = href.match(/\/movie\/show\/(\d+)/);
-    return m ? m[1] : null;
+    return extractTypeId(href);
   }
   const m = href.match(new RegExp(`/${key}/([^/]+?)(?:/|\\.html)`));
   if (!m) return null;
@@ -393,7 +407,7 @@ function parseSearchHtml(html, currentPage = 1) {
       const h4M = li.match(/<h4\b[^>]*class=["'][^"']*title[^"']*["'][^>]*>([\s\S]*?)<\/h4>/i);
       const aM = h4M ? h4M[1].match(/<a\b[^>]*>([\s\S]*?)<\/a>/i) : null;
       const href = getAttr(aM ? aM[0] : thumbTag, "href") || getAttr(thumbTag, "href");
-      if (!href || !href.includes("/movie/detail/")) continue;
+      if (!isDetailPath(href)) continue;
 
       const id = extractXiaobaoVodId(href);
       if (seenIds.has(id)) continue;
@@ -434,7 +448,7 @@ function parseSearchHtml(html, currentPage = 1) {
       items.push({
         id,
         title,
-        detailUrl: resolveAbsoluteUrl(href),
+        detailUrl: buildDetailUrl(href),
         posterUrl: extractPosterFromHtml(thumbTag || li),
         score: scoreM ? stripTags(scoreM[1]) : "",
         status: statusM ? stripTags(statusM[1]) : "",
@@ -464,14 +478,14 @@ function parseEpisodeAnchors(containerHtml) {
     const href = getAttr(`<a ${m[1]}>`, "href");
     const label = stripTags(m[2]);
     if (!href || !label) continue;
-    const xbM = href.match(/\/movie\/play\/\d+-(\d+)-(\d+)\.html/);
+    const xbM = href.match(CURRENT_PLAY) || href.match(LEGACY_PLAY);
     if (xbM && !seen.has(href)) {
       seen.add(href);
       episodes.push({
         label,
         playPath: href,
-        sid: xbM[1] || "1",
-        nid: xbM[2] || "1",
+        sid: xbM[2],
+        nid: xbM[3],
       });
     }
   }
@@ -669,7 +683,7 @@ export async function onRequestGet({ request }) {
     }
 
     if (action === "updates") {
-      const res = await fetch(`${XIAOBAO_BASE}/label/new.html`, { headers: DEFAULT_HEADERS });
+      const res = await fetch(`${XIAOBAO_BASE}/index.php/label/new.html`, { headers: DEFAULT_HEADERS });
       if (!res.ok) return jsonResponse({ error: `Xiaobao updates HTTP ${res.status}` }, 502);
       const sections = parseRecentUpdatesHtml(await res.text());
       return jsonResponse({ sections });
@@ -697,8 +711,8 @@ export async function onRequestGet({ request }) {
       if (!q) return jsonResponse({ items: [], currentPage: page, totalPages: 1 });
       const url =
         page <= 1
-          ? `${XIAOBAO_BASE}/search.html?wd=${encodeURIComponent(q)}`
-          : `${XIAOBAO_BASE}/search/page/${page}/wd/${encodeURIComponent(q)}.html`;
+          ? `${XIAOBAO_BASE}${VOD_PATH}/search.html?wd=${encodeURIComponent(q)}`
+          : `${XIAOBAO_BASE}${VOD_PATH}/search/page/${page}/wd/${encodeURIComponent(q)}.html`;
       const res = await fetch(url, { headers: DEFAULT_HEADERS });
       if (!res.ok) return jsonResponse({ error: `Xiaobao search HTTP ${res.status}` }, 502);
       return jsonResponse(parseSearchHtml(await res.text(), page));

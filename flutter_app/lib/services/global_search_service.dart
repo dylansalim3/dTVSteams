@@ -59,7 +59,7 @@ enum GlobalSearchSourceId {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           },
         GlobalSearchSourceId.xiaobao => const {
-            'Referer': 'https://www.xiaobaotv.tv/',
+            'Referer': '${XiaobaoService.baseUrl}/',
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           },
         _ => const {

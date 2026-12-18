@@ -1379,7 +1379,7 @@ class _XiaobaoPosterCard extends StatelessWidget {
                         item.posterUrl,
                         fit: BoxFit.cover,
                         headers: const {
-                          'Referer': 'https://www.xiaobaotv.tv/',
+                          'Referer': '${XiaobaoService.baseUrl}/',
                           'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
                         },
                         errorBuilder: (_, _, _) => _placeholder(),
@@ -2375,7 +2375,7 @@ class _XiaobaoDetailScreenState extends State<XiaobaoDetailScreen> {
                           detail.posterUrl,
                           fit: BoxFit.cover,
                           headers: const {
-                            'Referer': 'https://www.xiaobaotv.tv/',
+                            'Referer': '${XiaobaoService.baseUrl}/',
                             'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
                           },
                           errorBuilder: (_, _, _) => Image.asset(

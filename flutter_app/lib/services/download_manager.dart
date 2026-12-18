@@ -1512,7 +1512,7 @@ class DownloadManager extends ChangeNotifier {
         part.url.contains('dbku.tv') ||
         part.url.contains('dbkk.cc') ||
         part.url.contains('kubb.tv') ||
-        part.url.contains('xiaobaotv.tv') ||
+        XiaobaoService.isPortalUrl(part.url) ||
         part.url.contains('nunuyy') ||
         part.url.contains('huarenok') ||
         part.url.contains('huavod') ||
@@ -1667,7 +1667,7 @@ class DownloadManager extends ChangeNotifier {
             try {
               if (part.url.contains('kubb.tv/play/')) {
                 streamUrl = await KubbService(client: activeClient).fetchPlayStreamUrl(part.url);
-              } else if (part.url.contains('xiaobaotv.tv/movie/play/')) {
+              } else if (XiaobaoService.isPlayUrl(part.url)) {
                 streamUrl = await XiaobaoService(client: activeClient).fetchPlayStreamUrl(part.url);
               } else if (part.url.contains('nunuyy') && part.url.contains('/nnvod/')) {
                 streamUrl = await NunuyyService(client: activeClient).fetchPlayStreamUrl(part.url);
@@ -1693,7 +1693,11 @@ class DownloadManager extends ChangeNotifier {
                     )
                     .timeout(const Duration(seconds: 8));
                 if (res.statusCode == 200) {
-                  streamUrl = CatalogParser.parseStreamUrl(res.body);
+                  streamUrl = await CatalogParser.resolveStreamFromHtml(
+                    res.body,
+                    part.url,
+                    client: activeClient,
+                  );
                 }
               }
             } catch (err) {
@@ -1720,8 +1724,8 @@ class DownloadManager extends ChangeNotifier {
               part.url.contains('kubb.tv') ||
               streamUrl.contains('kubb.tv');
           final isXiaobaoStream = showId == 'xiaobao' ||
-              part.url.contains('xiaobaotv.tv') ||
-              streamUrl.contains('xiaobaotv.tv');
+              XiaobaoService.isPortalUrl(part.url) ||
+              XiaobaoService.isPortalUrl(streamUrl);
           final isNunuyyStream = showId == 'nunuyy' ||
               part.url.contains('nunuyy') ||
               streamUrl.contains('nunuyy');
@@ -1754,7 +1758,7 @@ class DownloadManager extends ChangeNotifier {
           final streamReferer = isKubbStream
               ? 'https://www.kubb.tv/'
               : (isXiaobaoStream
-                  ? 'https://www.xiaobaotv.tv/'
+                  ? '${XiaobaoService.baseUrl}/'
                   : (isNunuyyStream
                       ? 'https://www.nunuyy5.com/'
                       : (isHuarenokStream
