@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.36.4](https://github.com/dylansalim3/dTVSteams/compare/v1.36.3...v1.36.4) (2026-12-18)
+
+
+### Bug Fixes
+
+* let YouTube-only channel episodes (全民星攻略) be watched ([51f5f60](https://github.com/dylansalim3/dTVSteams/commit/51f5f606aa7f52e7cf25327b93dc6f782da2ae4f))
+* let YouTube-only channel episodes (全民星攻略) be watched ([19d9965](https://github.com/dylansalim3/dTVSteams/commit/19d9965e0e25000e9c0274eb613c3d4e143ae26a))
+
 ## [1.36.3](https://github.com/dylansalim3/dTVSteams/compare/v1.36.2...v1.36.3) (2026-12-18)
 
 
