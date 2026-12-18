@@ -425,14 +425,59 @@ pub async fn resolve_stream_url_cached(
         .await
         .map_err(|e| format!("Failed reading upstream HTML: {}", e))?;
 
-    let stream_url = extract_stream_url_from_html(&html)
-        .ok_or_else(|| "No video source found on episode page".to_string())?;
+    let stream_url = match extract_stream_url_from_html(&html) {
+        Some(url) => url,
+        None => {
+            let endpoint = srgo_player_endpoint(&key, &html)
+                .ok_or_else(|| "No video source found on episode page".to_string())?;
+            let player = client
+                .get(endpoint)
+                .header(reqwest::header::REFERER, &key)
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+                .map_err(|err| format!("Unable to load the episode player: {err}"))?
+                .json::<serde_json::Value>()
+                .await
+                .map_err(|err| format!("Unable to read the episode player: {err}"))?;
+            player["html"]
+                .as_str()
+                .and_then(extract_srgo_player_stream)
+                .ok_or_else(|| "No video source found in episode player".to_string())?
+        }
+    };
 
     if let Ok(mut guard) = STREAM_CACHE.lock() {
         guard.insert(key, (stream_url.clone(), Instant::now()));
     }
 
     Ok(stream_url)
+}
+
+fn srgo_player_endpoint(page_url: &str, html: &str) -> Option<reqwest::Url> {
+    let page = reqwest::Url::parse(page_url).ok()?;
+    if !matches!(page.host_str(), Some("srgoideas.com" | "www.srgoideas.com")) {
+        return None;
+    }
+    let document = Html::parse_document(html);
+    let selector = Selector::parse(".dynamic-stream-player[data-post-id][data-part]").ok()?;
+    let player = document.select(&selector).next()?;
+    let post_id: u64 = player.value().attr("data-post-id")?.parse().ok()?;
+    let part: u32 = player.value().attr("data-part")?.parse().ok()?;
+    page.join(&format!("/wp-json/stream/v1/player/{post_id}/{part}")).ok()
+}
+
+fn extract_srgo_player_stream(html: &str) -> Option<String> {
+    static BACKUP: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"\bconst\s+backupUrl\s*=\s*("(?:[^"\\]|\\.)*")"#).unwrap()
+    });
+    BACKUP
+        .captures(html)
+        .and_then(|captures| serde_json::from_str::<String>(&captures[1]).ok())
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .map(|url| decode_entities(&url))
+        .or_else(|| extract_stream_url_from_html(html))
 }
 
 #[tauri::command]

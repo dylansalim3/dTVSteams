@@ -225,7 +225,8 @@ class DownloadsScreen extends StatefulWidget {
     }
     if (ep.showId == 'xiaobao' ||
         ep.id.startsWith('xbtv_') ||
-        combinedHint.contains('xiaobaotv.tv')) {
+        combinedHint.contains('xiaobaotv.tv') ||
+        combinedHint.contains('ibaotv.com')) {
       final vodId = XiaobaoService.extractVodId(ep.id.startsWith('xbtv_') ? ep.id : ep.url);
       Navigator.of(context).push(
         MaterialPageRoute(

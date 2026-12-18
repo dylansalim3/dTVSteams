@@ -229,7 +229,7 @@ object UiHelpers {
                 MediaSourceKind.HUARENOK
             sid == "nunuyy" || eid.startsWith("nnvod_") || sname.contains("努努") || lowerUrl.contains("nunuyy") ->
                 MediaSourceKind.NUNUYY
-            sid == "xiaobao" || eid.startsWith("xbtv_") || sname.contains("小寶") || sname.contains("小宝") || lowerUrl.contains("xiaobaotv.tv") ->
+            sid == "xiaobao" || eid.startsWith("xbtv_") || sname.contains("小寶") || sname.contains("小宝") || (lowerUrl.contains("xiaobaotv.tv") || lowerUrl.contains("ibaotv.com")) ->
                 MediaSourceKind.XIAOBAO
             sid == "kubb" || eid.startsWith("kubb_") || sname.contains("酷播") || lowerUrl.contains("kubb.tv") ->
                 MediaSourceKind.KUBB
@@ -320,7 +320,7 @@ object UiHelpers {
                     )
                 )
             }
-            ep.showId == "xiaobao" || ep.id.startsWith("xbtv_") || combinedHint.contains("xiaobaotv.tv") -> {
+            ep.showId == "xiaobao" || ep.id.startsWith("xbtv_") || (combinedHint.contains("xiaobaotv.tv") || combinedHint.contains("ibaotv.com")) -> {
                 val vodId = XiaobaoService.extractVodId(if (ep.id.startsWith("xbtv_")) ep.id else ep.url)
                 onOpenXiaobaoDetail(
                     XiaobaoVodItem(

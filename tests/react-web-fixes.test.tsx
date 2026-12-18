@@ -1568,7 +1568,7 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
 
   it("resolves a KKYS20 deep link and auto-advances past the APP-only line to a playable line", async () => {
     cleanup();
-    window.history.replaceState({}, "", "/kkys20/v/337538");
+    window.history.replaceState({}, "", "/kkys20/v/337538?g=0");
 
     const kkys20Fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === "string" ? input : input.toString();
@@ -1592,6 +1592,10 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
                 {
                   name: "FF线路",
                   episodes: [{ label: "HD中字", playPath: "337538-4-2118510" }],
+                },
+                {
+                  name: "蓝光1",
+                  episodes: [{ label: "HD", playPath: "337538-27-2208193" }],
                 },
               ],
               relatedTitle: "好片推薦",
@@ -1645,6 +1649,17 @@ describe("Normal Web (src/react) Fixes & Settings Parity", () => {
           String(u).includes("/api/kkys20?action=play&path=337538-4-2118510"),
         ),
       ).toBe(true);
+    });
+
+    cleanup();
+    kkys20Fetch.mockClear();
+    window.history.replaceState({}, "", "/kkys20/v/337538");
+    render(<App />);
+    await waitFor(() => {
+      const playbackRequests = kkys20Fetch.mock.calls
+        .map(([url]) => String(url))
+        .filter((url) => url.includes("/api/kkys20?action=play"));
+      expect(playbackRequests).toEqual(["/api/kkys20?action=play&path=337538-27-2208193"]);
     });
   });
 

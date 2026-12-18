@@ -7,12 +7,21 @@ import org.json.JSONObject
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 
 class XiaobaoService {
     companion object {
-        const val BASE_URL = "https://www.xiaobaotv.tv"
+        const val BASE_URL = "https://ibaotv.com"
+        private const val LEGACY_BASE_URL = "https://www.xiaobaotv.tv"
+        private const val VOD_URL = "$BASE_URL/index.php/vod"
+        private val currentDetail = Regex("""/vod/detail/id/(\d+)\.html""")
+        private val legacyDetail = Regex("""/movie/detail/(\d+)\.html""")
+        private val currentPlay = Regex("""/vod/play/id/(\d+)/sid/(\d+)/nid/(\d+)\.html""")
+        private val legacyPlay = Regex("""/movie/play/(\d+)-(\d+)-(\d+)\.html""")
+        private val currentType = Regex("""/vod/(?:type|show)/(?:[^/]+/)*?id/(\d+)""")
+        private val legacyType = Regex("""/movie/(?:type|show)/(\d+)""")
 
         val defaultHeaders: Map<String, String> = mapOf(
             "User-Agent" to HttpClientProvider.DEFAULT_MOBILE_UA,
@@ -30,7 +39,8 @@ class XiaobaoService {
         ): String {
             val safePage = page.coerceAtLeast(1)
             val effectiveId = filter.subType.trim().ifEmpty { typeId.toString() }
-            val segments = mutableListOf("$BASE_URL/movie/show/$effectiveId")
+            val categoryId = if (effectiveId == "202") "34" else effectiveId
+            val segments = mutableListOf("$VOD_URL/show/id/$categoryId")
             if (filter.area.trim().isNotEmpty()) segments.add("area/${encodeSeg(filter.area)}")
             if (filter.year.trim().isNotEmpty()) segments.add("year/${encodeSeg(filter.year)}")
             if (filter.letter.trim().isNotEmpty()) segments.add("letter/${encodeSeg(filter.letter)}")
@@ -42,36 +52,56 @@ class XiaobaoService {
         fun searchUrl(query: String, page: Int = 1): String {
             val trimmed = query.trim()
             return if (page <= 1) {
-                "$BASE_URL/search.html?wd=${URLEncoder.encode(trimmed, "UTF-8")}"
+                "$VOD_URL/search.html?wd=${URLEncoder.encode(trimmed, "UTF-8")}"
             } else {
-                "$BASE_URL/search/page/$page/wd/${encodeSeg(trimmed)}.html"
+                "$VOD_URL/search/page/$page/wd/${encodeSeg(trimmed)}.html"
             }
         }
 
-        fun recentUpdatesUrl(): String = "$BASE_URL/label/new.html"
+        fun recentUpdatesUrl(): String = "$BASE_URL/index.php/label/new.html"
 
         fun detailUrl(idOrPath: String): String {
             val trimmed = idOrPath.trim()
             if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+            if (legacyDetail.containsMatchIn(trimmed)) return "$LEGACY_BASE_URL$trimmed"
             if (trimmed.startsWith("/")) return "$BASE_URL$trimmed"
-            return "$BASE_URL/movie/detail/${extractVodId(trimmed)}.html"
+            val id = extractVodId(trimmed)
+            val currentId = Regex("""^ibao_(\d+)$""").matchEntire(id)?.groupValues?.get(1)
+            if (currentId != null) return "$VOD_URL/detail/id/$currentId.html"
+            return "$LEGACY_BASE_URL/movie/detail/$id.html"
         }
 
         fun playUrl(pathOrUrl: String): String {
             val trimmed = pathOrUrl.trim()
             if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed
+            if (legacyPlay.containsMatchIn(trimmed)) return "$LEGACY_BASE_URL$trimmed"
             if (trimmed.startsWith("/")) return "$BASE_URL$trimmed"
-            return "$BASE_URL/movie/play/$trimmed.html"
+            return "$LEGACY_BASE_URL/movie/play/$trimmed.html"
         }
 
         fun extractVodId(input: String): String {
             val trimmed = input.trim()
-            Regex("""^xbtv_(\d+)$""").find(trimmed)?.let { return it.groupValues[1] }
-            Regex("""/movie/detail/(\d+)\.html""").find(trimmed)?.let { return it.groupValues[1] }
-            Regex("""/movie/play/(\d+)-\d+-\d+\.html""").find(trimmed)?.let { return it.groupValues[1] }
-            Regex("""^\d+$""").find(trimmed)?.let { return it.value }
-            return trimmed
+            val current = currentDetail.find(trimmed) ?: currentPlay.find(trimmed)
+            // The catalogs assign different numeric IDs to titles.
+            if (current != null) return "ibao_${current.groupValues[1]}"
+            val legacy = legacyDetail.find(trimmed) ?: legacyPlay.find(trimmed)
+            return legacy?.groupValues?.get(1) ?: trimmed.removePrefix("xbtv_")
         }
+
+        fun isPortalUrl(url: String): Boolean =
+            when (runCatching { URI(url).host?.lowercase() }.getOrNull()) {
+                "ibaotv.com", "www.ibaotv.com", "xiaobaotv.tv", "www.xiaobaotv.tv" -> true
+                else -> false
+            }
+
+        fun isPlayUrl(url: String): Boolean =
+            isPortalUrl(url) && (currentPlay.containsMatchIn(url) || legacyPlay.containsMatchIn(url))
+
+        private fun isDetailPath(href: String): Boolean =
+            currentDetail.containsMatchIn(href) || legacyDetail.containsMatchIn(href)
+
+        private fun extractTypeId(href: String): String? =
+            (currentType.find(href) ?: legacyType.find(href))?.groupValues?.get(1)
 
         fun resolveAbsoluteUrl(raw: String): String {
             val trimmed = raw.trim()
@@ -90,7 +120,7 @@ class XiaobaoService {
                 val sectionTitle = heading.text().replace(Regex("""\s+"""), " ").trim()
                 if (sectionTitle.isEmpty() || sectionTitle == "友情链接") continue
                 val moreHref = panel.selectFirst(".myui-panel__head a.more")?.attr("href") ?: ""
-                val typeId = Regex("""/movie/(?:type|show)/(\d+)""").find(moreHref)?.groupValues?.get(1)?.toIntOrNull()
+                val typeId = extractTypeId(moreHref)?.toIntOrNull()
                 val items = parseVodListNodes(panel.select("ul.myui-vodlist li"))
                 if (items.isNotEmpty()) sections.add(XiaobaoHomeSection(sectionTitle, typeId, items))
             }
@@ -104,7 +134,7 @@ class XiaobaoService {
                 val title = head.selectFirst("h3.title")?.text()?.replace(Regex("""\s+"""), " ")?.trim().orEmpty()
                 if (title.isEmpty()) continue
                 val moreHref = head.selectFirst("a.more")?.attr("href") ?: ""
-                val typeId = Regex("""/movie/(?:type|show)/(\d+)""").find(moreHref)?.groupValues?.get(1)?.toIntOrNull()
+                val typeId = extractTypeId(moreHref)?.toIntOrNull()
                 val body = head.parent()?.selectFirst(".myui-panel_bd") ?: continue
 
                 val items = mutableListOf<XiaobaoVodItem>()
@@ -113,7 +143,7 @@ class XiaobaoService {
                     val thumb = li.selectFirst("a.myui-vodlist__thumb")
                     val titleAnchor = li.selectFirst("h4.title a") ?: thumb ?: continue
                     val href = titleAnchor.attr("href").trim().ifEmpty { thumb?.attr("href")?.trim().orEmpty() }
-                    if (href.isEmpty() || !href.contains("/movie/detail/")) continue
+                    if (!isDetailPath(href)) continue
                     val id = extractVodId(href)
                     if (!seenIds.add(id)) continue
                     val itemTitle = titleAnchor.text().trim().ifEmpty { thumb?.attr("title")?.trim().orEmpty() }
@@ -135,7 +165,7 @@ class XiaobaoService {
                         XiaobaoVodItem(
                             id = id,
                             title = itemTitle,
-                            detailUrl = resolveAbsoluteUrl(href),
+                            detailUrl = detailUrl(href),
                             posterUrl = extractPoster(thumb),
                             score = li.selectFirst("span.pic-tag span.tag")?.text()?.trim().orEmpty(),
                             status = li.selectFirst("span.pic-text")?.text()?.trim().orEmpty(),
@@ -165,7 +195,7 @@ class XiaobaoService {
                 val thumb = li.selectFirst("a.myui-vodlist__thumb")
                 val titleAnchor = li.selectFirst("h4.title a") ?: thumb ?: continue
                 val href = titleAnchor.attr("href").trim().ifEmpty { thumb?.attr("href")?.trim().orEmpty() }
-                if (href.isEmpty() || !href.contains("/movie/detail/")) continue
+                if (!isDetailPath(href)) continue
                 val id = extractVodId(href)
                 if (!seenIds.add(id)) continue
                 val rawTitle = titleAnchor.attr("title").trim().ifEmpty { titleAnchor.text().trim() }
@@ -176,7 +206,7 @@ class XiaobaoService {
                     XiaobaoVodItem(
                         id = id,
                         title = rawTitle,
-                        detailUrl = resolveAbsoluteUrl(href),
+                        detailUrl = detailUrl(href),
                         posterUrl = extractPoster(thumb),
                         score = li.selectFirst("span.pic-tag span.tag")?.text()?.trim().orEmpty(),
                         status = li.selectFirst("span.pic-text")?.text()?.trim().orEmpty(),
@@ -221,7 +251,7 @@ class XiaobaoService {
 
         private fun extractFilterValueFromHref(href: String, key: String): String? {
             if (key == "type") {
-                return Regex("""/movie/show/(\d+)""").find(href)?.groupValues?.get(1)
+                return extractTypeId(href)
             }
             val raw = Regex("""/$key/([^/]+?)(?:/|\.html)""").find(href)?.groupValues?.get(1) ?: return null
             return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
@@ -235,7 +265,7 @@ class XiaobaoService {
                 val thumb = li.selectFirst("a.myui-vodlist__thumb")
                 val titleAnchor = li.selectFirst("h4.title a") ?: thumb ?: continue
                 val href = titleAnchor.attr("href").trim().ifEmpty { thumb?.attr("href")?.trim().orEmpty() }
-                if (href.isEmpty() || !href.contains("/movie/detail/")) continue
+                if (!isDetailPath(href)) continue
                 val id = extractVodId(href)
                 if (!seenIds.add(id)) continue
                 val rawTitle = titleAnchor.text().trim().ifEmpty { thumb?.attr("title")?.trim().orEmpty() }
@@ -264,7 +294,7 @@ class XiaobaoService {
                     XiaobaoVodItem(
                         id = id,
                         title = rawTitle,
-                        detailUrl = resolveAbsoluteUrl(href),
+                        detailUrl = detailUrl(href),
                         posterUrl = extractPoster(thumb),
                         score = li.selectFirst("span.tag")?.text()?.trim().orEmpty(),
                         status = li.selectFirst("span.pic-text")?.text()?.trim().orEmpty(),
@@ -369,9 +399,9 @@ class XiaobaoService {
                 val href = a.attr("href").trim()
                 val label = a.text().trim()
                 if (href.isEmpty() || label.isEmpty()) continue
-                val m = Regex("""/movie/play/\d+-(\d+)-(\d+)\.html""").find(href)
+                val m = currentPlay.find(href) ?: legacyPlay.find(href)
                 if (m != null && seen.add(href)) {
-                    episodes.add(XiaobaoEpisodeLink(label, href, m.groupValues[1], m.groupValues[2]))
+                    episodes.add(XiaobaoEpisodeLink(label, href, m.groupValues[2], m.groupValues[3]))
                 }
             }
             return episodes

@@ -899,7 +899,7 @@ class PlayerActivity : AppCompatActivity() {
             runCatching {
                 when {
                     url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)?.let { return it }
-                    url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)?.let { return it }
+                    XiaobaoService.isPlayUrl(url) -> XiaobaoService().fetchPlayStreamUrl(url)?.let { return it }
                     url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)?.let { return it }
                     (url.contains("huarenok") || url.contains("huavod")) && url.contains("/vodplay/") -> HuarenokService().fetchPlayStreamUrl(url)?.let { return it }
                     // kkys20: the default "4K" line is APP-only (src:"") — auto-advance
@@ -916,7 +916,7 @@ class PlayerActivity : AppCompatActivity() {
                             mapOf("User-Agent" to HttpClientProvider.DEFAULT_MOBILE_UA),
                             timeoutSec = 10L
                         )
-                        if (code == 200) Parser.parseStreamUrl(body)?.let { return it }
+                        if (code == 200) Parser.resolveStreamFromHtml(body, url)?.let { return it }
                     }
                 }
             }
@@ -927,7 +927,7 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildStreamHeaders(part: CatalogPart?, streamUrl: String): Map<String, String> {
         val partUrl = part?.url.orEmpty()
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || currentEpisode.showId == "kubb"
-        val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || currentEpisode.showId == "xiaobao"
+        val isXiaobao = XiaobaoService.isPortalUrl(partUrl) || XiaobaoService.isPortalUrl(streamUrl) || currentEpisode.showId == "xiaobao"
         val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || currentEpisode.showId == "nunuyy"
         val isHuarenok = partUrl.contains("huarenok") || partUrl.contains("huavod") || streamUrl.contains("huavod") || streamUrl.contains("okhuaren") || currentEpisode.showId == "huarenok"
         val isKkys20 = partUrl.contains("kkys20") || streamUrl.contains("kkys20") || currentEpisode.showId == "kkys20"
@@ -939,7 +939,7 @@ class PlayerActivity : AppCompatActivity() {
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
-            isXiaobao -> "https://www.xiaobaotv.tv/"
+            isXiaobao -> "${XiaobaoService.BASE_URL}/"
             isNunuyy -> "https://www.nunuyy5.com/"
             isHuarenok -> "https://huavod.com/"
             isKkys20 -> {

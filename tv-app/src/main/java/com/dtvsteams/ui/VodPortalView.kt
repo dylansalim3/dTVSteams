@@ -1739,14 +1739,17 @@ class VodDetailView(
                 return@launch
             }
             detail = loaded
-            // kkys20's default "4K" line is APP-only (src:"") — auto-advance to the
-            // first real line so playback never stalls on an empty source.
             if (portalType == VodPortalType.KKYS20 && loaded.sourceGroups.isNotEmpty()) {
-                val firstPlayable = loaded.sourceGroups.indexOfFirst { g ->
-                    val hint = g.name.lowercase()
-                    !hint.contains("4k") && !hint.contains("app")
+                val preferredLine = Regex("""^[蓝藍]光\s*1$""")
+                val preferredIdx = loaded.sourceGroups.indexOfFirst { preferredLine.matches(it.name.trim()) }
+                selectedGroupIdx = if (preferredIdx >= 0) {
+                    preferredIdx
+                } else {
+                    loaded.sourceGroups.indexOfFirst { group ->
+                        val hint = group.name.lowercase()
+                        !hint.contains("4k") && !hint.contains("app")
+                    }.coerceAtLeast(0)
                 }
-                selectedGroupIdx = if (firstPlayable >= 0) firstPlayable else 0
             }
             renderDetail(loaded)
         }

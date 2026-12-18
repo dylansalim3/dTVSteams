@@ -46,12 +46,6 @@ abstract final class XiaobaoCategories {
       englishName: 'Anime',
       icon: Icons.animation_rounded,
     ),
-    XiaobaoCategory(
-      typeId: 5,
-      name: '短劇',
-      englishName: 'Shorts',
-      icon: Icons.bolt_rounded,
-    ),
   ];
 
   static const XiaobaoCategory defaultCategory = XiaobaoCategory(

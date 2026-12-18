@@ -1314,10 +1314,13 @@ class _Kkys20DetailScreenState extends State<Kkys20DetailScreen> {
     try {
       final detail = await _service.fetchDetail(widget.item.id);
       if (!mounted) return;
+      final preferredGroup = detail.sourceGroups.indexWhere(
+        (group) => RegExp(r'^[蓝藍]光\s*1$').hasMatch(group.name.trim()),
+      );
       setState(() {
         _detail = detail;
         _isLoading = false;
-        _selectedGroupIndex = 0;
+        _selectedGroupIndex = preferredGroup < 0 ? 0 : preferredGroup;
       });
     } catch (e) {
       if (!mounted) return;

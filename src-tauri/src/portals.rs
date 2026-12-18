@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 use regex::Regex;
 use reqwest::header::{
@@ -17,7 +17,7 @@ pub const DBKK_BASE: &str = "https://www.dbkk.cc";
 pub const KUBB_WEB_BASE: &str = "https://www.kubb.tv";
 pub const KUBB_M10_BASE: &str = "https://m10.kubb.tv";
 pub const KUBB_RANK_BASE: &str = "https://rankv21.kubb.tv";
-pub const XIAOBAO_BASE: &str = "https://www.xiaobaotv.tv";
+pub const XIAOBAO_BASE: &str = "https://ibaotv.com";
 pub const NUNUYY_BASE: &str = "https://www.nunuyy5.com";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2166,26 +2166,66 @@ pub async fn resolve_kubb_play(path: String) -> Result<PortalPlayResult, String>
 
 // ---------- Xiaobao TV Client & Parsers ----------
 
+const XIAOBAO_LEGACY_BASE: &str = "https://www.xiaobaotv.tv";
+const XIAOBAO_VOD_PATH: &str = "/index.php/vod";
+static XIAOBAO_DETAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/vod/detail/id/(\d+)\.html").unwrap());
+static XIAOBAO_LEGACY_DETAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/movie/detail/(\d+)\.html").unwrap());
+static XIAOBAO_PLAY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/vod/play/id/(\d+)/sid/(\d+)/nid/(\d+)\.html").unwrap());
+static XIAOBAO_LEGACY_PLAY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/movie/play/(\d+)-(\d+)-(\d+)\.html").unwrap());
+static XIAOBAO_TYPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/vod/(?:type|show)/(?:[^/]+/)*?id/(\d+)").unwrap());
+static XIAOBAO_LEGACY_TYPE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"/movie/(?:type|show)/(\d+)").unwrap());
+
 pub fn extract_xiaobao_vod_id(input: &str) -> String {
     let trimmed = input.trim();
-    if let Some(rest) = trimmed.strip_prefix("xbtv_") {
-        if rest.chars().all(|c| c.is_ascii_digit()) && !rest.is_empty() {
-            return rest.to_string();
-        }
-    }
-    if let Some(c) = Regex::new(r"/movie/detail/(\d+)\.html")
-        .ok()
-        .and_then(|r| r.captures(trimmed))
+    if let Some(c) = XIAOBAO_DETAIL
+        .captures(trimmed)
+        .or_else(|| XIAOBAO_PLAY.captures(trimmed))
     {
-        return c[1].to_string();
+        // The catalogs assign different numeric IDs to titles.
+        return format!("ibao_{}", &c[1]);
     }
-    if let Some(c) = Regex::new(r"/movie/play/(\d+)-\d+-\d+\.html")
-        .ok()
-        .and_then(|r| r.captures(trimmed))
-    {
-        return c[1].to_string();
+    XIAOBAO_LEGACY_DETAIL
+        .captures(trimmed)
+        .or_else(|| XIAOBAO_LEGACY_PLAY.captures(trimmed))
+        .map(|c| c[1].to_string())
+        .unwrap_or_else(|| trimmed.strip_prefix("xbtv_").unwrap_or(trimmed).to_string())
+}
+
+fn xiaobao_type_id(href: &str) -> Option<&str> {
+    XIAOBAO_TYPE
+        .captures(href)
+        .or_else(|| XIAOBAO_LEGACY_TYPE.captures(href))
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+}
+
+fn is_xiaobao_detail_path(href: &str) -> bool {
+    XIAOBAO_DETAIL.is_match(href) || XIAOBAO_LEGACY_DETAIL.is_match(href)
+}
+
+fn xiaobao_detail_url(input: &str) -> String {
+    if input.starts_with("http://") || input.starts_with("https://") {
+        return input.to_string();
     }
-    trimmed.to_string()
+    if input.starts_with('/') {
+        let base = if XIAOBAO_LEGACY_DETAIL.is_match(input) {
+            XIAOBAO_LEGACY_BASE
+        } else {
+            XIAOBAO_BASE
+        };
+        return format!("{base}{input}");
+    }
+    let id = extract_xiaobao_vod_id(input);
+    if let Some(current) = id.strip_prefix("ibao_") {
+        return format!("{XIAOBAO_BASE}{XIAOBAO_VOD_PATH}/detail/id/{current}.html");
+    }
+    format!("{XIAOBAO_LEGACY_BASE}/movie/detail/{id}.html")
 }
 
 fn xiaobao_headers() -> HeaderMap {
@@ -2213,7 +2253,7 @@ fn parse_xiaobao_vod_list_in_root<'a>(
             .or_else(|| thumb.and_then(|t| t.value().attr("href")))
             .unwrap_or("")
             .trim();
-        if href.is_empty() || !href.contains("/movie/detail/") {
+        if !is_xiaobao_detail_path(href) {
             continue;
         }
         let id = extract_xiaobao_vod_id(href);
@@ -2244,7 +2284,7 @@ fn parse_xiaobao_vod_list_in_root<'a>(
             id,
             key: String::new(),
             title: raw_title,
-            detail_url: resolve_abs(href, XIAOBAO_BASE),
+            detail_url: xiaobao_detail_url(href),
             poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
             score: li
                 .select(&sel_tag)
@@ -2275,7 +2315,6 @@ fn parse_xiaobao_home_html(html: &str) -> Vec<PortalHomeSection> {
     let sel_title = Selector::parse(".myui-panel__head h3.title").unwrap();
     let sel_more = Selector::parse(".myui-panel__head a.more").unwrap();
     let sel_li = Selector::parse("ul.myui-vodlist li").unwrap();
-    let re_type = Regex::new(r"/movie/(?:type|show)/(\d+)").unwrap();
 
     let mut sections = Vec::new();
     for panel in doc.select(&sel_panel) {
@@ -2291,9 +2330,8 @@ fn parse_xiaobao_home_html(html: &str) -> Vec<PortalHomeSection> {
             .next()
             .and_then(|a| a.value().attr("href"))
             .unwrap_or("");
-        let type_id = re_type
-            .captures(more_href)
-            .and_then(|c| c[1].parse::<i64>().ok())
+        let type_id = xiaobao_type_id(more_href)
+            .and_then(|id| id.parse::<i64>().ok())
             .map(Value::from);
         let items = parse_xiaobao_vod_list_in_root(panel.select(&sel_li));
         if !items.is_empty() {
@@ -2319,7 +2357,6 @@ fn parse_xiaobao_updates_html(html: &str) -> Vec<PortalHomeSection> {
     let sel_tag = Selector::parse("span.pic-tag span.tag").unwrap();
     let sel_status = Selector::parse("span.pic-text").unwrap();
     let sel_p = Selector::parse("p").unwrap();
-    let re_type = Regex::new(r"/movie/(?:type|show)/(\d+)").unwrap();
 
     let mut sections = Vec::new();
     for head in doc.select(&sel_head) {
@@ -2336,9 +2373,8 @@ fn parse_xiaobao_updates_html(html: &str) -> Vec<PortalHomeSection> {
             .next()
             .and_then(|a| a.value().attr("href"))
             .unwrap_or("");
-        let type_id = re_type
-            .captures(more_href)
-            .and_then(|c| c[1].parse::<i64>().ok())
+        let type_id = xiaobao_type_id(more_href)
+            .and_then(|id| id.parse::<i64>().ok())
             .map(Value::from);
 
         let Some(parent_el) = head.parent().and_then(ElementRef::wrap) else {
@@ -2359,7 +2395,7 @@ fn parse_xiaobao_updates_html(html: &str) -> Vec<PortalHomeSection> {
                 .or_else(|| thumb.and_then(|t| t.value().attr("href")))
                 .unwrap_or("")
                 .trim();
-            if href.is_empty() || !href.contains("/movie/detail/") {
+            if !is_xiaobao_detail_path(href) {
                 continue;
             }
             let id = extract_xiaobao_vod_id(href);
@@ -2407,7 +2443,7 @@ fn parse_xiaobao_updates_html(html: &str) -> Vec<PortalHomeSection> {
                 id,
                 key: String::new(),
                 title: item_title,
-                detail_url: resolve_abs(href, XIAOBAO_BASE),
+                detail_url: xiaobao_detail_url(href),
                 poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
                 score: li
                     .select(&sel_tag)
@@ -2473,10 +2509,7 @@ fn parse_xiaobao_filter_groups(doc: &Html) -> Vec<PortalFilterGroup> {
                 continue;
             }
             let val = if key == "type" {
-                Regex::new(r"/movie/show/(\d+)")
-                    .ok()
-                    .and_then(|r| r.captures(href))
-                    .map(|c| c[1].to_string())
+                xiaobao_type_id(href).map(str::to_string)
             } else {
                 Regex::new(&format!(r"/{}/([^/]+?)(?:/|\.html)", key))
                     .ok()
@@ -2568,7 +2601,7 @@ fn parse_xiaobao_search_html(html: &str, current_page: u32) -> PortalPageResult 
             .or_else(|| thumb.and_then(|t| t.value().attr("href")))
             .unwrap_or("")
             .trim();
-        if href.is_empty() || !href.contains("/movie/detail/") {
+        if !is_xiaobao_detail_path(href) {
             continue;
         }
         let id = extract_xiaobao_vod_id(href);
@@ -2633,7 +2666,7 @@ fn parse_xiaobao_search_html(html: &str, current_page: u32) -> PortalPageResult 
             id,
             key: String::new(),
             title: raw_title,
-            detail_url: resolve_abs(href, XIAOBAO_BASE),
+            detail_url: xiaobao_detail_url(href),
             poster_url: extract_poster_el(thumb, XIAOBAO_BASE),
             score: li
                 .select(&sel_tag)
@@ -2765,7 +2798,6 @@ fn parse_xiaobao_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
     let sel_head_title = Selector::parse(".myui-panel__head h3.title").unwrap();
     let sel_list = Selector::parse("ul.myui-content__list").unwrap();
     let sel_li_a = Selector::parse("li a").unwrap();
-    let re_xb_play = Regex::new(r"/movie/play/\d+-(\d+)-(\d+)\.html").unwrap();
 
     let mut source_groups = Vec::new();
     let mut seen_play_sets = HashSet::new();
@@ -2784,13 +2816,16 @@ fn parse_xiaobao_detail_html(html: &str, fallback_id: &str) -> PortalVodDetail {
                 if href.is_empty() || label.is_empty() {
                     continue;
                 }
-                if let Some(c) = re_xb_play.captures(href) {
+                if let Some(c) = XIAOBAO_PLAY
+                    .captures(href)
+                    .or_else(|| XIAOBAO_LEGACY_PLAY.captures(href))
+                {
                     if seen_eps.insert(href.to_string()) {
                         eps.push(PortalEpisodeLink {
                             label,
                             play_path: href.to_string(),
-                            sid: c[1].to_string(),
-                            nid: c[2].to_string(),
+                            sid: c[2].to_string(),
+                            nid: c[3].to_string(),
                             update_date: String::new(),
                         });
                     }
@@ -2915,7 +2950,7 @@ pub async fn fetch_xiaobao_home() -> Result<Vec<PortalHomeSection>, String> {
 pub async fn fetch_xiaobao_updates() -> Result<Vec<PortalHomeSection>, String> {
     let client = http_client()?;
     let res = client
-        .get(format!("{}/label/new.html", XIAOBAO_BASE))
+        .get(format!("{XIAOBAO_BASE}/index.php/label/new.html"))
         .headers(xiaobao_headers())
         .send()
         .await
@@ -2944,7 +2979,8 @@ pub async fn fetch_xiaobao_category(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| type_id.to_string());
-    let mut segments = vec![format!("{}/movie/show/{}", XIAOBAO_BASE, effective_id)];
+    let category_id = if effective_id == "202" { "34" } else { &effective_id };
+    let mut segments = vec![format!("{XIAOBAO_BASE}{XIAOBAO_VOD_PATH}/show/id/{category_id}")];
     if let Some(v) = area.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         segments.push(format!("area/{}", urlencoding::encode(v)));
     }
@@ -2989,11 +3025,10 @@ pub async fn search_xiaobao(query: String, page: Option<u32>) -> Result<PortalPa
         });
     }
     let url = if safe_page <= 1 {
-        format!("{}/search.html?wd={}", XIAOBAO_BASE, urlencoding::encode(trimmed))
+        format!("{XIAOBAO_BASE}{XIAOBAO_VOD_PATH}/search.html?wd={}", urlencoding::encode(trimmed))
     } else {
         format!(
-            "{}/search/page/{}/wd/{}.html",
-            XIAOBAO_BASE,
+            "{XIAOBAO_BASE}{XIAOBAO_VOD_PATH}/search/page/{}/wd/{}.html",
             safe_page,
             urlencoding::encode(trimmed)
         )
@@ -3016,13 +3051,7 @@ pub async fn search_xiaobao(query: String, page: Option<u32>) -> Result<PortalPa
 pub async fn fetch_xiaobao_detail(id: String) -> Result<PortalVodDetail, String> {
     let trimmed = id.trim();
     let clean_id = extract_xiaobao_vod_id(trimmed);
-    let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
-        trimmed.to_string()
-    } else if trimmed.starts_with('/') {
-        format!("{}{}", XIAOBAO_BASE, trimmed)
-    } else {
-        format!("{}/movie/detail/{}.html", XIAOBAO_BASE, clean_id)
-    };
+    let url = xiaobao_detail_url(trimmed);
     let client = http_client()?;
     let res = client
         .get(&url)
@@ -3042,10 +3071,12 @@ pub async fn resolve_xiaobao_play(path: String) -> Result<PortalPlayResult, Stri
     let trimmed = path.trim();
     let url = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
         trimmed.to_string()
+    } else if XIAOBAO_LEGACY_PLAY.is_match(trimmed) {
+        format!("{XIAOBAO_LEGACY_BASE}{trimmed}")
     } else if trimmed.starts_with('/') {
-        format!("{}{}", XIAOBAO_BASE, trimmed)
+        format!("{XIAOBAO_BASE}{trimmed}")
     } else {
-        format!("{}/movie/play/{}.html", XIAOBAO_BASE, trimmed)
+        format!("{XIAOBAO_LEGACY_BASE}/movie/play/{trimmed}.html")
     };
     let referer = format!("{}/", XIAOBAO_BASE);
     let client = http_client()?;
@@ -8394,7 +8425,7 @@ mod tests {
         assert_eq!(sections[0].items.len(), 1);
         assert_eq!(sections[0].items[0].id, "45210");
         assert_eq!(sections[0].items[0].title, "光明之路");
-        assert_eq!(sections[0].items[0].poster_url, "https://www.xiaobaotv.tv/upload/vod/poster.jpg");
+        assert_eq!(sections[0].items[0].poster_url, "https://ibaotv.com/upload/vod/poster.jpg");
 
         let play_html = r#"<script>var player_aaaa={"url":"https%3A%2F%2Fcdn.xiaobao.test%2Fhls%2Fmaster.m3u8","encrypt":1}</script>"#;
         assert_eq!(

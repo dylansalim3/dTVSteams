@@ -4,10 +4,17 @@ import 'package:http/http.dart' as http;
 import '../duboku/duboku_service.dart';
 import 'xiaobao_models.dart';
 
-/// Client and HTML/JS parser for Xiaobao TV (https://www.xiaobaotv.tv/)
-/// reverse-engineered via api-anything.
+/// Client and HTML/JS parser for Xiaobao TV.
 class XiaobaoService {
-  static const String baseUrl = 'https://www.xiaobaotv.tv';
+  static const String baseUrl = 'https://ibaotv.com';
+  static const String _legacyBaseUrl = 'https://www.xiaobaotv.tv';
+  static const String _vodUrl = '$baseUrl/index.php/vod';
+  static final _currentDetail = RegExp(r'/vod/detail/id/(\d+)\.html');
+  static final _legacyDetail = RegExp(r'/movie/detail/(\d+)\.html');
+  static final _currentPlay = RegExp(r'/vod/play/id/(\d+)/sid/(\d+)/nid/(\d+)\.html');
+  static final _legacyPlay = RegExp(r'/movie/play/(\d+)-(\d+)-(\d+)\.html');
+  static final _currentType = RegExp(r'/vod/(?:type|show)/(?:[^/]+/)*?id/(\d+)');
+  static final _legacyType = RegExp(r'/movie/(?:type|show)/(\d+)');
 
   static const Map<String, String> defaultHeaders = {
     'User-Agent':
@@ -21,7 +28,6 @@ class XiaobaoService {
 
   XiaobaoService({http.Client? client}) : _client = client ?? http.Client();
 
-  /// Builds `/movie/show/{id}[/area/...][/year/...][/letter/...][/by/...][/page/...].html`.
   static String categoryUrl(
     int typeId, {
     int page = 1,
@@ -30,7 +36,7 @@ class XiaobaoService {
     final safePage = page < 1 ? 1 : page;
     final f = filter ?? const XiaobaoFilterState();
     final effectiveId = f.subType.trim().isNotEmpty ? f.subType.trim() : typeId.toString();
-    final segments = <String>['$baseUrl/movie/show/$effectiveId'];
+    final segments = <String>['$_vodUrl/show/id/${effectiveId == '202' ? '34' : effectiveId}'];
     if (f.area.trim().isNotEmpty) {
       segments.add('area/${Uri.encodeComponent(f.area.trim())}');
     }
@@ -52,23 +58,24 @@ class XiaobaoService {
   static String searchUrl(String query, {int page = 1}) {
     final trimmed = query.trim();
     if (page <= 1) {
-      return '$baseUrl/search.html?wd=${Uri.encodeQueryComponent(trimmed)}';
+      return '$_vodUrl/search.html?wd=${Uri.encodeQueryComponent(trimmed)}';
     }
-    return '$baseUrl/search/page/$page/wd/${Uri.encodeComponent(trimmed)}.html';
+    return '$_vodUrl/search/page/$page/wd/${Uri.encodeComponent(trimmed)}.html';
   }
 
-  static String recentUpdatesUrl() => '$baseUrl/label/new.html';
+  static String recentUpdatesUrl() => '$baseUrl/index.php/label/new.html';
 
   static String detailUrl(String idOrPath) {
     final trimmed = idOrPath.trim();
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
-    if (trimmed.startsWith('/')) {
-      return '$baseUrl$trimmed';
-    }
+    if (_legacyDetail.hasMatch(trimmed)) return '$_legacyBaseUrl$trimmed';
+    if (trimmed.startsWith('/')) return '$baseUrl$trimmed';
     final cleanId = extractVodId(trimmed);
-    return '$baseUrl/movie/detail/$cleanId.html';
+    final current = RegExp(r'^ibao_(\d+)$').firstMatch(cleanId);
+    if (current != null) return '$_vodUrl/detail/id/${current.group(1)}.html';
+    return '$_legacyBaseUrl/movie/detail/$cleanId.html';
   }
 
   static String playUrl(String pathOrUrl) {
@@ -76,24 +83,34 @@ class XiaobaoService {
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
-    if (trimmed.startsWith('/')) {
-      return '$baseUrl$trimmed';
-    }
-    return '$baseUrl/movie/play/$trimmed.html';
+    if (_legacyPlay.hasMatch(trimmed)) return '$_legacyBaseUrl$trimmed';
+    if (trimmed.startsWith('/')) return '$baseUrl$trimmed';
+    return '$_legacyBaseUrl/movie/play/$trimmed.html';
   }
 
   static String extractVodId(String input) {
     final trimmed = input.trim();
-    final prefix = RegExp(r'^xbtv_(\d+)$').firstMatch(trimmed);
-    if (prefix != null) return prefix.group(1)!;
-    final detailMatch = RegExp(r'/movie/detail/(\d+)\.html').firstMatch(trimmed);
-    if (detailMatch != null) return detailMatch.group(1)!;
-    final playMatch = RegExp(r'/movie/play/(\d+)-\d+-\d+\.html').firstMatch(trimmed);
-    if (playMatch != null) return playMatch.group(1)!;
-    final digits = RegExp(r'^\d+$').firstMatch(trimmed);
-    if (digits != null) return digits.group(0)!;
-    return trimmed;
+    final current = _currentDetail.firstMatch(trimmed) ?? _currentPlay.firstMatch(trimmed);
+    // The catalogs assign different numeric IDs to titles.
+    if (current != null) return 'ibao_${current.group(1)}';
+    final legacy = _legacyDetail.firstMatch(trimmed) ?? _legacyPlay.firstMatch(trimmed);
+    return legacy?.group(1) ?? trimmed.replaceFirst(RegExp(r'^xbtv_'), '');
   }
+
+  static bool isPortalUrl(String url) {
+    final host = Uri.tryParse(url)?.host.toLowerCase();
+    return host == 'ibaotv.com' || host == 'www.ibaotv.com' ||
+        host == 'xiaobaotv.tv' || host == 'www.xiaobaotv.tv';
+  }
+
+  static bool isPlayUrl(String url) =>
+      isPortalUrl(url) && (_currentPlay.hasMatch(url) || _legacyPlay.hasMatch(url));
+
+  static bool _isDetailPath(String href) =>
+      _currentDetail.hasMatch(href) || _legacyDetail.hasMatch(href);
+
+  static String? _extractTypeId(String href) =>
+      (_currentType.firstMatch(href) ?? _legacyType.firstMatch(href))?.group(1);
 
   static String resolveAbsoluteUrl(String raw) {
     final trimmed = raw.trim();
@@ -188,10 +205,7 @@ class XiaobaoService {
       final moreHref =
           panel.querySelector('.myui-panel__head a.more')?.attributes['href'] ??
               '';
-      final typeMatch =
-          RegExp(r'/movie/(?:type|show)/(\d+)').firstMatch(moreHref);
-      final typeId =
-          typeMatch != null ? int.tryParse(typeMatch.group(1)!) : null;
+      final typeId = int.tryParse(_extractTypeId(moreHref) ?? '');
 
       final items = _parseVodListNodes(panel.querySelectorAll('ul.myui-vodlist li'));
       if (items.isNotEmpty) {
@@ -213,10 +227,7 @@ class XiaobaoService {
               '';
       if (title.isEmpty) continue;
       final moreHref = head.querySelector('a.more')?.attributes['href'] ?? '';
-      final typeMatch =
-          RegExp(r'/movie/(?:type|show)/(\d+)').firstMatch(moreHref);
-      final typeId =
-          typeMatch != null ? int.tryParse(typeMatch.group(1)!) : null;
+      final typeId = int.tryParse(_extractTypeId(moreHref) ?? '');
 
       final body = head.parent?.querySelector('.myui-panel_bd');
       if (body == null) continue;
@@ -230,7 +241,7 @@ class XiaobaoService {
         final href = titleAnchor.attributes['href']?.trim() ??
             thumb?.attributes['href']?.trim() ??
             '';
-        if (href.isEmpty || !href.contains('/movie/detail/')) continue;
+        if (!_isDetailPath(href)) continue;
         final id = extractVodId(href);
         if (!seenIds.add(id)) continue;
 
@@ -258,7 +269,7 @@ class XiaobaoService {
           XiaobaoVodItem(
             id: id,
             title: itemTitle,
-            detailUrl: resolveAbsoluteUrl(href),
+            detailUrl: detailUrl(href),
             posterUrl: _extractPoster(thumb),
             score: li.querySelector('span.pic-tag span.tag')?.text.trim() ?? '',
             status: li.querySelector('span.pic-text')?.text.trim() ?? '',
@@ -303,7 +314,7 @@ class XiaobaoService {
       final href = (titleAnchor.attributes['href'] as String?)?.trim() ??
           (thumb?.attributes['href'] as String?)?.trim() ??
           '';
-      if (href.isEmpty || !href.contains('/movie/detail/')) continue;
+      if (!_isDetailPath(href)) continue;
 
       final id = extractVodId(href);
       if (!seenIds.add(id)) continue;
@@ -324,7 +335,7 @@ class XiaobaoService {
         XiaobaoVodItem(
           id: id,
           title: rawTitle,
-          detailUrl: resolveAbsoluteUrl(href),
+          detailUrl: detailUrl(href),
           posterUrl: poster,
           score: score,
           status: status,
@@ -382,8 +393,7 @@ class XiaobaoService {
 
   static String? _extractFilterValueFromHref(String href, String key) {
     if (key == 'type') {
-      final m = RegExp(r'/movie/show/(\d+)').firstMatch(href);
-      return m?.group(1);
+      return _extractTypeId(href);
     }
     final m = RegExp('/$key/([^/]+?)(?:/|\\.html)').firstMatch(href);
     if (m == null) return null;
@@ -408,7 +418,7 @@ class XiaobaoService {
       final href = titleAnchor.attributes['href']?.trim() ??
           thumb?.attributes['href']?.trim() ??
           '';
-      if (href.isEmpty || !href.contains('/movie/detail/')) continue;
+      if (!_isDetailPath(href)) continue;
 
       final id = extractVodId(href);
       if (!seenIds.add(id)) continue;
@@ -454,7 +464,7 @@ class XiaobaoService {
         XiaobaoVodItem(
           id: id,
           title: rawTitle,
-          detailUrl: resolveAbsoluteUrl(href),
+          detailUrl: detailUrl(href),
           posterUrl: poster,
           score: score,
           status: status,
@@ -596,14 +606,14 @@ class XiaobaoService {
       final label = (a.text as String).trim();
       if (href.isEmpty || label.isEmpty) continue;
 
-      final m = RegExp(r'/movie/play/\d+-(\d+)-(\d+)\.html').firstMatch(href);
+      final m = _currentPlay.firstMatch(href) ?? _legacyPlay.firstMatch(href);
       if (m != null && seen.add(href)) {
         episodes.add(
           XiaobaoEpisodeLink(
             label: label,
             playPath: href,
-            sid: m.group(1) ?? '1',
-            nid: m.group(2) ?? '1',
+            sid: m.group(2)!,
+            nid: m.group(3)!,
           ),
         );
       }

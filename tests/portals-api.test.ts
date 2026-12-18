@@ -274,16 +274,16 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     const homeHtml = `
       <div class="myui-panel">
         <div class="myui-panel__head">
-          <a class="more" href="/movie/type/2.html">更多</a>
+          <a class="more" href="/index.php/vod/type/id/2.html">更多</a>
           <h3 class="title">熱門連續劇</h3>
         </div>
         <ul class="myui-vodlist">
           <li>
-            <a class="myui-vodlist__thumb" href="/movie/detail/45210.html" title="光明之路" data-original="/upload/vod/poster.jpg">
+            <a class="myui-vodlist__thumb" href="/index.php/vod/detail/id/45210.html" title="光明之路" data-original="/upload/vod/poster.jpg">
               <span class="pic-tag"><span class="tag">9.2</span></span>
               <span class="pic-text">更新至12集</span>
             </a>
-            <h4 class="title"><a href="/movie/detail/45210.html">光明之路</a></h4>
+            <h4 class="title"><a href="/index.php/vod/detail/id/45210.html">光明之路</a></h4>
             <p class="text">主演：張三,李四</p>
           </li>
         </ul>
@@ -293,9 +293,9 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
     expect(sections.length).toBe(1);
     expect(sections[0].typeId).toBe(2);
     expect(sections[0].items[0]).toMatchObject({
-      id: "45210",
+      id: "ibao_45210",
       title: "光明之路",
-      posterUrl: "https://www.xiaobaotv.tv/upload/vod/poster.jpg",
+      posterUrl: "https://ibaotv.com/upload/vod/poster.jpg",
       score: "9.2",
       status: "更新至12集",
     });
@@ -309,7 +309,7 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
       </div>
       <div class="myui-panel">
         <h3 class="title">主線</h3>
-        <ul class="myui-content__list"><li><a href="/movie/play/45210-1-1.html">第01集</a></li></ul>
+        <ul class="myui-content__list"><li><a href="/index.php/vod/play/id/45210/sid/1/nid/1.html">第01集</a></li></ul>
       </div>
       <div class="myui-panel myui-panel-bg">
         <div class="myui-panel-box">
@@ -317,27 +317,27 @@ describe("Duboku & Kubb Cloudflare Edge API Functions", () => {
           <div class="tab-content myui-panel_bd">
             <ul id="type" class="myui-vodlist__bd tab-pane fade in active clearfix">
               <li>
-                <a class="myui-vodlist__thumb" href="/movie/detail/35267979.html" title="爱·回家" data-original="/upload/vod/rel.webp"></a>
-                <h4 class="title"><a href="/movie/detail/35267979.html">爱·回家</a></h4>
+                <a class="myui-vodlist__thumb" href="/index.php/vod/detail/id/35267979.html" title="爱·回家" data-original="/upload/vod/rel.webp"></a>
+                <h4 class="title"><a href="/index.php/vod/detail/id/35267979.html">爱·回家</a></h4>
               </li>
             </ul>
           </div>
         </div>
       </div>
     `;
-    const detail = parseXiaobaoDetailHtml(detailHtml, "45210");
+    const detail = parseXiaobaoDetailHtml(detailHtml, "ibao_45210");
     expect(detail.title).toBe("光明之路");
     expect(detail.posterUrl).toBe("https://cdn.xb.test/poster.jpg");
     expect(detail.sourceGroups.length).toBe(1);
     expect(detail.sourceGroups[0].episodes[0]).toMatchObject({
       label: "第01集",
-      playPath: "/movie/play/45210-1-1.html",
+      playPath: "/index.php/vod/play/id/45210/sid/1/nid/1.html",
       sid: "1",
       nid: "1",
     });
     expect(detail.relatedTitle).toBe("猜你喜欢");
     expect(detail.relatedItems.length).toBe(1);
-    expect(detail.relatedItems[0].id).toBe("35267979");
+    expect(detail.relatedItems[0].id).toBe("ibao_35267979");
 
     const playHtml = `<script>var player_aaaa={"url":"https%3A%2F%2Fcdn.xb.test%2Fplay%2Fmaster.m3u8","encrypt":1}</script>`;
     expect(parseXiaobaoPlayStreamUrl(playHtml)).toBe("https://cdn.xb.test/play/master.m3u8");

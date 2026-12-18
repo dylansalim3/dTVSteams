@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:html/parser.dart' as html_parser;
+import 'package:http/http.dart' as http;
 import '../duboku/duboku_service.dart';
 import 'show_channel.dart';
 
@@ -464,6 +467,47 @@ class CatalogParser {
       return rawSrc.replaceAll('&amp;', '&');
     }
     return DubokuService.parsePlayStreamUrl(html);
+  }
+
+  static Future<String?> resolveStreamFromHtml(
+    String html,
+    String pageUrl, {
+    http.Client? client,
+  }) async {
+    final embedded = parseStreamUrl(html);
+    if (embedded != null) return embedded;
+    final page = Uri.parse(pageUrl);
+    if (page.host != 'srgoideas.com' && page.host != 'www.srgoideas.com') {
+      return null;
+    }
+    final player = html_parser.parse(html).querySelector('.dynamic-stream-player');
+    final postId = int.tryParse(player?.attributes['data-post-id'] ?? '');
+    final part = int.tryParse(player?.attributes['data-part'] ?? '');
+    if (postId == null || part == null) return null;
+
+    final get = client?.get ?? http.get;
+    final response = await get(
+      page.resolve('/wp-json/stream/v1/player/$postId/$part'),
+      headers: {'Accept': 'application/json', 'Referer': pageUrl},
+    ).timeout(const Duration(seconds: 8));
+    if (response.statusCode != 200) return null;
+    final data = jsonDecode(response.body);
+    final markup = data is Map ? data['html'] : null;
+    if (markup is! String) return null;
+    final backupLiteral = RegExp(
+      r'\bconst\s+backupUrl\s*=\s*("(?:[^"\\]|\\.)*")',
+    ).firstMatch(markup)?.group(1);
+    if (backupLiteral != null) {
+      try {
+        final backup = jsonDecode(backupLiteral) as String;
+        if (backup.startsWith('https://') || backup.startsWith('http://')) {
+          return backup.replaceAll('&amp;', '&');
+        }
+      } on FormatException {
+        // Fall back to the regular video element.
+      }
+    }
+    return parseStreamUrl(markup);
   }
 
   static String _resolveUrl(String href, String base) {

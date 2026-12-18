@@ -108,7 +108,8 @@ export function detectMediaSource(opts: {
     eid.startsWith("xbtv_") ||
     sname.includes("小寶") ||
     sname.includes("小宝") ||
-    lowerUrl.includes("xiaobaotv.tv")
+    lowerUrl.includes("xiaobaotv.tv") ||
+    lowerUrl.includes("ibaotv.com")
   ) {
     return "xiaobao";
   }

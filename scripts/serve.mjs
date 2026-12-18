@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { Readable } from "node:stream";
+import { resolveSrgoStream } from "../functions/_lib/srgo-stream.js";
 import { generateEpisodeThumbnailSvg } from "./thumbnail-generator.mjs";
 import { onRequestGet as dubokuGet } from "../functions/api/duboku.js";
 import { onRequestGet as girigiriGet } from "../functions/api/girigiri.js";
@@ -67,9 +68,8 @@ async function resolveFreshStreamUrl(pageUrl, bypassCache = false) {
     const res = await fetch(pageUrl, { headers: { "User-Agent": USER_AGENT } });
     if (!res.ok) return null;
     const html = await res.text();
-    const match = html.match(/<source[^>]+src=['"]([^'"]+)['"]/i) || html.match(/<video[^>]+src=['"]([^'"]+)['"]/i);
-    if (match && match[1]) {
-      const freshUrl = match[1];
+    const freshUrl = await resolveSrgoStream(html, pageUrl, { "User-Agent": USER_AGENT });
+    if (freshUrl) {
       resolvedStreamCache.set(pageUrl, { streamUrl: freshUrl, timestamp: Date.now() });
       return freshUrl;
     }

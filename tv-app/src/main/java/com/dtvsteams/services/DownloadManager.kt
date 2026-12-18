@@ -368,7 +368,7 @@ object DownloadManager {
         return runCatching {
             when {
                 url.contains("kubb.tv/play/") -> KubbService().fetchPlayStreamUrl(url)
-                url.contains("xiaobaotv.tv/movie/play/") -> XiaobaoService().fetchPlayStreamUrl(url)
+                XiaobaoService.isPlayUrl(url) -> XiaobaoService().fetchPlayStreamUrl(url)
                 url.contains("nunuyy") && url.contains("/nnvod/") -> NunuyyService().fetchPlayStreamUrl(url)
                 (url.contains("huarenok") || url.contains("huavod")) && url.contains("/vodplay/") -> HuarenokService().fetchPlayStreamUrl(url)
                 url.contains("kkys20") && url.contains("/play/") -> Kkys20Service().resolvePlayableStream(url)
@@ -382,7 +382,7 @@ object DownloadManager {
                         mapOf("User-Agent" to HttpClientProvider.DEFAULT_MOBILE_UA),
                         timeoutSec = 10L
                     )
-                    if (code == 200) Parser.parseStreamUrl(body) else null
+                    if (code == 200) Parser.resolveStreamFromHtml(body, url) else null
                 }
             }
         }.getOrNull()
@@ -624,7 +624,7 @@ object DownloadManager {
 
     internal fun buildHeaders(partUrl: String, streamUrl: String, showId: String): Map<String, String> {
         val isKubb = partUrl.contains("kubb.tv") || streamUrl.contains("kubb.tv") || showId == "kubb"
-        val isXiaobao = partUrl.contains("xiaobaotv.tv") || streamUrl.contains("xiaobaotv.tv") || showId == "xiaobao"
+        val isXiaobao = XiaobaoService.isPortalUrl(partUrl) || XiaobaoService.isPortalUrl(streamUrl) || showId == "xiaobao"
         val isNunuyy = partUrl.contains("nunuyy") || streamUrl.contains("nunuyy") || showId == "nunuyy"
         val isHuarenok = partUrl.contains("huarenok") || partUrl.contains("huavod") || streamUrl.contains("huavod") || streamUrl.contains("okhuaren") || showId == "huarenok"
         val isKkys20 = partUrl.contains("kkys20") || streamUrl.contains("kkys20") || showId == "kkys20"
@@ -636,7 +636,7 @@ object DownloadManager {
         val isDuboku = isDbkk || streamUrl.contains("dbokutv.com") || streamUrl.contains("dbku.tv") || partUrl.contains("dbku.tv")
         val referer = when {
             isKubb -> "https://www.kubb.tv/"
-            isXiaobao -> "https://www.xiaobaotv.tv/"
+            isXiaobao -> "${XiaobaoService.BASE_URL}/"
             isNunuyy -> "https://www.nunuyy5.com/"
             isHuarenok -> "https://huavod.com/"
             isKkys20 -> {

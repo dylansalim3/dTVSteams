@@ -1,6 +1,9 @@
 package com.dtvsteams.catalog
 
+import com.dtvsteams.core.HttpClientProvider
 import com.dtvsteams.duboku.DubokuService
+import org.json.JSONObject
+import org.json.JSONTokener
 import org.jsoup.Jsoup
 import java.net.URI
 import java.net.URLDecoder
@@ -219,6 +222,30 @@ object Parser {
             return rawSrc.replace("&amp;", "&")
         }
         return DubokuService.parsePlayStreamUrl(html)
+    }
+
+    suspend fun resolveStreamFromHtml(html: String, pageUrl: String): String? {
+        parseStreamUrl(html)?.let { return it }
+        val page = URI(pageUrl)
+        if (page.host?.lowercase() !in setOf("srgoideas.com", "www.srgoideas.com")) return null
+        val player = Jsoup.parse(html).selectFirst(".dynamic-stream-player") ?: return null
+        val postId = player.attr("data-post-id").toLongOrNull() ?: return null
+        val part = player.attr("data-part").toIntOrNull() ?: return null
+        val endpoint = page.resolve("/wp-json/stream/v1/player/$postId/$part")
+        val (code, body) = HttpClientProvider.getString(
+            endpoint.toString(),
+            mapOf("Accept" to "application/json", "Referer" to pageUrl),
+            timeoutSec = 8L
+        )
+        if (code != 200) return null
+        val markup = JSONObject(body).optString("html")
+        val backupLiteral = Regex("""\bconst\s+backupUrl\s*=\s*("(?:[^"\\]|\\.)*")""")
+            .find(markup)?.groupValues?.get(1)
+        val backup = backupLiteral?.let { runCatching { JSONTokener(it).nextValue() as? String }.getOrNull() }
+        if (backup != null && (backup.startsWith("https://") || backup.startsWith("http://"))) {
+            return backup.replace("&amp;", "&")
+        }
+        return parseStreamUrl(markup)
     }
 
     private fun resolveUrl(href: String, base: String): String {
