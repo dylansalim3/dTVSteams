@@ -1,4 +1,4 @@
-import { resolveSrgoStream } from "../_lib/srgo-stream.js";
+import { parseEmbed, resolveSrgoStream } from "../_lib/srgo-stream.js";
 
 const USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36";
 
@@ -53,7 +53,8 @@ export async function onRequestGet(context) {
         }
       });
     }
-    return new Response(JSON.stringify({ ok: false, error: "No video source found" }), {
+    const embed = parseEmbed(html);
+    return new Response(JSON.stringify({ ok: false, error: "No video source found", embed }), {
       status: 404,
       headers: { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }
     });

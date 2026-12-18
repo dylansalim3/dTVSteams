@@ -545,6 +545,72 @@ pub async fn fetch_episode_parts(episode_url: String) -> Result<Vec<CatalogPart>
     Ok(parse_parts_html(&html, &clean))
 }
 
+/// A YouTube/Dailymotion player embedded in a catalog page. srgoideas
+/// publishes shows such as 全民星攻略 only this way, so there is no direct
+/// stream to play; the UI shows the provider's own player instead.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CatalogEmbed {
+    pub provider: String,
+    pub video_id: String,
+    pub watch_url: String,
+    pub embed_url: String,
+}
+
+static DAILYMOTION_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"dailymotion\.com/(?:embed/video/|video/|player/[^"'\s<>]*?[?&](?:amp;)?video=)([A-Za-z0-9]+)"#).unwrap()
+});
+static YOUTUBE_ID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})").unwrap()
+});
+
+pub fn parse_embed_html(html: &str) -> Option<CatalogEmbed> {
+    let doc = Html::parse_document(html);
+    let player = Selector::parse("#playerdiv").unwrap();
+    let scope = doc
+        .select(&player)
+        .next()
+        .map(|el| el.html())
+        .unwrap_or_else(|| html.to_string());
+    if let Some(id) = DAILYMOTION_ID.captures(&scope).and_then(|c| c.get(1)) {
+        let id = id.as_str();
+        return Some(CatalogEmbed {
+            provider: "dailymotion".into(),
+            video_id: id.into(),
+            watch_url: format!("https://www.dailymotion.com/video/{id}"),
+            embed_url: format!("https://geo.dailymotion.com/player.html?video={id}"),
+        });
+    }
+    YOUTUBE_ID.captures(&scope).and_then(|c| c.get(1)).map(|id| {
+        let id = id.as_str();
+        CatalogEmbed {
+            provider: "youtube".into(),
+            video_id: id.into(),
+            watch_url: format!("https://www.youtube.com/watch?v={id}"),
+            embed_url: format!("https://www.youtube-nocookie.com/embed/{id}"),
+        }
+    })
+}
+
+#[tauri::command]
+pub async fn resolve_part_embed(page_url: String) -> Result<Option<CatalogEmbed>, String> {
+    let clean = page_url.trim().to_string();
+    if !clean.contains("srgoideas.com") {
+        return Ok(None);
+    }
+    let res = http_client()?
+        .get(&clean)
+        .header(reqwest::header::REFERER, "https://srgoideas.com/")
+        .send()
+        .await
+        .map_err(|e| format!("Failed fetching {}: {}", clean, e))?;
+    if !res.status().is_success() {
+        return Ok(None);
+    }
+    let html = res.text().await.map_err(|e| e.to_string())?;
+    Ok(parse_embed_html(&html))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -620,6 +686,16 @@ mod tests {
             assert_eq!(episodes[0].show_name, name);
             assert!(!episodes[0].overview.contains("玩很大"));
         }
+    }
+
+    #[test]
+    fn parses_youtube_and_dailymotion_embeds_in_player_only() {
+        let yt = parse_embed_html(r#"<div id="playerdiv"><iframe src="https://www.youtube.com/embed/aV3ojhw0Cn0?autoplay=1&#038;rel=0"></iframe></div>"#).unwrap();
+        assert_eq!(yt.watch_url, "https://www.youtube.com/watch?v=aV3ojhw0Cn0");
+        let dm = parse_embed_html(r#"<div id="playerdiv"><span data-iframe="&lt;iframe src=&quot;https://geo.dailymotion.com/player/xtv3w.html?video=k38AeJsGmWKi5NCAS84&quot;&gt;"></span></div>"#).unwrap();
+        assert_eq!(dm.provider, "dailymotion");
+        assert_eq!(dm.video_id, "k38AeJsGmWKi5NCAS84");
+        assert!(parse_embed_html(r#"<div id="playerdiv"><video src="a.mp4"></video></div><aside><iframe src="https://www.youtube.com/embed/aV3ojhw0Cn0"></iframe></aside>"#).is_none());
     }
 
     #[test]

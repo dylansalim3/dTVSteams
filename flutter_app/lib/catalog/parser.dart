@@ -486,6 +486,7 @@ class CatalogParser {
     if (postId == null || part == null) return null;
 
     final get = client?.get ?? http.get;
+
     final response = await get(
       page.resolve('/wp-json/stream/v1/player/$postId/$part'),
       headers: {'Accept': 'application/json', 'Referer': pageUrl},
@@ -510,6 +511,26 @@ class CatalogParser {
     return parseStreamUrl(markup);
   }
 
+  static final RegExp _dailymotionId = RegExp(
+    r'''dailymotion\.com/(?:embed/video/|video/|player/[^"'\s<>]*?[?&](?:amp;)?video=)([A-Za-z0-9]+)''',
+  );
+  static final RegExp _youtubeId = RegExp(
+    r'(?:youtube(?:-nocookie)?\.com/(?:embed/|watch\?v=)|youtu\.be/)([A-Za-z0-9_-]{11})',
+  );
+
+  /// Finds a third-party player (Dailymotion or YouTube) embedded in the
+  /// page's player area. srgoideas uses these for shows such as 全民星攻略,
+  /// which video_player cannot play, so the player offers to open them.
+  static CatalogEmbed? parseEmbed(String html) {
+    final playerDiv = html_parser.parse(html).querySelector('#playerdiv');
+    final scope = playerDiv?.outerHtml ?? html;
+    final dm = _dailymotionId.firstMatch(scope);
+    if (dm != null) return CatalogEmbed(CatalogEmbed.dailymotion, dm.group(1)!);
+    final yt = _youtubeId.firstMatch(scope);
+    if (yt != null) return CatalogEmbed(CatalogEmbed.youtube, yt.group(1)!);
+    return null;
+  }
+
   static String _resolveUrl(String href, String base) {
     if (href.startsWith('http://') || href.startsWith('https://')) {
       return href;
@@ -517,4 +538,21 @@ class CatalogParser {
     final uri = Uri.parse(base);
     return uri.resolve(href).toString();
   }
+}
+
+/// A third-party video player embedded in a catalog page.
+class CatalogEmbed {
+  static const String dailymotion = 'dailymotion';
+  static const String youtube = 'youtube';
+
+  final String provider;
+  final String videoId;
+
+  const CatalogEmbed(this.provider, this.videoId);
+
+  String get providerName => provider == youtube ? 'YouTube' : 'Dailymotion';
+
+  String get watchUrl => provider == youtube
+      ? 'https://www.youtube.com/watch?v=$videoId'
+      : 'https://www.dailymotion.com/video/$videoId';
 }

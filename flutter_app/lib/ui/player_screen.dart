@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 import '../catalog/parser.dart';
 import '../huarenok/huarenok_service.dart';
@@ -101,6 +102,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
   String? _resolvedStreamUrl;
   bool _isLoading = true;
   String? _errorMessage;
+  /// Set when the part is only available as a YouTube/Dailymotion embed, which
+  /// video_player cannot play; the error overlay then offers to open it.
+  CatalogEmbed? _externalEmbed;
   bool _showOsd = true;
   Timer? _osdTimer;
   double _playbackSpeed = 1.0;
@@ -985,6 +989,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       _controller = null;
       _isLoading = true;
       _errorMessage = null;
+      _externalEmbed = null;
       _showOsd = true;
     });
 
@@ -1099,6 +1104,7 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
     }
 
     String? targetStreamUrl;
+    CatalogEmbed? externalEmbed;
 
     // 1. Live Self-Healing Stream Token Resolution
     if (part != null && part.url.isNotEmpty && forceLiveResolve) {
@@ -1151,6 +1157,8 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
             final parsed = await CatalogParser.resolveStreamFromHtml(res.body, part.url);
             if (parsed != null && parsed.isNotEmpty) {
               targetStreamUrl = parsed;
+            } else {
+              externalEmbed = CatalogParser.parseEmbed(res.body);
             }
           }
         }
@@ -1172,7 +1180,10 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
       if (mounted) {
         setState(() {
           _isLoading = false;
-          _errorMessage = '尚未取得可播放之串流連結\n請檢查網路連線或稍後重試';
+          _externalEmbed = externalEmbed;
+          _errorMessage = externalEmbed != null
+              ? '此集僅提供 ${externalEmbed.providerName} 版本，無法在 App 內播放'
+              : '尚未取得可播放之串流連結\n請檢查網路連線或稍後重試';
         });
       }
       return;
@@ -1290,6 +1301,20 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
           _errorMessage = '串流初始化失敗：$e\n(可能是過期權杖或網路波動，點擊下方重新解析並播放)';
         });
       }
+    }
+  }
+
+  Future<void> _openExternalEmbed() async {
+    final embed = _externalEmbed;
+    if (embed == null) return;
+    final opened = await launchUrl(
+      Uri.parse(embed.watchUrl),
+      mode: LaunchMode.externalApplication,
+    );
+    if (!opened && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('無法開啟 ${embed.watchUrl}')),
+      );
     }
   }
 
@@ -3666,7 +3691,9 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                             autofocus: DeviceProfile().isTvDevice,
                             focusScale: 1.05,
                             borderRadius: BorderRadius.circular(8),
-                            onPressed: () => _initPlayerForPart(_currentPartIndex, forceLiveResolve: true),
+                            onPressed: _externalEmbed != null
+                                ? _openExternalEmbed
+                                : () => _initPlayerForPart(_currentPartIndex, forceLiveResolve: true),
                             child: Container(
                               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                               decoration: BoxDecoration(
@@ -3676,11 +3703,15 @@ class _NativePlayerScreenState extends State<NativePlayerScreen>
                               child: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.refresh, color: _playerOnAccent, size: 18),
+                                  Icon(
+                                    _externalEmbed != null ? Icons.open_in_new : Icons.refresh,
+                                    color: _playerOnAccent,
+                                    size: 18,
+                                  ),
                                   const SizedBox(width: 8),
                                   Flexible(
                                     child: Text(
-                                      '重新解析並重試 (Retry)',
+                                      _externalEmbed != null ? '在 ${_externalEmbed!.providerName} 觀看' : '重新解析並重試 (Retry)',
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(color: _playerOnAccent, fontWeight: FontWeight.bold),
