@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.36.3](https://github.com/dylansalim3/dTVSteams/compare/v1.36.2...v1.36.3) (2026-12-18)
+
+
+### Bug Fixes
+
+* auto-dismiss download snackbars after 5s timeout ([7444268](https://github.com/dylansalim3/dTVSteams/commit/74442688a11a648069d01b0bc98ee380e67570a7))
+* default kkys20 to the 藍光1 line and race XifanACG mirrors ([8649d37](https://github.com/dylansalim3/dTVSteams/commit/8649d3705062a6cac704c045f17fef8734da1574))
+* resolve srgoideas dynamic player streams on web, desktop and TV ([63bf935](https://github.com/dylansalim3/dTVSteams/commit/63bf9355155f672c0c28f5532c58a98051babffb))
+* **xiaobao:** move Xiaobao to ibaotv.com on every platform ([6e91986](https://github.com/dylansalim3/dTVSteams/commit/6e919866f1fadfa110df39b49efdf47bb0868521))
+* **xiaobao:** move Xiaobao to ibaotv.com on every platform ([6a5aac0](https://github.com/dylansalim3/dTVSteams/commit/6a5aac0785a80fa7cc03e3e14bf428e918197e49))
+
 ## [1.36.2](https://github.com/dylansalim3/dTVSteams/compare/v1.36.1...v1.36.2) (2026-12-16)
 
 
